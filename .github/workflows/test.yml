@@ -122,6 +122,9 @@ jobs:
           # The default is the triggering ref or SHA. We override it because cache
           # warming checks the exact commit without tripping no-commit-to-branch.
           ref: ${{ github.sha }}
+          # The default is 1. We override it on pull requests so the whitelist
+          # check can compare the merge result with its base commit.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - uses: $/.github/actions/setup-toolchain
 
@@ -151,6 +154,16 @@ jobs:
       # ruff-extra-rules-ty, formatting, and Rust have dedicated lanes, while Lychee runs separately with its
       # step-scoped GitHub token.
       - run: SKIP=slotscheck,ruff-extra-rules-ty,prettier,lychee,rust-lint uvx "prek@${PREK_VERSION}" run --all-files
+
+      - if: github.event_name == 'pull_request'
+        name: Check generated Vulture whitelist when changed
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "${BASE_REVISION}" HEAD -- development/.vulture_whitelist)
+          if [[ -n "${changed}" ]]; then
+            uvx "prek@${PREK_VERSION}" run check-vulture-whitelist --stage manual --all-files
+          fi
 
       - run: uvx "prek@${PREK_VERSION}" run lychee --all-files
         env:

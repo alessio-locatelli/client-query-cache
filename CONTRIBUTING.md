@@ -113,6 +113,12 @@ include the leading `--`, mirroring `just podman -- <arguments>` below, since so
 `just format` for repository quality checks, and run `just ci-lint` after changing GitHub Actions.
 Ruff comes from the locked `lint` dependency group: the Prek hooks run it through `uv run`, and editor integrations should use `.venv/bin/ruff`. The project Ruff configuration rejects older releases, so upgrade a standalone Ruff installation or use the project's.
 
+Run `just regenerate-vulture-whitelist` when Vulture reports a false positive. Review the
+generated diff before staging it and remove any genuine dead code before regenerating again.
+Prek reports `files were modified by this hook` and exits nonzero when regeneration rewrites
+the tracked file. Run `just check-vulture-whitelist` to verify the result without rewriting it.
+Pull request CI runs this comparison when the pull request changes the whitelist.
+
 See [native Rust quality checks](docs/development/native-quality.md) for the native
 lint, dependency-policy, and concurrency-model gates.
 
