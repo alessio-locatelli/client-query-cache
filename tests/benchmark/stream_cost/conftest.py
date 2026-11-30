@@ -30,6 +30,7 @@ def isolated_calibration_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+# pytest resolves this fixture from usefixtures markers.
 @pytest.fixture
 def unpaced_compression_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     def issue_writes(

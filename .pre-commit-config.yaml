@@ -87,6 +87,22 @@ repos:
     rev: v2.16
     hooks:
       - id: vulture
+      # stages: The default is all supported stages. We override it because
+      # regeneration and generated-content checks run through explicit commands.
+      # always_run: The default is false. We override it because both operations use
+      # configured inputs and must work even if the whitelist is missing.
+      - id: vulture
+        alias: check-vulture-whitelist
+        name: Check the generated Vulture whitelist
+        entry: python development/scripts/vulture_whitelist.py --check
+        stages: [manual]
+        always_run: true
+      - id: vulture
+        alias: regenerate-vulture-whitelist
+        name: Regenerate the Vulture whitelist
+        entry: python development/scripts/vulture_whitelist.py --write
+        stages: [manual]
+        always_run: true
 
   - repo: https://github.com/astral-sh/uv-pre-commit
     rev: "0.13.8"
@@ -153,9 +169,6 @@ repos:
     hooks:
       - id: detect-secrets
         args: ["--baseline", "development/.secrets.baseline"]
-        # Regenerate the whitelist from the repository root with this command.
-        # vulture --make-whitelist src/client_query_cache tests development/benchmarks > development/.vulture_whitelist
-        # Vulture exits with status 3 when it reports candidates.
         # Scan project files using the baseline rather than scanning the stored findings themselves.
         exclude: ^development/\.(vulture_whitelist|secrets\.baseline)$
 

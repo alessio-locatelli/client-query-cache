@@ -87,4 +87,5 @@ def __getattr__(name: str) -> object:
 
 
 def __dir__() -> list[str]:
+    # Python calls this hook for dir(client_query_cache).
     return sorted(set(globals()).union(__all__))

@@ -54,6 +54,12 @@ lint:
     # specification warnings fail lint.
     npm exec -- openspec validate --all --strict
 
+check-vulture-whitelist:
+    prek run check-vulture-whitelist --stage manual --all-files
+
+regenerate-vulture-whitelist:
+    prek run regenerate-vulture-whitelist --stage manual --all-files
+
 typecheck-examples:
     #!/usr/bin/env bash
     set -euo pipefail
