@@ -30,7 +30,7 @@ defaults:
 
 env:
   # renovate: datasource=pypi depName=prek versioning=pep440
-  PREK_VERSION: "0.5.7"
+  PREK_VERSION: "0.5.11"
 
 # Shared rationales for the occurrences listed below.
 # actions/checkout inputs: https://github.com/actions/checkout/blob/3d3c42e5aac5ba805825da76410c181273ba90b1/action.yml
