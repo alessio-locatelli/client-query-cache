@@ -29,7 +29,7 @@ export PATH := justfile_directory() / ".cache/rust-tools/bin" + ":" + env("PATH"
 # otherwise none. We override it because those commands select Loom's model atomics.
 
 # renovate: datasource=crate depName=cargo-shear
-shear_version := "1.14.0"
+shear_version := "1.14.1"
 # renovate: datasource=crate depName=cargo-deny
 deny_version := "0.20.2"
 # renovate: datasource=crate depName=cargo-llvm-cov
