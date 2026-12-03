@@ -135,6 +135,30 @@ def test_closed_endpoints_discard_one_way_messages(
         assert closed_endpoint.counters.dropped_one_way == 1
 
 
+def test_sync_close_rejects_a_connection_finishing_its_handshake(
+    endpoint: AsyncEndpoint, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synchronous = SyncEndpoint(endpoint.config, require_owner=False)
+    opened: list[socket.socket] = []
+
+    def handshake(
+        endpoint_in_use: SyncEndpoint, connection: _SyncConnection, _deadline: float
+    ) -> Message:
+        opened.append(connection.sock)
+        endpoint_in_use.close()
+        return {"r": "ok", "incarnation": 1}
+
+    monkeypatch.setattr(SyncEndpoint, "_handshake", handshake)
+    monkeypatch.setattr(synchronous, "_retry_after", 0.0)
+
+    assert synchronous.request({"op": "metadata"}) is None
+
+    (sock,) = opened
+    assert sock.fileno() == -1
+    assert synchronous.incarnation is None
+    assert not synchronous._connections
+
+
 @pytest.mark.parametrize(
     "error_type",
     [BrokenPipeError, ConnectionResetError],
