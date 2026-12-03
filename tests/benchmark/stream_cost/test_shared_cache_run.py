@@ -917,6 +917,16 @@ def test_group_memory_gate_uses_the_upper_paired_bound(
     assert memory.blocks == 12
 
 
+def test_paired_blocks_rejects_an_unhealthy_window_and_its_rerun(
+    frozen: Registration,
+) -> None:
+    healthy = _comparison_records(frozen, shared_pss=50.0, blocks=1)[0]
+    unhealthy = {**healthy, "healthy": False}
+
+    with pytest.raises(BenchmarkSetupError, match="duplicate window"):
+        analysis.paired_blocks(iter((unhealthy, healthy)))
+
+
 def test_a_missing_block_fails_its_comparisons(frozen: Registration) -> None:
     records = _comparison_records(frozen, shared_pss=50.0, blocks=6)
     next(record for record in records if record["path"] == "shared")["healthy"] = False
