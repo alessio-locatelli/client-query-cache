@@ -10,11 +10,11 @@ Run the self-check from the repository checkout:
 uv run docs/examples/fastapi_minimal_example.py
 ```
 
-Use a disposable deployment meeting the [MongoDB requirements](../getting-started/installation.md#requirements). The self-check resets and cleans `client_query_cache_example_fastapi_minimal`; the application lifespan itself never resets data. See [example prerequisites](index.md#prerequisites) for connection settings. The self-check uses FastAPI's in-process client and exposes no HTTP listener. Supply your own authentication before serving these endpoints; the [advanced catalogue](fastapi.md) demonstrates trusted identity and tenant separation.
+Use a disposable deployment meeting the [MongoDB requirements](../getting-started/installation.md#requirements). The self-check resets and cleans `client_query_cache_example_fastapi_minimal`; the application lifespan itself never resets data. See [example prerequisites](index.md#prerequisites) for connection settings. The self-check uses FastAPI's in-process client and exposes no HTTP listener. The product and metrics endpoints have no authentication. Before serving them over HTTP, authenticate callers and check what they may read or update. For a multi-tenant service, see how the [catalogue example](fastapi.md#running-several-workers) gets the tenant from the authenticated user.
 
 ## Application
 
-The application and verification share one [canonical source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/fastapi_minimal_example.py). Imports are shown separately from the application below.
+[Complete example source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/fastapi_minimal_example.py)
 
 <!-- fmt:off -->
 
@@ -28,7 +28,7 @@ The application and verification share one [canonical source](https://github.com
 
 <!-- fmt:on -->
 
-The 1 KiB entry limit makes an oversized read easy to observe in the [eligibility exercise](../usage/eligibility.md). Choose your application's budget using [capacity guidance](../operations/deployment.md#capacity-estimation).
+The 1 KiB entry limit makes an oversized read easy to observe in the [exercise on oversized results](../usage/eligibility.md#oversized-result). Choose your application's budget using [capacity guidance](../operations/deployment.md#capacity-estimation).
 
 ## Read and write observations
 
@@ -45,6 +45,6 @@ GET: updated description, cache miss
 GET: updated description, cache hit
 ```
 
-The event can arrive before the first GET after PATCH, so that GET can already return the new value. The program accepts both orderings; it does not force a stale read or print an invented event arrival time. Its five-second polling deadline is a self-check limit, not a freshness guarantee. Direct reads do not refresh cached content; see [consistency](../usage/consistency.md).
+The first GET after PATCH can return either description. If the manager has already processed the change event, it fetches the updated value. Otherwise it can still serve the old one. The self-check waits up to five seconds to observe an updated hit. In production there is no guaranteed delay, and a direct read does not refresh the cache. See [read after write](../usage/consistency.md#read-after-write).
 
 For deployment flags, pagination, and authorization, use the [catalogue reference](fastapi.md). For exporting counters to your telemetry system, use [monitoring](../operations/monitoring.md).

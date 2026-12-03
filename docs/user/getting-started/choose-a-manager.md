@@ -1,32 +1,26 @@
 # Choose a cache manager
 
-Use **`CacheManager`** when each process can manage its own cache. Use **`SharedCacheManager`** when several trusted workers on one host repeatedly make the same collection reads.
+Start with **`CacheManager`**. For example, Uvicorn can start four worker processes to serve requests for the same FastAPI application. At startup, each worker creates its own PyMongo client and manager. When a request for a product reaches a different worker, that worker can fetch the product again even if the first one has already cached it. Each manager owns an independent cache, so all four can store a copy and open a change stream for the products database. See the [FastAPI catalogue running under Uvicorn](../examples/fastapi.md#running-several-workers).
 
-Both offer synchronous and asyncio versions. Import the synchronous manager from `client_query_cache`, or its asyncio counterpart from `client_query_cache.asynchronous`.
+Consider **`SharedCacheManager`** when requests on different workers often repeat the same reads. A worker can then reuse a product fetched by any of the others, and the four workers share one stream for the database. If each worker reads different products, there is less opportunity for reuse.
 
-| Decision          | `CacheManager`                                                                                      | `SharedCacheManager`                                                                                                 |
-| ----------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Cached operations | Eligible `find_one`, `find`, `aggregate`, `count_documents`, `estimated_document_count`, `distinct` | [The same six methods, with shared eligibility restrictions](../reference/shared-cache.md#worker-managers-and-reads) |
-| Other reads       | Ineligible requests execute through PyMongo                                                         | Ineligible requests execute through PyMongo                                                                          |
-| Process scope     | One independent cache per manager                                                                   | Values and one stream per active database shared by attached sync/async workers                                      |
-| Deployment        | Client and manager created in each process                                                          | One parent-owned `SharedCacheServer`; each worker creates its own client and manager                                 |
-| Platform          | [Package requirements](installation.md#requirements)                                                | [Additional shared-host requirements](installation.md#requirements)                                                  |
-| Performance       | No owner process; workers warm and store data independently                                         | Avoids duplicate document storage and streams; owner startup, memory and miss handling add costs                     |
-| Lifecycle         | Close manager before its client                                                                     | Close worker managers before clients, stop workers, then close server                                                |
-| Diagnostics       | [Detailed cache and stream diagnostics](../operations/monitoring.md#observability)                  | [Worker statistics and owner snapshot](../operations/monitoring.md#shared-manager-diagnostics)                       |
+Sharing requires one host and a parent that outlives the workers. The parent starts one `SharedCacheServer`, which launches a separate cache owner process, and passes its connection to each worker. Each worker creates its own client and shared manager. Only share the connection if every worker may read and supply values for the whole cache. The application still authorizes each caller’s access to tenant data. Check the [shared deployment requirements](../operations/shared-cache.md#supported-deployment) before choosing this setup.
 
-For example, `find_one({"_id": order_id, "tenant_id": tenant_id})` can share a tenant-filtered order across workers, and `find({"status": "active"}).sort("_id").limit(20)` can share a page. Never remove an authorization predicate to obtain a cache hit.
+<a id="why-two-managers"></a>
 
-Review [consistency guarantees](../usage/consistency.md) for freshness-sensitive operations and the [shared-cache trust boundary](../operations/shared-cache.md#security-and-monitoring) before distributing a connection to workers.
+## Manager comparison
 
-## Why two managers?
+| Decision                   | Process-local                                                                                                                               | Shared                                                                                                                                                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which queries can I cache? | [Six read methods](../reference/api.md#cached-read-methods) subject to the [query and option rules](../reference/api.md#bypass-conditions). | The same methods with [additional restrictions on keys, decoding and collation](../reference/shared-cache.md#worker-managers-and-reads).                                                                                          |
+| What do I need to measure? | Each worker fetches and stores its own results.                                                                                             | Workers can avoid duplicate reads and storage. The owner uses memory, and fetching and storing results on misses adds work. [Compare measurements](../benchmarks/shared-cache.md) for your read mix, worker count and write rate. |
+| How do I monitor it?       | [Cache counters and stream health](../operations/monitoring.md#observability) per manager.                                                  | [Counters per worker and a snapshot of the owner](../operations/monitoring.md#shared-manager-diagnostics).                                                                                                                        |
+| How do I shut it down?     | Close each manager before its client.                                                                                                       | Close the managers before their clients. Stop the workers, then close the server in the parent.                                                                                                                                   |
 
-The choice changes deployment requirements and who owns the cache lifetime. A shared cache needs a parent that outlives its workers, shared memory, and a common security identity. A process-local cache needs none of that coordination and supports a broader range of codec and collation profiles. Keeping those choices explicit prevents a deployment setting from silently changing deployment requirements or creating an owner in every worker. The [maintainer decision](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/decisions/keep-explicit-cache-managers.md) evaluates a unified interface and records the tradeoffs.
-
-Sharing does not automatically save total application memory or CPU: the owner has its own baseline, and misses perform admission work. Read the [public API measurements](../benchmarks/shared-cache.md) and test your read mix, worker count and write rate.
+Both modes have synchronous and asyncio APIs and the same [freshness limitations](../usage/consistency.md). Import the synchronous manager from `client_query_cache` or the asyncio manager from `client_query_cache.asynchronous`.
 
 ## Next step
 
-- For process-local caching, follow the [synchronous](synchronous.md) or [asyncio](asyncio.md) tutorial, then the [compact FastAPI application](../examples/fastapi-minimal.md).
+- For process-local caching, follow the [synchronous](synchronous.md) or [asyncio](asyncio.md) tutorial, then run the [compact FastAPI application](../examples/fastapi-minimal.md).
 - For sharing, run the [FastAPI and Granian example](../examples/fastapi-shared.md), then follow the [shared deployment guide](../operations/shared-cache.md).
 - If your workers cannot share a parent and host, use independent managers or an application-level external cache. There is no cross-host shared-cache service or automatic owner election.

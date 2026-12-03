@@ -1,6 +1,6 @@
 # Monitoring
 
-Choose diagnostics for the manager you use. Process-local `CacheManager` exposes capacity, detailed bypass reasons and stream health. `SharedCacheManager` separates worker-local statistics from an on-demand owner snapshot; see [shared diagnostics](#shared-manager-diagnostics).
+To see whether cached reads avoid MongoDB queries, measure [hits and misses](#cache-hit-rate). When a read goes through PyMongo, a process-local `CacheManager` can report why caching was skipped and whether the database’s change stream is healthy. For a `SharedCacheManager`, inspect the [worker’s counters and the owner’s stream health](#shared-manager-diagnostics).
 
 Telemetry is disabled by default. Enable it when constructing a process-local manager:
 
@@ -90,21 +90,23 @@ Lag gauges summarize retained samples and compare server and application clocks.
 
 `manager.snapshot().bypass_reasons` explains ordinary bypass events using this fixed vocabulary:
 
-| Reason                                                  | Meaning                                                                                 |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `session`                                               | The read uses a session.                                                                |
-| `read_profile`                                          | The collection's read preference or concern is incompatible with caching.               |
-| `unsupported_options`                                   | The read supplies options that cannot be cached.                                        |
-| `unsafe_filter`, `unsafe_projection`, `unsafe_pipeline` | The request contains a construct unsafe to cache.                                       |
-| `uncanonicalizable_key`                                 | The request cannot form a stable cache key.                                             |
-| `missing_collection`                                    | The collection does not exist.                                                          |
-| `view_collection`, `time_series_collection`             | The collection type does not support caching.                                           |
-| `metadata_unavailable`                                  | Collection metadata could not be established.                                           |
-| `stream_unavailable`                                    | The database stream is unavailable.                                                     |
-| `admission_invalidated`                                 | Stream continuity changed during admission, although the stream is currently available. |
-| `unspecified`                                           | An advanced caller recorded a bypass without a reason.                                  |
+| Reason                                      | Meaning                                                                                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session`                                   | The read uses a session.                                                                                                                    |
+| `read_profile`                              | Check the collection’s read settings. Caching requires primary read preference and majority or unspecified read concern.                    |
+| `unsupported_options`                       | The read supplies options that cannot be cached.                                                                                            |
+| `unsafe_filter`                             | A predicate depends on server execution, for example a `$text` search that needs a text index.                                              |
+| `unsafe_projection`                         | A projected value depends on this execution, for example a text score from `$meta` or the time from `$$NOW`.                                |
+| `unsafe_pipeline`                           | Inspect the stages. For example, `$sample` must draw a new random sample on each execution, and `$lookup` can depend on another collection. |
+| `uncanonicalizable_key`                     | The request cannot form a stable cache key.                                                                                                 |
+| `missing_collection`                        | The collection does not exist.                                                                                                              |
+| `view_collection`, `time_series_collection` | The collection type does not support caching.                                                                                               |
+| `metadata_unavailable`                      | Collection metadata could not be established.                                                                                               |
+| `stream_unavailable`                        | The database stream is unavailable.                                                                                                         |
+| `admission_invalidated`                     | The stream is available again, but its continuity changed while the read was in progress. The manager skipped storing the fetched result.   |
+| `unspecified`                               | An advanced caller recorded a bypass without a reason.                                                                                      |
 
-If several request checks would bypass a read, the first failing check supplies its reason: session, read profile, unsupported options, unsafe filter or pipeline, unsafe projection, then cache-key suitability. These checks precede collection and stream eligibility. A missing collection or unavailable metadata is checked again on later reads. For unexpected bypasses, check the recorded reason first, then the [eligibility contract](../reference/api.md#bypass-conditions).
+If several request checks would bypass a read, the first failing check supplies its reason: session, read profile, unsupported options, unsafe filter or pipeline, unsafe projection, then cache-key suitability. These checks precede collection and stream eligibility. A missing collection or unavailable metadata is checked again on later reads. For unexpected bypasses, check the recorded reason first, then the [query and option rules](../reference/api.md#bypass-conditions). Keep the authorization predicates and consistency settings the application requires.
 
 `manager.stream_health_snapshot(database_name)` reports `not_started`, `connecting`, `healthy`,
 `reconnecting`, `startup_failed`, or `closed`. Inspection is synchronous for sync and asyncio `CacheManager` and never
@@ -147,7 +149,7 @@ owner = manager.owner_snapshot()
 | `database_not_authorized` | The database is not in the server's `databases`. Add it, or expect these reads to bypass.                                                              |
 | `stream_starting`         | The owner has not yet started the database's stream, or startup failed. Check that database's [owner status](#owner-snapshot).                         |
 | `stream_unavailable`      | The owner's stream for the database is not available, for example while reconnecting.                                                                  |
-| `progress_expired`        | The stream made no upstream progress for three seconds, so hits are disabled until it does.                                                            |
+| `progress_expired`        | The owner has had no successful stream poll for three seconds. New reads go to MongoDB until polling resumes.                                          |
 | `namespace_capacity`      | Every `namespaces` slot is taken. Raise `namespaces` or reduce collection churn.                                                                       |
 | `metadata_refresh`        | The worker's collection metadata was stale and refreshed. Occasional occurrences are normal, for example after a collection change.                    |
 | `owner_unavailable`       | The owner did not answer: an outage, a restart, a retry cooldown or an exhausted connection limit.                                                     |
@@ -160,31 +162,31 @@ owner = manager.owner_snapshot()
 - `cache_bytes`, `index_entries`, `namespaces` and `connections` are `SharedCapacityUsage(in_use, limit)` pairs. Their limits are `budget_bytes`, `slots`, `namespaces` and `connections` from [`SharedCacheConfig`](../reference/shared-cache.md#configuration). `evictions` and `rejected_connections` count events since the owner started.
 - `streams` has one `SharedDatabaseHealth` per configured database with a `SharedStreamStatus`.
 
-| Stream status      | Meaning                                                                              | Worker reads count             |
-| ------------------ | ------------------------------------------------------------------------------------ | ------------------------------ |
-| `not_started`      | No read has touched the database since the owner started.                            | `stream_starting` on first use |
-| `starting`         | The stream is being opened.                                                          | `stream_starting`              |
-| `startup_failed`   | The last attempt failed. Check owner logs and MongoDB access; the next read retries. | `stream_starting`              |
-| `unavailable`      | The stream was established and is currently broken or reconnecting.                  | `stream_unavailable`           |
-| `progress_expired` | The stream is available but made no upstream progress within three seconds.          | `progress_expired`             |
-| `healthy`          | The stream is available and recently made progress.                                  | hits are possible              |
+| Stream status      | Meaning                                                                                    | Worker reads count             |
+| ------------------ | ------------------------------------------------------------------------------------------ | ------------------------------ |
+| `not_started`      | No read has touched the database since the owner started.                                  | `stream_starting` on first use |
+| `starting`         | The stream is being opened.                                                                | `stream_starting`              |
+| `startup_failed`   | The last attempt failed. Check owner logs and MongoDB access; the next read retries.       | `stream_starting`              |
+| `unavailable`      | The stream was established and is currently broken or reconnecting.                        | `stream_unavailable`           |
+| `progress_expired` | The stream appears available, but its last successful poll was at least three seconds ago. | `progress_expired`             |
+| `healthy`          | The stream is available and recently made progress.                                        | hits are possible              |
 
 `healthy` reports stream operation. It does not guarantee that an independent writer's latest change has been processed; see [consistency](../usage/consistency.md).
 
 ### Interpreting the diagnostics
 
-| Observation                                                                                                      | Likely cause and action                                                                                                                                          |
-| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rising `session`, `unsupported_options`, `shared_scope` or `unportable_key`                                      | The application's reads are ineligible. Change the reads, not the cache; see the [shared read contract](../reference/shared-cache.md#worker-managers-and-reads). |
-| Rising `database_not_authorized`                                                                                 | A database is missing from the server's `databases`.                                                                                                             |
-| Rising `namespace_capacity`; `namespaces` at its limit                                                           | Raise `namespaces`.                                                                                                                                              |
-| Rising `owner_unavailable`; `owner_snapshot()` is `None` for every worker                                        | The owner is down or restarting. Check the parent process and owner logs; see [recovery](shared-cache.md#consistency-and-recovery).                              |
-| Rising `owner_unavailable`; a snapshot answers with `connections` at its limit and `rejected_connections` rising | Raise `connections` or reduce connections per worker.                                                                                                            |
-| Hit rate dropped and `incarnation` changed or `uptime_seconds` is small                                          | The owner restarted and its cache is warming again. Counters from before the restart are gone.                                                                   |
-| `evictions` rising with `cache_bytes` near its limit                                                             | The budget is too small for the working set. Raise `budget_bytes`, or lower per-entry size.                                                                      |
-| `index_entries` near its limit while `cache_bytes` has headroom                                                  | The index is full. Raise `slots`.                                                                                                                                |
-| Rising `stream_starting` with `startup_failed`                                                                   | The owner cannot open the stream. Check MongoDB reachability and permissions.                                                                                    |
-| Rising `progress_expired` with `progress_expired` status                                                         | The owner's stream stalled. Check owner load and MongoDB health.                                                                                                 |
+| Observation                                                                                                      | Likely cause and action                                                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rising `session`, `unsupported_options`, `shared_scope` or `unportable_key`                                      | Check sessions, options, collation and codecs against the [shared read restrictions](../reference/shared-cache.md#worker-managers-and-reads). Expect direct execution when the application needs those settings. |
+| Rising `database_not_authorized`                                                                                 | A database is missing from the server's `databases`.                                                                                                                                                             |
+| Rising `namespace_capacity`; `namespaces` at its limit                                                           | Raise `namespaces`.                                                                                                                                                                                              |
+| Rising `owner_unavailable`; `owner_snapshot()` is `None` for every worker                                        | The owner is down or restarting. Check the parent process and owner logs; see [recovery](shared-cache.md#consistency-and-recovery).                                                                              |
+| Rising `owner_unavailable`; a snapshot answers with `connections` at its limit and `rejected_connections` rising | Raise `connections` or reduce connections per worker.                                                                                                                                                            |
+| Hit rate dropped and `incarnation` changed or `uptime_seconds` is small                                          | The owner restarted and its cache is warming again. Counters from before the restart are gone.                                                                                                                   |
+| `evictions` rising with `cache_bytes` near its limit                                                             | The budget is too small for the working set. Raise `budget_bytes`, or lower per-entry size.                                                                                                                      |
+| `index_entries` near its limit while `cache_bytes` has headroom                                                  | The index is full. Raise `slots`.                                                                                                                                                                                |
+| Rising `stream_starting` with `startup_failed`                                                                   | The owner cannot open the stream. Check MongoDB reachability and permissions.                                                                                                                                    |
+| Rising `progress_expired` with `progress_expired` status                                                         | The owner's stream stalled. Check owner load and MongoDB health.                                                                                                                                                 |
 
 A worker-health endpoint can combine both scopes:
 

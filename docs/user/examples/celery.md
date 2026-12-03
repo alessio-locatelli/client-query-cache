@@ -1,6 +1,6 @@
 # Celery integration
 
-This adapter uses process-local `CacheManager` for its broader cached-read coverage. See [manager selection](../getting-started/choose-a-manager.md) for shared identity-read deployments.
+This adapter uses a process-local `CacheManager`. If several workers repeat the same queries, [compare process-local and shared caching](../getting-started/choose-a-manager.md).
 
 The adapter shares the manager's PyMongo client with Celery's MongoDB result backend and routes task metadata reads through a cached `find_one`. Celery still stores results through its raw MongoDB collection.
 
@@ -10,7 +10,7 @@ See the [example catalogue](index.md) for prerequisites, run commands, expected 
 
 ## Complete program
 
-The code below is included from the [canonical Python source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/celery_example.py).
+[Complete example source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/celery_example.py)
 
 <!-- fmt:off -->
 

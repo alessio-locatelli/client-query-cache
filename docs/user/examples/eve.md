@@ -1,6 +1,6 @@
 # Eve integration
 
-This adapter uses process-local `CacheManager` for its broader cached-read coverage. See [manager selection](../getting-started/choose-a-manager.md) for shared identity-read deployments.
+This adapter uses a process-local `CacheManager`. If several workers repeat the same queries, [compare process-local and shared caching](../getting-started/choose-a-manager.md).
 
 The Mongo data-layer subclass shares the manager's client with an Eve application. Its collection receiver caches `find`, `find_one`, and `count_documents` during GET/HEAD requests. Mutation precondition checks and operations without an HTTP request context use raw PyMongo reads. Eve retains its query construction, validation, writes, and response formatting. The example configures one database and ordinary document resources.
 
@@ -12,7 +12,7 @@ See the [example catalogue](index.md) for prerequisites, run commands, expected 
 
 ## Complete program
 
-The code below is included from the [canonical Python source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/eve_example.py).
+[Complete example source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/eve_example.py)
 
 <!-- fmt:off -->
 

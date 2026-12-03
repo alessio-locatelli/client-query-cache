@@ -11,8 +11,6 @@
 | MongoDB caching   | MongoDB 8.0+ on a replica set or sharded cluster                                                                                         |
 | Database access   | Collection reads and metadata (`listCollections`, plus `listIndexes` for unique-key discovery), and database-level `changeStream` access |
 
-Binary wheels include the Rust native module, which uses profile-guided optimization. Source builds use link-time optimization without profile guidance, so their performance may differ. They require [Rust and Cargo](https://rust-lang.org/tools/install) and are tested only with the stable Rust release that the package selects. With [rustup](https://rust-lang.github.io/rustup/), the build installs and uses that release automatically.
-
 For shared caching, also review the [owner and worker security requirements](../operations/shared-cache.md#security-and-monitoring).
 
 On reachable standalone MongoDB servers or versions below the minimum, reads run through PyMongo without caching. The manager logs a warning when it cannot establish a database change stream; see [stream health](../operations/monitoring.md#bypass-reasons-and-stream-health). Uncached reads still require a reachable server that can serve the operation; a missing server can raise PyMongo's `ServerSelectionTimeoutError`.
@@ -29,7 +27,11 @@ Or install with pip:
 pip install client-query-cache
 ```
 
-For optional telemetry, install `client-query-cache[otel]` and follow [Monitoring](../operations/monitoring.md#opentelemetry-metrics).
+For optional OpenTelemetry integration, install `client-query-cache[otel]` and follow [Monitoring](../operations/monitoring.md#opentelemetry-metrics).
+
+### Building from source
+
+Binary wheels include the Rust native module, which uses profile-guided optimization. Source builds use link-time optimization without profile guidance, so their performance may differ. They require [Rust and Cargo](https://rust-lang.org/tools/install) and are tested only with the stable Rust release that the package selects. With [rustup](https://rust-lang.github.io/rustup/), the build installs and uses that release automatically.
 
 ## Verify release provenance
 

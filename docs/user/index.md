@@ -1,26 +1,33 @@
 # client-query-cache
 
-Cache repeated PyMongo queries in your application, with synchronous and asyncio APIs. MongoDB change streams invalidate affected results when data changes, including writes by other clients.
+client-query-cache provides client-side query caching for PyMongo, with synchronous and asyncio APIs. In read-heavy applications, serving repeated queries from memory can reduce latency and traffic to MongoDB. MongoDB change streams automatically invalidate affected results after writes.
 
-For multiple trusted workers on one host, a **Rust-backed native shared cache** lets processes reuse the same cached documents and one change stream per active database. Workers avoid storing their own copies of the hot data. Process-local and shared managers cache the same six PyMongo read methods, including `find`, `aggregate` and counts; shared reads add [eligibility restrictions](reference/shared-cache.md#worker-managers-and-reads). The [manager comparison](getting-started/choose-a-manager.md) covers the differences.
+Pass your existing `MongoClient` to `CacheManager` and get a cached view of the collection you already query.
 
-Sharing has an owner process and admission costs. The [measured comparisons](benchmarks/shared-cache.md) show hot-read benefits and cold-read costs; neither Rust nor sharing guarantees a win for every workload.
+```python
+from client_query_cache import CacheManager
+
+products = client["shop"]["products"]
+
+with CacheManager(client) as manager:
+    cached_products = manager.get_cached_collection(products)
+    product = cached_products.find_one({"_id": "book"})
+    same_product = cached_products.find_one({"_id": "book"})
+```
+
+The second lookup can reuse the first result. Keep `products` for writes, administration and reads you want MongoDB to execute. The cached view supports [six read methods](usage/cached-reads.md#read-methods) and sends calls with unsupported query options through PyMongo. In a service, create the manager at startup, reuse it across requests, and close it before the client at shutdown.
+
+**When data changes**, MongoDB sends a notification on a change stream. If another client edits the book, a cached read can still return the old description until the manager processes that notification and removes the stored result. There is no fixed expiry time or guaranteed maximum delay. For a read that must see your write, use the [direct PyMongo session example](usage/consistency.md#read-after-write).
 
 ## Install and start
 
-1. [Check whether caching fits](getting-started/should-you-use-this.md) your consistency and workload needs.
-2. [Choose a manager](getting-started/choose-a-manager.md) for independent process-local caching or shared reads across workers.
-3. [Check the requirements and install](getting-started/installation.md).
-4. Follow the [synchronous](getting-started/synchronous.md) or [asyncio](getting-started/asyncio.md) quick start, or run the [shared FastAPI application](examples/fastapi-shared.md).
-
-Before using cached reads, review the [consistency guarantees](usage/consistency.md) and plan direct PyMongo reads where freshness is required.
-
-For hypothetical travel, retail, logistics, and reporting workflows, read [Use cases](use-cases.md).
+Caching requires standard (GIL-enabled) CPython 3.14+, PyMongo 4.18.1+, Linux x86-64 or ARM64 with glibc 2.28+, and a MongoDB 8.0+ replica set or sharded cluster. Check the [database permissions and installation instructions](getting-started/installation.md#requirements), then try the [synchronous](getting-started/synchronous.md) or [asyncio](getting-started/asyncio.md) quick start.
 
 ## Operate the application
 
-- [Cached reads](usage/cached-reads.md) and [eligibility](usage/eligibility.md) explain which requests can hit.
-- [Deployment](operations/index.md) covers ownership, memory, security and recovery for both managers.
-- [Monitoring](operations/monitoring.md) explains the diagnostics available in each mode.
-- [API reference](reference/api.md) gives exact call and configuration contracts.
-- [Examples](examples/index.md) provide runnable web applications and adapters.
+If different workers on one host often look up the same product, `SharedCacheManager` lets them reuse each other’s results through a Rust-backed native cache. [Compare the two managers](getting-started/choose-a-manager.md) for your workload and check the [shared deployment requirements](operations/shared-cache.md#supported-deployment).
+
+- [Decide which reads to cache](getting-started/should-you-use-this.md) using [examples from travel, retail, logistics and reporting](use-cases.md).
+- [Check which queries can be cached](reference/api.md#bypass-conditions) or [verify cache hits in a running application](usage/eligibility.md).
+- [Deploy and size the cache](operations/index.md) and [monitor hits and misses](operations/monitoring.md).
+- [Run an example application or adapter](examples/index.md).

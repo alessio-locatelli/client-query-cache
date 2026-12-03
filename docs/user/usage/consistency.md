@@ -1,8 +1,10 @@
 # Consistency
 
-Both managers invalidate asynchronously through MongoDB change streams. A cached read can return the value from before a write even after the write has returned. Once the relevant event is processed, affected entries are invalidated; a later read fetches or reuses a subsequently admitted result. There is no per-write catch-up barrier or guaranteed invalidation delay. Entries have no time-to-live or age limit, and the API offers no call to invalidate selected entries: change-stream events invalidate them, and capacity limits evict them.
+Suppose a client caches a product description and another client updates it in MongoDB. Until the cache processes the write notification from MongoDB's change stream, a cached read can return the old description, even after the write succeeds. Processing the notification removes the affected result. This is **invalidation**. The next eligible read can fetch the product again, and later reads can reuse the newly cached result.
 
-Eligible misses use primary, majority reads, including when read concern is unspecified. Direct PyMongo reads use the collection's chosen concern, normally the deployment default. Majority admission keeps data that could roll back out of the cache; it does not make hits current. See [read profiles and bypass conditions](../reference/api.md#bypass-conditions).
+Neither manager guarantees a maximum delay or provides a way to wait for a particular write to invalidate cached results. Entries have no fixed expiry time (TTL). Change events invalidate affected entries and capacity limits can evict them. There is no public call to invalidate selected entries.
+
+Eligible misses use primary, majority reads, including when read concern is unspecified. Direct PyMongo reads use the collection's chosen concern, normally the deployment default. Reading at majority concern keeps data that could roll back out of the cache. A hit can still return an old value. See [read profiles and bypass conditions](../reference/api.md#bypass-conditions).
 
 ## Read after write
 
@@ -52,6 +54,6 @@ Credential and role changes leave existing cached documents in place. Replace th
 
 1. Stop accepting affected cached reads. Drain or stop affected workers before serving under the new policy, and discard outstanding cached cursors. Copies already returned remain with their recipients.
 2. Close affected managers, then close their MongoDB clients. In a shared deployment, stop all workers attached to the affected server before the parent closes the server. Retire its `SharedCacheConnection` along with it.
-3. Create replacement MongoDB clients and managers with the intended credentials and read visibility before resuming traffic. For a shared cache, have the parent start a new `SharedCacheServer` with the intended credentials and database scope before creating the worker managers. Give its new connection only to trusted workers using the same MongoDB deployment and credentials with equivalent read visibility.
+3. Create replacement MongoDB clients and managers with the intended credentials and read visibility before resuming traffic. For a shared cache, have the parent start a new `SharedCacheServer` with the intended credentials and database scope before creating the worker managers. Before distributing the new connection, check [which workers may hold it](../operations/shared-cache.md#security-and-monitoring) under the new access policy.
 
 `cache_server.restart()` starts with an empty cache and reuses the server's MongoDB configuration and existing attachment credentials. Use a new server for the cutover. The [permission recovery exercise](../operations/permission-recovery.md) shows how an existing manager resumes caching when it gains change-stream access.

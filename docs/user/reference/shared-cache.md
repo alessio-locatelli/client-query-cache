@@ -1,6 +1,6 @@
 # Shared cache API
 
-Choose this API for [eligible collection reads](#worker-managers-and-reads) across [trusted same-host workers](../operations/shared-cache.md#security-and-monitoring). See [manager selection](../getting-started/choose-a-manager.md) for the comparison and [shared deployment](../operations/shared-cache.md) for lifecycle, security and recovery. The [FastAPI example](../examples/fastapi-shared.md) is executable.
+Use this API to share cached query results across worker processes on one host. See [how to choose a manager](../getting-started/choose-a-manager.md) or run the [FastAPI example](../examples/fastapi-shared.md).
 
 ## Server and connection
 
@@ -17,9 +17,9 @@ with SharedCacheServer(
     # Pass connection to workers and wait for them to finish within this block.
 ```
 
-`SharedCacheServer(mongodb_uri, databases, *, config=SharedCacheConfig(), client_options=None)` starts an owner process immediately. `databases` is a nonempty tuple of distinct, nonempty database names. `client_options` configures the owner's own PyMongo client; see the [owner and worker access requirements](../operations/shared-cache.md#security-and-monitoring). Owner change streams use a fixed 100 ms maximum idle wait; the shared API exposes no await-time override.
+`SharedCacheServer(mongodb_uri, databases, *, config=SharedCacheConfig(), client_options=None)` starts an owner process immediately. `databases` is a nonempty tuple of distinct, nonempty database names. `client_options` configures the owner's PyMongo client. Owner change streams use a fixed 100 ms maximum idle wait; the shared API exposes no await-time override.
 
-`cache_server.connection` is a picklable `SharedCacheConnection`, carrying private attachment credentials. Follow the [connection security requirements](../operations/shared-cache.md#security-and-monitoring) when distributing it.
+`cache_server.connection` is a picklable `SharedCacheConnection` carrying the credentials to read and submit cached values across all configured databases. Check [which workers may receive it](../operations/shared-cache.md#security-and-monitoring) before passing it on.
 
 `cache_server.restart()` replaces the shared cache owner process with an empty cache at the same endpoint. Attached workers reconnect lazily and warm again. `cache_server.close()` stops and reaps it; close is repeat-safe. Both must run in the creating parent. The parent must stop workers before closing the server. The server supports synchronous `with`, including for an asyncio application whose workers use async managers.
 
@@ -37,15 +37,15 @@ For asyncio, import `SharedCacheManager` from `client_query_cache.asynchronous` 
 
 Both variants provide `client`, `get_cached_collection(collection)`, `manager[database][collection]` and `close()`. They return `SharedCachedCollection` views with `.raw` for direct PyMongo operations. The supplied collection must belong to the worker's client; foreign-client collections raise `ValueError`. Creating several views is safe; retain one for repeated use. Closing a manager closes its attachments, leaving the client, other workers and server alive. Repeated closes are safe.
 
-Shared views cache the six [cached read methods](api.md#cached-read-methods): deterministic `find_one`, `find`, single-collection `aggregate`, `count_documents`, `estimated_document_count` and `distinct`. Filters, projections, supported sorting and pagination remain part of the request; tenant and authorization predicates must stay intact. Qualifying unique-key filters are eligible, with collection-wide invalidation. Exact `_id` reads retain narrower invalidation.
+Shared views cache the six [cached read methods](api.md#cached-read-methods): deterministic `find_one`, `find`, single-collection `aggregate`, `count_documents`, `estimated_document_count` and `distinct`. Filters, projections, supported sorting and pagination remain part of the request; tenant and authorization predicates must stay intact. A lookup by a unique index can be cached, but writes anywhere in the collection invalidate it. Lookups that pin an exact `_id` can stay cached when another document changes.
 
-The [query, option, session, read-profile and collection-type bypass rules](api.md#bypass-conditions) apply. Shared caching additionally requires portable keys, the standard document class and no custom codec registry. Explicit collation and the collection's default collation must be simple (binary). Unsupported calls execute through PyMongo. These restrictions preserve the shared key and metadata contracts; they do not change native query results or errors.
+First check [which queries and options can be cached](api.md#bypass-conditions). Shared caching additionally requires portable keys, the standard document class and no custom codec registry. Explicit collation and the collection's default collation must be simple (binary). Unsupported calls execute through PyMongo. These restrictions preserve the shared key and metadata contracts; they do not change native query results or errors.
 
 After an ordinary collection replaces a time-series collection, a worker may briefly continue to bypass caching until it rechecks the collection type. Eligible reads can then warm the cache with the existing workers and owner.
 
 `find()` returns a native cursor subclass immediately without issuing a query; await `aggregate()` with asyncio before consuming its cursor. Misses use native batching. Only complete, successful consumption can admit a cursor result; close abandoned cursors. Results exceeding `max_entry_bytes` are delivered completely without admission. Hit cursors own isolated snapshots through invalidation, eviction and manager closure. Clone and rewind start another execution using the current cache state. Explicit batching options and modifiers bypass caching as described in the API reference.
 
-Use the raw collection for writes and administration. Eligible misses use primary, majority reads and may return before shared admission completes; receiving a value is not proof of admission. Broader results invalidate on collection writes and relevant schema changes. Shared consistency remains [eventual](../usage/consistency.md), including for authorization changes.
+Use the raw collection for writes and administration. On a miss, an eligible read queries the primary with majority read concern. The worker may return the result before the owner has stored it, so even an immediate repeat can miss. Broader results invalidate on collection writes and relevant schema changes. Shared consistency remains [eventual](../usage/consistency.md), including for authorization changes.
 
 ## Configuration
 

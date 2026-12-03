@@ -1,6 +1,6 @@
 # py-abac integration
 
-This adapter uses process-local `CacheManager` for its broader cached-read coverage. See [manager selection](../getting-started/choose-a-manager.md) for shared identity-read deployments.
+This adapter uses a process-local `CacheManager`. If several workers repeat the same queries, [compare process-local and shared caching](../getting-started/choose-a-manager.md).
 
 The adapter routes py-abac's policy lookups through cached `find_one`, `find`, and `aggregate`, while policy creation and updates remain on the raw MongoDB storage. It consumes query cursors through the policy iterators expected by py-abac.
 
@@ -10,7 +10,7 @@ See the [example catalogue](index.md) for prerequisites, run commands, expected 
 
 ## Complete program
 
-The code below is included from the [canonical Python source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/py_abac_example.py).
+[Complete example source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/py_abac_example.py)
 
 <!-- fmt:off -->
 
