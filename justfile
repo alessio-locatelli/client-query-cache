@@ -197,23 +197,32 @@ docs-build:
     # warnings, including broken links.
     uv run --only-group docs -- zensical build -f docs/zensical.toml --clean --strict
 
-docs-build-editions stable_tag="":
+docs-build-editions stable_tag="" corrections_ref="":
     #!/usr/bin/env bash
     set -euo pipefail
 
     stable_tag="$1"
+    corrections_ref="$2"
     if [[ -z "${stable_tag}" ]]; then
         # GitHub CLI: https://cli.github.com/manual/gh_api
         # --jq: The default is the complete response. We override it because the
         # assembler needs only the selected release tag.
         stable_tag="$(gh api 'repos/{owner}/{repo}/releases/latest' --jq .tag_name)"
+        # ls-remote returns success with empty output for an absent ref. A transport
+        # failure aborts the recipe. Pin the advertised commit across the fetch.
+        advertised="$(git ls-remote origin "refs/heads/docs/${stable_tag}")"
+        corrections_ref="${advertised%%$'\t'*}"
+        refs=("refs/tags/${stable_tag}:refs/tags/${stable_tag}")
+        if [[ -n "${corrections_ref}" ]]; then
+            refs+=("${corrections_ref}")
+        fi
         # Git: https://git-scm.com/docs/git-fetch/2.56.1
         # --no-tags: The default is inherited remote.origin.tagOpt, otherwise
         # auto-following reachable tags. We override it because assembly needs only
         # the selected release tag.
-        git fetch --no-tags origin "refs/tags/${stable_tag}:refs/tags/${stable_tag}"
+        git fetch --no-tags origin "${refs[@]}"
     fi
-    uv run --only-group docs -- python -m development.scripts.build_versioned_docs "${stable_tag}"
+    uv run --only-group docs -- python -m development.scripts.build_versioned_docs "${stable_tag}" --corrections-ref "${corrections_ref}"
 
 verify-release tag='': build
     #!/usr/bin/env bash

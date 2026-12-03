@@ -54,7 +54,9 @@ def resolve(repo: Path, revision: Text) -> Text:
     )
 
 
-def select_sources(repo: Path, tag: Text, development: Text) -> Sources:
+def select_sources(
+    repo: Path, tag: Text, development: Text, corrections_ref: Text = ""
+) -> Sources:
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         raise ValueError("Stable source must be an exact vX.Y.Z release tag")
     stable = resolve(repo, f"refs/tags/{tag}")
@@ -63,6 +65,24 @@ def select_sources(repo: Path, tag: Text, development: Text) -> Sources:
     )
     if metadata["version"] != tag.removeprefix("v"):
         raise ValueError("Release tag and package version disagree")
+    if corrections_ref:
+        corrected = resolve(repo, corrections_ref)
+        git(repo, "merge-base", "--is-ancestor", stable, corrected)
+        if git(
+            repo,
+            "diff",
+            "--name-only",
+            stable,
+            corrected,
+            "--",
+            ".",
+            ":(exclude)docs/user/**",
+            ":(exclude)docs/examples/**",
+        ):
+            raise ValueError(
+                "Release corrections may change only public guides and examples"
+            )
+        stable = corrected
     return Sources(
         stable=stable,
         development=resolve(repo, development),
@@ -329,10 +349,13 @@ def assemble(repo: Path, sources: Sources, output: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stable_tag")
+    parser.add_argument("--corrections-ref", default="")
     parser.add_argument("--development-ref", default="HEAD")
     arguments = parser.parse_args()
     repo = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").decode().strip())
-    sources = select_sources(repo, arguments.stable_tag, arguments.development_ref)
+    sources = select_sources(
+        repo, arguments.stable_tag, arguments.development_ref, arguments.corrections_ref
+    )
     print(
         f"Stable ({sources['version']}): {sources['stable']}\n"
         f"Development: {sources['development']}",
