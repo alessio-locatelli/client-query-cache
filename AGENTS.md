@@ -90,15 +90,15 @@ For more details or a first time setup see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## User-facing prose (README, program output)
 
-- **No internal implementation details.** Don't expose internal implementation-level mechanics in a README. A README is a short, high-level description for a regular user, not a spec for the internals — use a concrete illustrative example instead of a formula.
+- Read the README, landing page, and each quick start in isolation as a PyMongo developer discovering the library. Lead with the workload, benefit, and first useful step. Introduce advanced options with a concrete use case and link to their guide. State prerequisites before the relevant step.
 - User-facing prose (README.md, `--help` text, CLI docs) must describe _current_ behavior only, in short, high-level, user-friendly language.
 - **No historical/postmortem framing.** Phrases like "the old default", "before this flag existed", "used to qualify for X" are meaningless to a reader who only has the current codebase — they imply a diff against a history the reader can't see and doesn't care about. Describe what the feature does today, full stop.
 - Non-recoverable persistent failures (such as missing files, missing dependencies, permission or access errors, etc.) must not go unreported. At minimum, produce a visible error message so users can either take corrective action or report the issue.
 - **Do not compete with official documentation:** Do not teach users how to install third-party tools, how to debug or configure their environment, etc. Use a short hint and a reference to the official resource.
 - Follow the editing policy in the HTML comment at the top of the [changelog source](CHANGELOG.md?plain=1).
-- **Single source of truth:** Document each fact, rule, or explanation in one canonical location. Link to it elsewhere instead of duplicating or paraphrasing the content.
-- **User-focused documentation:** Write for developers unfamiliar with the library's internals. Explain usage, configuration, and limitations clearly, with practical examples. Document low-level implementation details separately only when needed to understand non-obvious design decisions, invariants, or maintenance procedures; omit details that are self-evident from the code or serve no practical purpose.
-- Preserve the README's opening value proposition: explain the practical performance benefits, target workloads, and reasons to adopt the library before implementation details. Do not remove useful promotional messaging in the name of conciseness; keep performance claims accurate and supported by benchmarks.
+- Keep README differentiators easy to scan and support performance claims with benchmarks. Reserve internals for guides where they explain a decision, procedure, or limitation.
+- Link to one canonical explanation. When changing terminology, search the repository for the term, variants, and related references. Review matches in context, preserving historical records and unrelated meanings. Use plain language or link unfamiliar terms to their definition at first use on each page.
+- Before cutting text, identify the question it answers. Compare the finished and pre-cleanup versions for lost or buried information. Give capabilities, trade-offs, examples, and evidence the prominence their audience and purpose warrant. Link to moved material where readers need it.
 
 ## `context7.json`
 
