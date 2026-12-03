@@ -1,12 +1,10 @@
 # Share a cache across application workers
 
-Use `SharedCacheServer` when [trusted workers](#security-and-monitoring) on one host repeatedly make [eligible collection reads](../reference/shared-cache.md#worker-managers-and-reads). The server starts one cache-owner process; workers reuse its values and one change stream per active database. Sync and asyncio workers can share the same server. Each worker still owns a PyMongo client for misses, writes and uncached reads.
-
-Compare [the two managers](../getting-started/choose-a-manager.md) before adopting this model. Shared views cache the same six read methods as `CacheManager`, with additional eligibility restrictions. Sharing also requires an application parent that stays alive until every worker has stopped.
+For workers that repeatedly read the same data, one application parent can start a `SharedCacheServer` and keep it alive until all workers stop. Its separate owner process holds the cached results and one change stream per active database. Each sync or asyncio worker still creates its own PyMongo client for misses, writes and direct reads. [Compare the two managers](../getting-started/choose-a-manager.md) before choosing this deployment.
 
 ## Supported deployment
 
-Check the [package, shared-host and MongoDB requirements](../getting-started/installation.md#requirements), and review the [worker trust boundary](#security-and-monitoring) before passing a connection to workers.
+Use one host and the same MongoDB deployment, credentials and read access for the owner and all workers. Every holder of the connection can read and contribute to the entire shared cache. Check the [host and MongoDB requirements](../getting-started/installation.md#requirements) and [how to protect the connection](#security-and-monitoring).
 
 ## Startup and shutdown
 
@@ -61,15 +59,15 @@ To disable shared caching, follow [Rollback to plain PyMongo](../reference/api.m
 
 ## Which reads share data?
 
-The [shared-read contract](../reference/shared-cache.md#worker-managers-and-reads) defines eligible queries, supported options, direct-read fallback and admission behavior. Use it to check whether your application's read mix can benefit from sharing.
+Shared views support all six cached read methods. Check [which queries and options can use the cache](../reference/api.md#bypass-conditions) and the [additional restrictions for shared reads](../reference/shared-cache.md#worker-managers-and-reads).
 
 ## Collection names and capacity
 
-`namespaces` sets how many database/collection pairs the server can track at once. Size it for the collections workers use concurrently. A processed collection drop releases its capacity, so applications can create, use and remove collections over time.
+`SharedCacheConfig.namespaces` limits the number of distinct database/collection pairs the owner can track across all workers. For example, if workers cache reads from `events_2026_10_17` and then `events_2026_10_18`, the two collections occupy two slots even if workers now read only the newer one. Evicting cached results leaves those slots occupied.
 
-When every slot is in use, reads for another collection still run through MongoDB and bypass shared caching. They do not add namespace metadata; caching can resume after a tracked collection is dropped. For example, `events_2026_10_17` and `events_2026_10_18` can be separate collections when the configured capacity covers the number used at the same time.
+When every slot is occupied, reads of untracked collections go directly to MongoDB. Once the owner processes a tracked collection’s drop, another collection can use the freed slot.
 
-For example, store events from every day in one `events` collection, with the day recorded in each document:
+To use one slot for many days of events, store the day in each document in a single `events` collection:
 
 ```json
 [
@@ -104,8 +102,8 @@ Each group is independent. For workloads that require shared cache state across 
 
 ## Security and monitoring
 
-Keep `SharedCacheConnection` private; do not log or persist it. All participants must use the same MongoDB deployment, credentials and read visibility. A connection grants access to every configured database. Never share it across security principals or mutually untrusted workers, even if collection names contain tenant IDs.
+Keep `SharedCacheConnection` private. Never log or persist it. The private Unix endpoint is restricted to its operating-system user and requires the connection credential. The owner and workers must use the same MongoDB deployment and credentials with equivalent read visibility. Although workers map values read-only, any holder of the credential can read all shared values across the configured databases and submit values for other workers to use.
 
-The private Unix endpoint is restricted to its operating-system user and requires the connection credential. Workers receive read-only shared value mappings, but every credential holder is trusted to read all shared values and submit values for caching. Sharing is not an authorization boundary. Follow the [freshness and authorization guidance](../usage/consistency.md#freshness-and-authorization) when access changes.
+Keep separate caches for workers whose data or writes must be isolated. Within one application, workers may serve multiple tenants if the application authorizes each request and keeps the authorized tenant in its query. Putting tenant IDs in collection names does nothing to restrict a worker that holds the connection. See [freshness and authorization](../usage/consistency.md#freshness-and-authorization).
 
 Use the [shared-manager monitoring guide](monitoring.md#shared-manager-diagnostics) to interpret worker statistics and the owner snapshot and to investigate low reuse. The [release workload measurements](../benchmarks/shared-cache.md) provide a comparison to reproduce for your application.
