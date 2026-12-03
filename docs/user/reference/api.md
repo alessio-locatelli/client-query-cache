@@ -66,7 +66,7 @@ Cached views expose nothing else. PyMongo methods such as `insert_one`, `create_
 
 ## Cached read methods
 
-`CachedCollection` provides six cached reads. Eligible reads can reuse cached results; ineligible reads execute through PyMongo. Cached views remain read-only: writes and other methods belong on the PyMongo collection or `.raw`.
+`CachedCollection` provides six read methods. A call that meets the [conditions for caching](#bypass-conditions) can reuse a stored result. Otherwise it runs through PyMongo. Cached views remain read-only: writes and other methods belong on the PyMongo collection or `.raw`.
 
 | Method                     | Synchronous result | Asyncio call                                   | Cache lookup and execution                                                  |
 | -------------------------- | ------------------ | ---------------------------------------------- | --------------------------------------------------------------------------- |
@@ -145,7 +145,7 @@ preserve the driver's errors.
 predicates, and qualifying unique-index `find_one()` reads can retain a cached result after writes to other
 documents. For example, `cached_collection.find_one({"_id": order_id, "customer_id": customer_id})`
 keeps its cached result when another order changes. Partial, sparse and hashed indexes do not qualify for this optimization.
-Unique-index collation must have a confirmed match: inherited defaults and fully specified explicit matches
+The unique-key filter must match exactly the indexed fields by equality, and its collation must match the index: inherited defaults and fully specified explicit matches
 qualify; an explicit collation with omitted defaults may use collection-wide invalidation instead.
 
 For all other eligible `find_one()` queries, any write to the collection
@@ -153,8 +153,7 @@ invalidates the cached result, including a cached miss.
 
 ## Bypass conditions
 
-A read bypasses the cache — executing as a normal PyMongo call instead of a lookup or admission — whenever caching
-it safely isn't possible:
+For the six methods above, these conditions send the read through PyMongo. This is a cache bypass. The [cache diagnostics exercise](../usage/eligibility.md) shows how to recognize one.
 
 - The caller supplies a session or uses `session.bind()`, a read preference other than primary, or a read concern other than majority. Leaving read concern unspecified (the common case) does not bypass caching: an eligible miss reads from the primary with [`majority` read concern](https://www.mongodb.com/docs/manual/reference/read-concern-majority/), while an uncached read uses the deployment's [default read concern](https://www.mongodb.com/docs/manual/reference/mongodb-defaults/), normally `local`. Majority reads usually perform comparably, but they return only writes acknowledged by a majority of replica set members. While replication lags or no majority commit point is available, a miss can therefore return older data than a `local` read, or fail where a `local` read would succeed. Majority reads keep writes that could later roll back out of the cache; they do not make hits current, because [invalidation](../usage/consistency.md) remains asynchronous.
 - Find cursor-only requests (tailable, exhaust, partial results), explicit find batching, unsupported find options, and aggregation batching supplied at invocation execute natively. `$changeStream` pipelines also execute natively without caching.

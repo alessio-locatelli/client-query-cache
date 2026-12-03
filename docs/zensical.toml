@@ -18,7 +18,7 @@ nav = [
   ] },
   { "Usage" = [
     { "Cached reads" = "usage/cached-reads.md" },
-    { "Eligibility exercise" = "usage/eligibility.md" },
+    { "Check cache use" = "usage/eligibility.md" },
     { "Consistency" = "usage/consistency.md" },
   ] },
   { "Benchmarks" = [

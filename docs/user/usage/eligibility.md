@@ -1,12 +1,14 @@
 # Observe cache eligibility
 
-These exercises use process-local `CacheManager` diagnostics. For cross-process hits and invalidation, run the [shared FastAPI self-check](../examples/fastapi-shared.md).
+To check whether a query can use the cache, start with the [query and option rules](../reference/api.md#bypass-conditions) and the [additional restrictions for shared reads](../reference/shared-cache.md#worker-managers-and-reads).
 
-Run the [compact FastAPI self-check](../examples/fastapi-minimal.md) to see these outcomes against a disposable replica set. The fragments below come from that executable program: `owned` contains its application resources, and `observed_bypass` checks public snapshots before and after a fully consumed read.
+To see what happened to a particular read, run the [compact FastAPI self-check](../examples/fastapi-minimal.md) on a disposable replica set. It compares process-local snapshots before and after each read. A rise in `hits` means a stored result was reused. A rise in `misses` means a lookup found no usable result. `bypass_reasons` explains why the manager skipped a cache operation, and `oversized_bypasses` counts results too large to store. For cross-worker reuse, run the [shared FastAPI self-check](../examples/fastapi-shared.md).
+
+In the excerpts, `owned` holds the application resources and `observed_bypass` takes the before-and-after snapshots around a fully consumed read.
 
 ## Miss followed by hit
 
-With the stream healthy and the document not yet cached, the first request records one miss and the repeated request records one hit. Startup and concurrent writes can affect admission; the self-check seeds data before application startup and waits for stream readiness.
+With the stream healthy and the document not yet cached, the first request records one miss and the repeated request records one hit. The self-check seeds the document before starting the application and waits for a healthy stream so startup or a concurrent write does not obscure the result.
 
 <!-- fmt:off -->
 
@@ -46,7 +48,7 @@ The sampling pipeline is executed inside the self-check's observation wrapper so
 
 ## Oversized result
 
-The example sets `max_entry_bytes` to 1 KiB and seeds a document with a 2,048-character description. Reading it delivers the complete document, records one miss and one `oversized_bypasses` event, and leaves ordinary `bypasses` unchanged. Repeating the read still cannot admit that document.
+The example sets `max_entry_bytes` to 1 KiB and seeds a document with a 2,048-character description. Reading it delivers the complete document, records one miss and one `oversized_bypasses` event, and leaves ordinary `bypasses` unchanged. The document is still too large to store on the next read.
 
 <!-- fmt:off -->
 
@@ -60,4 +62,4 @@ The example sets `max_entry_bytes` to 1 KiB and seeds a document with a 2,048-ch
 
 The PATCH response uses the raw collection and leaves hit, miss, and bypass counters unchanged. A direct read is not a cache bypass: it never enters the cached view. Session-bound reads through the cached view do enter it and record `session` bypasses.
 
-These are selected examples. The [API reference](../reference/api.md#bypass-conditions) is the complete eligibility contract, and [monitoring](../operations/monitoring.md#observability) explains counter accounting and stream health. Snapshot differences are easiest to interpret in an isolated exercise; concurrent requests contribute to the same manager-wide counters.
+In a running service, concurrent requests contribute to the same manager-wide counters. See [how to interpret cache statistics](../operations/monitoring.md#observability).
