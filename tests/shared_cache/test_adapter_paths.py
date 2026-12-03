@@ -913,12 +913,17 @@ def test_local_misses_use_the_control_queue_or_reconnect_after_data_channel_loss
 
 
 @pytest.mark.parametrize(
-    ("queue_drop", "recovered", "expired"),
+    (
+        "queue_drop",
+        "recovered",
+        "expected_native_admission_drops",
+        "expected_reconnects",
+    ),
     [
-        (False, False, False),
-        (True, False, False),
-        (True, True, False),
-        (True, True, True),
+        (False, False, 0, 0),
+        (True, False, 0, 0),
+        (True, True, 0, 1),
+        (True, True, 1, 0),
     ],
     ids=("other-drop", "queue-full", "queue-recovered", "recovery-expired"),
 )
@@ -929,7 +934,8 @@ def test_only_active_queue_recovery_makes_disconnected_misses_reconnect(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
     queue_drop: bool,
     recovered: bool,
-    expired: bool,
+    expected_native_admission_drops: NonNegativeInt,
+    expected_reconnects: NonNegativeInt,
 ) -> None:
     _owner, reads = open_reads(
         replace(_SHARED_INDEX, local_miss_admission=True, native_admission_queue=True)
@@ -947,16 +953,12 @@ def test_only_active_queue_recovery_makes_disconnected_misses_reconnect(
         assert endpoint.admission_recovery.enqueued(
             endpoint.admission_recovery.generation
         )
-    if expired:
+    if expected_native_admission_drops > 0:
         time.sleep(_PAST_REATTACH_BACKOFF_SECONDS)
     if counters is not None:
-        counters.native_admission_drops = (
-            int(expired)  # pytriage: TR6 - Counters hold ints.
-        )
-        counters.native_admission_recoveries = (
-            int(expired)  # pytriage: TR6 - Counters hold ints.
-        )
-    reconnect = recovered and not expired
+        counters.native_admission_drops = expected_native_admission_drops
+        counters.native_admission_recoveries = expected_native_admission_drops
+    reconnect = expected_reconnects > 0
 
     wait_for(
         lambda: reads.find_one(0) is not None and (not reconnect or endpoint.connected)
@@ -966,9 +968,9 @@ def test_only_active_queue_recovery_makes_disconnected_misses_reconnect(
     assert reads.find_one(0) is not None
     if before is not None:
         assert counters is not None
-        assert counters.requests == before[0] + reconnect
-        assert counters.connects == before[1] + reconnect
-        assert counters.native_admissions == int(not reconnect)
+        assert counters.requests == before[0] + expected_reconnects
+        assert counters.connects == before[1] + expected_reconnects
+        assert counters.native_admissions == 1 - expected_reconnects
         assert reads.manager.observation.hits == 1
     assert not reads.detached
 
@@ -977,7 +979,7 @@ def test_only_active_queue_recovery_makes_disconnected_misses_reconnect(
         wait_for(lambda: reads.retained(1))
         if before is not None:
             assert counters is not None
-            assert counters.requests == before[0] + int(reconnect)
+            assert counters.requests == before[0] + expected_reconnects
             assert counters.native_admissions == 1
 
 
