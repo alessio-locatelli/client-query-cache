@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import errno
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -105,6 +107,111 @@ def test_selects_exact_release_and_independent_development(
         stable=stable, development=development_source, version=RELEASE_VERSION
     )
     assert stable != development_source
+
+
+@pytest.fixture
+def guide_correction(release_repo: Path) -> Text:
+    (release_repo / "docs/user/guide.md").write_text("# Corrected guide\n")
+    return commit(release_repo)
+
+
+@pytest.fixture
+def publication_checkout(
+    release_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    project = Path(__file__).resolve().parents[1]
+    checkout = tmp_path / "publication"
+    git(release_repo, "branch", "development", RELEASE_TAG)
+    run(
+        tmp_path,
+        "git",
+        "clone",
+        "--depth=1",
+        "--no-tags",
+        "--branch",
+        "development",
+        release_repo.as_uri(),
+        str(checkout),
+    )
+    shutil.copyfile(project / "justfile", checkout / "justfile")
+    gh = tmp_path / "gh"
+    gh.write_text(f"#!/bin/sh\necho {RELEASE_TAG}\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.setenv("PYTHONPATH", str(project), prepend=os.pathsep)
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", sys.prefix)
+    monkeypatch.setenv("UV_NO_SYNC", "true")
+    return checkout
+
+
+@pytest.mark.parametrize("has_backport", [False, True], ids=["tag", "backport"])
+def test_build_discovers_published_guides(
+    publication_checkout: Path,
+    release_repo: Path,
+    guide_correction: Text,
+    has_backport: bool,
+) -> None:
+    if has_backport:
+        git(release_repo, "branch", f"docs/{RELEASE_TAG}", guide_correction)
+    run(publication_checkout, "just", "docs-build-editions")
+    stable = publication_checkout / "docs/.cache/site/stable/guide/index.md"
+    assert (
+        "Corrected guide" if has_backport else 'print("released")'
+    ) in stable.read_text()
+
+
+@pytest.mark.parametrize("failure", ["lookup", "fetch"])
+def test_failed_discovery_cannot_publish_from_local_tag(
+    publication_checkout: Path,
+    release_repo: Path,
+    failure: Text,
+) -> None:
+    git(publication_checkout, "tag", "--no-sign", RELEASE_TAG)
+    if failure == "lookup":
+        # Keep the release fetch reachable so ignoring a failed lookup would publish.
+        git_command = shutil.which("git")
+        assert git_command is not None
+        wrapper = publication_checkout.parent / "git"
+        wrapper.write_text(
+            f'#!/bin/sh\n[ "$1" != ls-remote ] || exit 1\nexec "{git_command}" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+    else:
+        git(release_repo, "config", "uploadpack.hideRefs", f"refs/tags/{RELEASE_TAG}")
+    with pytest.raises(subprocess.CalledProcessError):
+        run(publication_checkout, "just", "docs-build-editions")
+    assert not (publication_checkout / "docs/.cache/site").exists()
+
+
+def test_selects_corrected_guides_for_same_release(
+    release_repo: Path, guide_correction: Text
+) -> None:
+    assert select_sources(
+        release_repo, RELEASE_TAG, RELEASE_TAG, guide_correction
+    ) == Sources(
+        stable=guide_correction,
+        development=resolve(release_repo, RELEASE_TAG),
+        version=RELEASE_VERSION,
+    )
+
+
+def test_rejects_corrections_with_package_changes(
+    release_repo: Path, development_source: Text
+) -> None:
+    with pytest.raises(ValueError, match="only public guides and examples"):
+        select_sources(release_repo, RELEASE_TAG, "HEAD", development_source)
+
+
+def test_rejects_unrelated_snapshot_with_identical_files(release_repo: Path) -> None:
+    tree = git(release_repo, "rev-parse", "HEAD^{tree}").decode().strip()
+    unrelated = (
+        git(release_repo, "commit-tree", tree, "-m", "Independent root")
+        .decode()
+        .strip()
+    )
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        select_sources(release_repo, RELEASE_TAG, "HEAD", unrelated)
+    assert failure.value.returncode == 1
 
 
 @pytest.mark.parametrize(
