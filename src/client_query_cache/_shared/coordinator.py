@@ -981,7 +981,7 @@ class SharedCacheOwner:
             return  # pragma: lax no cover (peer reset timing)
         connection.closed = True
         self._selector.unregister(connection.sock)
-        for handle_id in tuple(connection.handles):  # pytriage: TR6 - Loop releases.
+        for handle_id in connection.handles:
             self._release(handle_id)
         connection.handles.clear()
         connection.outbox.clear()
