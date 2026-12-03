@@ -332,9 +332,7 @@ def record_capture(
 ) -> tuple[LagCaptureWindows, tuple[NonNegativeInt, ...]]:
     captures = LagCaptureWindows(LagCaptureWindowConfig(6, 20, 16))
     admitted_ordinals = tuple(
-        index
-        for index in range(1, event_count + 1)
-        if captures.record(float(index))  # pytriage: TR6 - Float samples.
+        index for index in range(1, event_count + 1) if captures.record(index)
     )
     return captures, admitted_ordinals
 
