@@ -530,10 +530,11 @@ async def test_single_final_batch_requires_caller_consumption(cursors: Binding) 
     cursor = view.find({}).sort("_id").limit(3)
     assert await materialize(cursor, 1) == cursors["documents"][:1]
     assert cursor.cursor_id == 0
-    assert cursor.alive
+    was_alive = cursor.alive
+    assert was_alive
     assert view.database.manager.snapshot().entry_count == 0
     assert await materialize(cursor, 2) == cursors["documents"][1:3]
-    assert not bool(cursor.alive)  # pytriage: TR6 - Undo mypy's narrowing.
+    assert not cursor.alive
     assert view.database.manager.snapshot().entry_count == 1
 
 
