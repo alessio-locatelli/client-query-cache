@@ -42,7 +42,7 @@ from development.scripts.pgo_training import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection, Iterable
 
     from client_query_cache._core.keys import AliasKey
     from development.scripts.pgo_training import Workload
@@ -257,7 +257,7 @@ def measure_once(builder: Builder, limits: Limits) -> float:
 
 
 def collect(
-    workloads: list[str], configs: list[str], rounds: int, seed: int
+    workloads: Collection[str], configs: list[str], rounds: int, seed: int
 ) -> list[Sample]:
     generator = random.Random(seed)
     samples: list[Sample] = []
@@ -273,7 +273,7 @@ def collect(
 
 
 def summarize(
-    samples: list[Sample], workloads: list[str], configs: list[str], seed: int
+    samples: list[Sample], workloads: Iterable[str], configs: list[str], seed: int
 ) -> dict[str, dict[str, dict[str, float]]]:
     generator = random.Random(seed)
     table: dict[str, dict[str, dict[str, float]]] = {}
@@ -331,12 +331,12 @@ def main() -> None:
     parser.add_argument(
         "--workloads",
         nargs="*",
-        default=list(WORKLOADS),  # pytriage: TR6 - Default to the dict keys.
+        default=WORKLOADS.keys(),
     )
     parser.add_argument(
         "--configs",
         nargs="*",
-        default=list(CONFIGS),  # pytriage: TR6 - Default to the dict keys.
+        default=CONFIGS.keys(),
     )
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args()
