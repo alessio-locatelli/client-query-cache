@@ -32,7 +32,7 @@ from client_query_cache._core.stream_events import route_change_event
 from client_query_cache._shared.wire import KeyCache, encode_key
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from typing import Any
 
     from client_query_cache._core.keys import AliasKey
@@ -865,7 +865,7 @@ CORE_POLICY_INDEPENDENT = frozenset(
 
 
 def train(
-    names: Sequence[str],
+    names: Iterable[str],
     seconds: float,
     *,
     disabled_share: float = DEFAULT_DISABLED_SHARE,
@@ -902,7 +902,7 @@ def main() -> None:
     parser.add_argument(
         "--workloads",
         nargs="*",
-        default=list(WORKLOADS),  # pytriage: TR6 - Default to the dict keys.
+        default=WORKLOADS.keys(),
     )
     parser.add_argument("--disabled-share", type=float, default=DEFAULT_DISABLED_SHARE)
     arguments = parser.parse_args()
