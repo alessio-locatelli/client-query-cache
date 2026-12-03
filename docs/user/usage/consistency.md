@@ -1,8 +1,10 @@
 # Consistency
 
-Both managers invalidate asynchronously through MongoDB change streams. A cached read can return the value from before a write even after the write has returned. Once the relevant event is processed, affected entries are invalidated; a later read fetches or reuses a subsequently admitted result. There is no per-write catch-up barrier or guaranteed invalidation delay. Entries have no time-to-live or age limit, and the API offers no call to invalidate selected entries: change-stream events invalidate them, and capacity limits evict them.
+Suppose a client caches a product description and another client updates it in MongoDB. Until the cache processes the write notification from MongoDB's change stream, a cached read can return the old description, even after the write succeeds. Processing the notification removes the affected result. This is **invalidation**. The next eligible read can fetch the product again, and later reads can reuse the newly cached result.
 
-Eligible misses use primary, majority reads, including when read concern is unspecified. Direct PyMongo reads use the collection's chosen concern, normally the deployment default. Majority admission keeps data that could roll back out of the cache; it does not make hits current. See [read profiles and bypass conditions](../reference/api.md#bypass-conditions).
+Neither manager guarantees a maximum delay or provides a way to wait for a particular write to invalidate cached results. Entries have no fixed expiry time (TTL). Change events invalidate affected entries and capacity limits can evict them. There is no public call to invalidate selected entries.
+
+Eligible misses use primary, majority reads, including when read concern is unspecified. Direct PyMongo reads use the collection's chosen concern, normally the deployment default. Reading at majority concern keeps data that could roll back out of the cache. A hit can still return an old value. See [read profiles and bypass conditions](../reference/api.md#bypass-conditions).
 
 ## Read after write
 
