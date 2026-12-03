@@ -86,7 +86,9 @@ Connection capacity must cover each worker's control and request connections; sy
 
 For read-after-write and authorization decisions, follow the [consistency guidance](../usage/consistency.md).
 
-If the owner silently stalls, hits stop within three seconds of its last successful upstream stream poll. That is an outage safeguard, not a maximum write-to-invalidation delay. Detected transport disconnects disable the affected mapping immediately. During temporary owner outages, workers use their own clients for direct reads, with bounded attachment attempts and retry cooldowns. The database operation still depends on the client's timeouts and can fail.
+If the owner stops receiving change-stream responses for a database, workers stop serving new cache hits for that database and query MongoDB with their own clients. A worker that detects a lost connection to the owner immediately stops using the cached data from that connection. A silent stall disables new hits within three seconds of the owner’s last successful poll, even if the connection still appears open. A poll can succeed without returning any changes. The three seconds bound how long a stalled stream can serve new hits. There is no deadline for a particular write to invalidate a cached result.
+
+During a temporary owner outage, workers retry attachment with bounded attempts and cooldowns. Reads through each worker’s client still depend on MongoDB availability and the client’s timeouts.
 
 ### Recover a worker group
 
