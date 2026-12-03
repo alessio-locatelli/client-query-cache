@@ -2,7 +2,7 @@
 
 ## Context
 
-Applications choose between a cache within one process and a cache shared by trusted same-host workers. Shared caching requires a parent-owned server, a common trust boundary, and a different shutdown order. Process-local caching requires only a caller-owned PyMongo client.
+Applications choose between a cache within one process and a cache shared by workers on one host. Sharing introduces a parent-owned server, a different shutdown order and a credential that lets each worker [read and supply values for the entire cache](../../user/operations/shared-cache.md#security-and-monitoring). Process-local caching requires only a caller-owned PyMongo client.
 
 The shared API deliberately exposes an explicit owner. The [public measurements](../../user/benchmarks/shared-cache.md) show that sharing is a workload choice: it reduces duplicated streams and values but has owner and miss costs.
 

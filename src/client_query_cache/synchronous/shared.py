@@ -34,7 +34,7 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
 class SharedCacheManager[DocumentType: Mapping[str, Any]](
     _SharedCacheManager[DocumentType]
 ):
-    """Attach a worker-owned client to a trusted same-host server."""
+    """Attach a worker's PyMongo client to a cache server on the same host."""
 
     __slots__ = ()
 

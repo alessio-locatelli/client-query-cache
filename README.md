@@ -8,39 +8,20 @@
 
 **Speed up read-heavy, high-throughput Python applications.** `client-query-cache` serves eligible repeated PyMongo reads from memory, reducing read latency and avoiding MongoDB round trips on cache hits.
 
-Add caching through an explicit [cached collection view](https://alessio-locatelli.github.io/client-query-cache/usage/cached-reads/). Keep your existing MongoDB queries and use PyMongo for writes.
+Keep your existing PyMongo client and queries. Use a [cached collection view](https://alessio-locatelli.github.io/client-query-cache/usage/cached-reads/) for repeated reads and the original collection for writes.
 
-- **[Synchronous](https://alessio-locatelli.github.io/client-query-cache/getting-started/synchronous/) and [asyncio](https://alessio-locatelli.github.io/client-query-cache/getting-started/asyncio/) APIs** for long-lived Python applications.
-- **[MongoDB change streams](https://alessio-locatelli.github.io/client-query-cache/usage/consistency/)** invalidate affected results, including writes from other applications.
-- **[Shared caching across application workers](https://alessio-locatelli.github.io/client-query-cache/operations/shared-cache/)** on one [supported Linux host](https://alessio-locatelli.github.io/client-query-cache/getting-started/installation/#requirements) reduces duplicate cached documents and uses one change stream per active database.
-- **[A Rust-backed shared cache](https://alessio-locatelli.github.io/client-query-cache/benchmarks/shared-cache/)** serves eligible warm reads from native shared memory without a MongoDB round trip.
-
-Choose `CacheManager` for caching within one process, or `SharedCacheManager` to reuse eligible collection reads across trusted same-host workers. Both support sync and asyncio. See [which manager to choose](https://alessio-locatelli.github.io/client-query-cache/getting-started/choose-a-manager/).
-
-Both cache managers can serve eligible reads from memory, falling back to PyMongo for cache misses and bypasses. MongoDB change streams asynchronously invalidate cached results.
-
-```mermaid
-flowchart TB
-    App["Python application"]
-    API["client-query-cache"]
-    Cache["In-memory cache<br/>(per-process or shared across processes)"]
-    DB[("MongoDB")]
-
-    App -->|"Query"| API
-    API -->|"Cache lookup"| Cache
-    Cache -->|"Hit"| API
-    API -->|"Miss / bypass"| DB
-    DB -.->|"Change-stream invalidation"| Cache
-```
-
-[Benchmarks](https://alessio-locatelli.github.io/client-query-cache/benchmarks/shared-cache/) compare direct reads, independent caches and shared caching. Sharing avoids duplicated values and streams, but its owner process and cache misses have costs. Rust does not guarantee a faster application or lower total memory for every workload.
+- **[Automatic invalidation](https://alessio-locatelli.github.io/client-query-cache/usage/consistency/)** uses MongoDB change streams to remove affected results after a write, even when another application makes the change.
+- **[Synchronous](https://alessio-locatelli.github.io/client-query-cache/getting-started/synchronous/) and [asyncio](https://alessio-locatelli.github.io/client-query-cache/getting-started/asyncio/) APIs** work with PyMongo’s `MongoClient` and `AsyncMongoClient`, respectively.
+- **[Rust-backed shared caching](https://alessio-locatelli.github.io/client-query-cache/operations/shared-cache/)** lets workers on one host reuse the same cached documents in native shared memory and share one change stream per active database.
 
 ![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 103 microseconds; direct Atlas M0 read, 65.5 milliseconds; cached read in either deployment, 8.01 microseconds.](docs/user/assets/benchmark-latency-light.svg#gh-light-mode-only)
 ![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 103 microseconds; direct Atlas M0 read, 65.5 milliseconds; cached read in either deployment, 8.01 microseconds.](docs/user/assets/benchmark-latency-dark.svg#gh-dark-mode-only)
 
-The graphic shows [process-local measurements from local and remote MongoDB deployments](https://alessio-locatelli.github.io/client-query-cache/benchmarks/#illustrative-read-latency); it is separate from the shared-cache comparison above.
+The chart illustrates a process-local cache hit. Savings depend on your workload and the round trip to your database. [See the benchmark setup and measurements](https://alessio-locatelli.github.io/client-query-cache/benchmarks/#illustrative-read-latency).
 
 ## Quick start
+
+Check the [Python, platform, and MongoDB requirements](https://alessio-locatelli.github.io/client-query-cache/getting-started/installation/#requirements) before installing.
 
 ```bash
 uv add client-query-cache
@@ -48,7 +29,7 @@ uv add client-query-cache
 
 Or use `pip install client-query-cache`.
 
-Start a MongoDB server before running this example. For local development, follow the [single-member replica-set setup](https://alessio-locatelli.github.io/client-query-cache/getting-started/installation/#local-mongodb).
+Caching needs a MongoDB 8.0+ replica set or sharded cluster with change-stream access. Reads on a standalone server go through PyMongo. To try the example locally, [start a single-member replica set](https://alessio-locatelli.github.io/client-query-cache/getting-started/installation/#local-mongodb).
 
 ```python
 from pymongo import MongoClient
@@ -68,13 +49,29 @@ with (
     cached_collection.find_one({"_id": "example"})  # Repeated reads can hit the cache.
 ```
 
-Check the [platform and MongoDB requirements](https://alessio-locatelli.github.io/client-query-cache/getting-started/installation/#requirements) before installing. [Read eligibility](https://alessio-locatelli.github.io/client-query-cache/reference/api/#bypass-conditions) determines which requests can use the cache.
+The second lookup can reuse the first result. In a service, create the manager at startup, reuse it across requests, and close it before the client. The [synchronous](https://alessio-locatelli.github.io/client-query-cache/getting-started/synchronous/) and [asyncio](https://alessio-locatelli.github.io/client-query-cache/getting-started/asyncio/) quick starts show how to verify a cache hit.
 
-Eligible cache misses read from the primary with majority read concern; collections configured with another read preference or read concern bypass the cache. Invalidation is asynchronous, with no guaranteed delay: after a write, cached reads can return the preceding value until its change event is processed. There is no time-to-live, entry-age limit or manual invalidation call. Use direct PyMongo reads with suitable consistency controls for read-after-write and current authorization; see [consistency](https://alessio-locatelli.github.io/client-query-cache/usage/consistency/).
+After a write, including one made by another client, a cached read can return the old value until the cache processes the change notification. There is no fixed expiry or guaranteed maximum delay. If a request must see its own write, use [a direct PyMongo read with the appropriate session and concerns](https://alessio-locatelli.github.io/client-query-cache/usage/consistency/#read-after-write).
+
+```mermaid
+flowchart TB
+    App["Python application"]
+    API["client-query-cache"]
+    Cache["In-memory cache<br/>(per-process or shared across processes)"]
+    DB[("MongoDB")]
+
+    App -->|"Query"| API
+    API -->|"Cache lookup"| Cache
+    Cache -->|"Hit"| API
+    API -->|"Miss / bypass"| DB
+    DB -.->|"Change-stream invalidation"| Cache
+```
+
+An eligible miss reads from the primary with majority read concern. Queries that require a different read preference or concern run through PyMongo. [Check which reads can be cached](https://alessio-locatelli.github.io/client-query-cache/reference/api/#bypass-conditions).
 
 ## Run an application
 
-Start with the [synchronous](https://alessio-locatelli.github.io/client-query-cache/getting-started/synchronous/) or [asyncio](https://alessio-locatelli.github.io/client-query-cache/getting-started/asyncio/) tutorial. The [shared FastAPI example](https://alessio-locatelli.github.io/client-query-cache/examples/fastapi-shared/) runs real Granian workers and verifies cross-process hits, invalidation and graceful shutdown. The [compact FastAPI example](https://alessio-locatelli.github.io/client-query-cache/examples/fastapi-minimal/) demonstrates process-local caching.
+The [compact FastAPI example](https://alessio-locatelli.github.io/client-query-cache/examples/fastapi-minimal/) uses one `CacheManager` to reuse product reads across requests. When workers on one host often read the same products, the [shared FastAPI example](https://alessio-locatelli.github.io/client-query-cache/examples/fastapi-shared/) shows how `SharedCacheManager` lets one worker reuse another’s result. See the [manager comparison](https://alessio-locatelli.github.io/client-query-cache/getting-started/choose-a-manager/), [shared-cache benchmarks](https://alessio-locatelli.github.io/client-query-cache/benchmarks/shared-cache/), and [deployment requirements](https://alessio-locatelli.github.io/client-query-cache/operations/shared-cache/#supported-deployment).
 
 [Deployment](https://alessio-locatelli.github.io/client-query-cache/operations/) · [API reference](https://alessio-locatelli.github.io/client-query-cache/reference/api/) · [Examples](https://alessio-locatelli.github.io/client-query-cache/examples/)
 

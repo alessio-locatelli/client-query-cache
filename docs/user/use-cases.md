@@ -22,7 +22,7 @@ A browser polling an export’s status can reuse the same document between progr
 
 ## Workers that share hot data
 
-If requests for the same product land on different workers, a shared cache can let one worker reuse another’s result. Workers serving entirely different tenants may see little overlap. Check [whether your workers can safely share data](operations/shared-cache.md#security-and-monitoring) and [compare the two managers](getting-started/choose-a-manager.md).
+If requests for the same product land on different workers, a shared cache can let one worker reuse another’s result. Workers serving entirely different tenants may see little overlap. Check [which workers may share a cache connection](operations/shared-cache.md#security-and-monitoring) and [compare the two managers](getting-started/choose-a-manager.md).
 
 ## Find candidates in your application
 

@@ -1,4 +1,4 @@
-"""Parent-owned cache servers for trusted workers on one Linux host."""
+"""Parent-owned cache servers for worker processes on one Linux host."""
 
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ _DEFAULT_CONFIG = SharedCacheConfig()
 
 @dataclass(frozen=True, slots=True)
 class SharedCacheConnection:
-    """Picklable access to all configured databases for trusted workers."""
+    """Picklable connection to read and submit values for the entire shared cache."""
 
     _attachment: AttachmentConfig = field(repr=False)
 
