@@ -310,7 +310,7 @@ def closed_loop_sync(
                 ordinal = next(ordinals, None)
             if ordinal is None:
                 return
-            issued = time.monotonic()  # pytriage: TR11 (latency boundary)
+            issued = time.monotonic()
             try:
                 read(assignment.key(ordinal))
             except Exception as error:  # noqa: BLE001 - Every failed read is reported.
@@ -355,7 +355,7 @@ async def closed_loop_async(
             ordinal = next(ordinals, None)
             if ordinal is None:
                 return
-            issued = time.monotonic()  # pytriage: TR11 (latency boundary)
+            issued = time.monotonic()
             try:
                 await read(assignment.key(ordinal))
             except Exception as error:  # noqa: BLE001 - Every failed read is reported.

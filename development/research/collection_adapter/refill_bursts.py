@@ -174,7 +174,7 @@ async def burst(
 ) -> Burst:
     async def read(key: NonNegativeInt) -> NonNegativeFloat:
         document = await read_one(target, key)
-        elapsed = perf_counter() - arrived  # pytriage: TR11 (end timing)
+        elapsed = perf_counter() - arrived
         if (
             document is None
             or document["_id"] != key
@@ -184,7 +184,7 @@ async def burst(
             raise RuntimeError(message)
         return elapsed
 
-    cpu_start = process_time()  # pytriage: TR11 (start timing)
+    cpu_start = process_time()
     arrived = perf_counter()
     # Model coordination at the harness boundary. Every caller still performs
     # its own library read, reusing an admitted result through ordinary lookup.
@@ -196,7 +196,7 @@ async def burst(
                 reads.append(group.create_task(read(keys[1])))
                 await asyncio.wait(reads, return_when=asyncio.FIRST_COMPLETED)
         reads.extend(group.create_task(read(key)) for key in keys[len(reads) :])
-    cpu_seconds = process_time() - cpu_start  # pytriage: TR11 (end timing)
+    cpu_seconds = process_time() - cpu_start
     if len(commands.commands) != len(commands.wire_micros):
         message = "Every started application find must complete"
         raise RuntimeError(message)
