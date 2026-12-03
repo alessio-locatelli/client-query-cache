@@ -430,7 +430,6 @@ class _Lease:
 
 class SyncEndpoint:
     __slots__ = (
-        "_closed",
         "_connections",
         "_counters",
         "_local",
@@ -447,9 +446,8 @@ class SyncEndpoint:
         self._pid = os.getpid()
         self._local = threading.local()
         self._lock = threading.Lock()
-        self._connections: set[_SyncConnection] = set()
+        self._connections: set[_SyncConnection] | None = set()
         self._retry_after = 0.0
-        self._closed = False
         self._counters = EndpointCounters() if config.enable_telemetry else None
         self.admission_recovery = AdmissionRecovery()
         self.incarnation: object = None
@@ -492,18 +490,22 @@ class SyncEndpoint:
         except AttachmentConfigurationError:
             sock.close()
             raise
+        with self._lock:
+            if self._connections is None:
+                sock.close()
+                return None
+            self._connections.add(connection)
         if self._counters is not None:
             self._counters.connects += 1
         self.incarnation = reply["incarnation"]
-        with self._lock:
-            self._connections.add(connection)
         self._local.lease = _Lease(connection, self._release)
         return connection
 
     def _release(self, connection: _SyncConnection) -> None:
         connection.sock.close()
         with self._lock:
-            self._connections.discard(connection)
+            if self._connections is not None:
+                self._connections.discard(connection)
 
     def _leased(self) -> _SyncConnection | None:
         try:
@@ -514,7 +516,7 @@ class SyncEndpoint:
 
     @property
     def connected(self) -> bool:
-        return not self._closed and self._leased() is not None
+        return self._connections is not None and self._leased() is not None
 
     def _handshake(
         self, connection: _SyncConnection, deadline: NonNegativeFloat
@@ -531,7 +533,7 @@ class SyncEndpoint:
         connection = self._leased()
         if connection is not None:
             return connection
-        if self._closed or time.monotonic() < self._retry_after:
+        if self._connections is None or time.monotonic() < self._retry_after:
             return None
         return self._connect(deadline)
 
@@ -568,7 +570,7 @@ class SyncEndpoint:
 
     def send(self, message: Message, reader: ReaderIndex | None = None) -> None:
         self._check_owner()
-        if self._closed:
+        if self._connections is None:
             if self._counters is not None:
                 self._counters.dropped_one_way += 1
             return
@@ -609,9 +611,10 @@ class SyncEndpoint:
 
     def close(self) -> None:
         with self._lock:
-            self._closed = True
-            connections = tuple(self._connections)  # pytriage: TR6 - Cleared below.
-            self._connections.clear()
+            connections = self._connections
+            if connections is None:
+                return
+            self._connections = None
         for connection in connections:
             connection.sock.close()
 
