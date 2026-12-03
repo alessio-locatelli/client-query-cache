@@ -106,8 +106,10 @@ def test_damaged_integer_key_envelopes_remain_protocol_errors(
     encoded = bytearray(encode_key(value))
     encoded[offset] ^= 1
 
-    with pytest.raises(ProtocolError):
-        decode_key(bytes(encoded))  # pytriage: TR6 - Not a bytearray.
+    with pytest.raises(
+        ProtocolError, match=r"^(invalid cache key|cache key has no value)$"
+    ):
+        decode_key(bytes(encoded))  # pytriage: TR6 - Reach BSON decoding with bytes.
 
 
 _VALUES = st.recursive(
