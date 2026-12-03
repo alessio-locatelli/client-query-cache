@@ -38,6 +38,7 @@ from client_query_cache._core.order_sensitive_keys import (
 )
 from client_query_cache._core.read_classification import (
     _prepare_key,
+    aggregate_has_unsupported_options,
     prepare_pipeline_key,
     prepare_query_key,
 )
@@ -492,7 +493,7 @@ def _prepare_find_shape(
     )
     reason: BypassReason | str | None = cursor._view._request_bypass_reason(
         session=cursor._session,
-        kwargs={"cursor_options": True} if unsupported else {},
+        has_unsupported_options=bool(unsupported),
     )
     reason = reason or _shared_collation_reason(cursor._collation)
     if reason is not None:
@@ -729,7 +730,7 @@ def _default_identity_request(
         or view._shared._default_collation_for(view._namespace()) is not None
     ):
         return None
-    reason = view._request_bypass_reason(session=None, kwargs=kwargs)
+    reason = view._request_bypass_reason(session=None, has_unsupported_options=False)
     if reason is not None:
         return filter_query, identity, None, reason
     shape, reason = _prepare_key(view._find_one_default_shape)
@@ -923,7 +924,9 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         session = options.pop("session", None)
         sort = options.pop("sort", None)
         filter_query = normalize_find_one_filter(filter_query)
-        reason = self._request_bypass_reason(session=session, kwargs=options)
+        reason = self._request_bypass_reason(
+            session=session, has_unsupported_options=bool(options)
+        )
         if reason is None and not find_one_options_cacheable(sort, collation):
             reason = BypassReason.UNSUPPORTED_OPTIONS
         discriminator, classification = _scalar_key(
@@ -1016,14 +1019,11 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         **kwargs: object,
     ) -> CommandCursor[DocumentType]:
         self._shared._check_open()
-        unsupported = dict(kwargs)
-        collation = unsupported.pop("collation", None)
-        if let is not None:
-            unsupported["let"] = let
-        if comment is not None:
-            unsupported["comment"] = comment
         reason: BypassReason | str | None = self._request_bypass_reason(
-            session=session, kwargs=unsupported
+            session=session,
+            has_unsupported_options=aggregate_has_unsupported_options(
+                kwargs, let, comment
+            ),
         )
         if reason is not None:
             if self._shared._observation is not None:
@@ -1087,7 +1087,7 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
     ) -> NonNegativeInt:
         options = count_read_options(kwargs)
         reason = self._request_bypass_reason(
-            session=session, kwargs=options["extra_options"]
+            session=session, has_unsupported_options=options["has_unsupported_options"]
         )
         discriminator, classification = _count_key(
             self, filter, options["cache_options"], reason=reason
@@ -1102,7 +1102,9 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
 
     @override
     def estimated_document_count(self, **kwargs: object) -> NonNegativeInt:
-        reason = self._request_bypass_reason(session=None, kwargs=kwargs)
+        reason = self._request_bypass_reason(
+            session=None, has_unsupported_options=bool(kwargs)
+        )
         discriminator = canonicalize(("estimated_document_count", self._codec_identity))
         return self._read_namespace(
             discriminator,
@@ -1120,7 +1122,9 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         session: ClientSession | None = None,
         **kwargs: object,
     ) -> list[Any]:
-        reason = self._request_bypass_reason(session=session, kwargs=kwargs)
+        reason = self._request_bypass_reason(
+            session=session, has_unsupported_options=bool(kwargs)
+        )
         native_options: Mapping[str, Any] = kwargs
         discriminator, classification = _scalar_key(
             self, "distinct", filter, None, collation, options=key, reason=reason
@@ -1239,7 +1243,9 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         session = options.pop("session", None)
         sort = options.pop("sort", None)
         filter_query = normalize_find_one_filter(filter_query)
-        reason = self._request_bypass_reason(session=session, kwargs=options)
+        reason = self._request_bypass_reason(
+            session=session, has_unsupported_options=bool(options)
+        )
         if reason is None and not find_one_options_cacheable(sort, collation):
             reason = BypassReason.UNSUPPORTED_OPTIONS
         discriminator, classification = _scalar_key(
@@ -1336,14 +1342,11 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         **kwargs: object,
     ) -> AsyncCommandCursor[DocumentType]:
         self._shared._check_open()
-        unsupported = dict(kwargs)
-        collation = unsupported.pop("collation", None)
-        if let is not None:
-            unsupported["let"] = let
-        if comment is not None:
-            unsupported["comment"] = comment
         reason: BypassReason | str | None = self._request_bypass_reason(
-            session=session, kwargs=unsupported
+            session=session,
+            has_unsupported_options=aggregate_has_unsupported_options(
+                kwargs, let, comment
+            ),
         )
         if reason is not None:
             if self._shared._observation is not None:
@@ -1409,7 +1412,7 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
     ) -> NonNegativeInt:
         options = count_read_options(kwargs)
         reason = self._request_bypass_reason(
-            session=session, kwargs=options["extra_options"]
+            session=session, has_unsupported_options=options["has_unsupported_options"]
         )
         discriminator, classification = _count_key(
             self, filter, options["cache_options"], reason=reason
@@ -1424,7 +1427,9 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
 
     @override
     async def estimated_document_count(self, **kwargs: object) -> NonNegativeInt:
-        reason = self._request_bypass_reason(session=None, kwargs=kwargs)
+        reason = self._request_bypass_reason(
+            session=None, has_unsupported_options=bool(kwargs)
+        )
         discriminator = canonicalize(("estimated_document_count", self._codec_identity))
         return await self._read_namespace(
             discriminator,
@@ -1442,7 +1447,9 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         session: AsyncClientSession | None = None,
         **kwargs: object,
     ) -> list[Any]:
-        reason = self._request_bypass_reason(session=session, kwargs=kwargs)
+        reason = self._request_bypass_reason(
+            session=session, has_unsupported_options=bool(kwargs)
+        )
         native_options: Mapping[str, Any] = kwargs
         discriminator, classification = _scalar_key(
             self, "distinct", filter, None, collation, options=key, reason=reason

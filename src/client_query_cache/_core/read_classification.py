@@ -28,8 +28,8 @@ def request_bypass_reason(
     session: object | None,
     read_preference: object,
     read_concern_level: str | None,
-    kwargs: Mapping[str, object],
     *,
+    has_unsupported_options: bool,
     bound_session: object,
 ) -> BypassReason | None:
     if session is not None or not callable(bound_session):
@@ -45,9 +45,19 @@ def request_bypass_reason(
         "majority",
     }:
         return BypassReason.READ_PROFILE
-    if kwargs:
+    if has_unsupported_options:
         return BypassReason.UNSUPPORTED_OPTIONS
     return None
+
+
+def aggregate_has_unsupported_options(
+    kwargs: Mapping[str, object], let: object, comment: object
+) -> bool:
+    return (
+        let is not None
+        or comment is not None
+        or (bool(kwargs) and (len(kwargs) != 1 or "collation" not in kwargs))
+    )
 
 
 def _prepare_key(raw_key: object) -> tuple[Canonical, BypassReason | None]:

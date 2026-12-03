@@ -44,6 +44,7 @@ from client_query_cache._core.projection import (
     without_id,
 )
 from client_query_cache._core.read_classification import (
+    aggregate_has_unsupported_options,
     find_one_bypass_reason,
     prepare_pipeline_key,
     prepare_query_key,
@@ -152,7 +153,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
     ) -> DocumentType | None:
         filter_query = normalize_find_one_filter(filter)
         reason = self._request_bypass_reason(
-            session=session, kwargs=kwargs
+            session=session, has_unsupported_options=bool(kwargs)
         ) or find_one_bypass_reason(filter_query, projection, sort, collation)
         codec_options = self._collection.codec_options
         filter_key: object = filter_query
@@ -280,13 +281,12 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
         comment: object = None,
         **kwargs: object,
     ) -> CommandCursor[DocumentType]:
-        unsupported = dict(kwargs)
-        unsupported.pop("collation", None)
-        if let is not None:
-            unsupported["let"] = let
-        if comment is not None:
-            unsupported["comment"] = comment
-        reason = self._request_bypass_reason(session=session, kwargs=unsupported)
+        reason = self._request_bypass_reason(
+            session=session,
+            has_unsupported_options=aggregate_has_unsupported_options(
+                kwargs, let, comment
+            ),
+        )
         if reason is not None:
             if self._database.manager.enable_telemetry:
                 self._record_bypass(reason)
@@ -366,7 +366,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
             )
         )
         reason = self._request_bypass_reason(
-            session=session, kwargs=options["extra_options"]
+            session=session, has_unsupported_options=options["has_unsupported_options"]
         )
         if reason is None:
             discriminator, reason = prepare_query_key(filter, None, discriminator)
@@ -423,7 +423,9 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
 
     def estimated_document_count(self, **kwargs: object) -> NonNegativeInt:
         reason = (
-            self._request_bypass_reason(session=None, kwargs=kwargs)
+            self._request_bypass_reason(
+                session=None, has_unsupported_options=bool(kwargs)
+            )
             or self._cache_ineligibility_reason()
         )
         if reason is not None:
@@ -468,7 +470,9 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
             )
         )
         native_options: Mapping[str, Any] = kwargs
-        reason = self._request_bypass_reason(session=session, kwargs=kwargs)
+        reason = self._request_bypass_reason(
+            session=session, has_unsupported_options=bool(kwargs)
+        )
         if reason is None:
             discriminator, reason = prepare_query_key(filter, None, discriminator)
         if reason is None:
@@ -697,13 +701,13 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
         return self._namespace_id
 
     def _request_bypass_reason(
-        self, *, session: ClientSession | None, kwargs: Mapping[str, object]
+        self, *, session: ClientSession | None, has_unsupported_options: bool
     ) -> BypassReason | None:
         return request_bypass_reason(
             session,
             self._collection.read_preference,
             self._collection.read_concern.level,
-            kwargs,
+            has_unsupported_options=has_unsupported_options,
             bound_session=getattr(
                 self._collection.database.client, "_get_bound_session", None
             ),
