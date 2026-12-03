@@ -79,7 +79,7 @@ def test_effective_session_selects_native_execution(
             "explicit-session" if explicit else None,
             ReadPreference.PRIMARY,
             None,
-            {},
+            has_unsupported_options=False,
             bound_session=callback,
         )
         == expected

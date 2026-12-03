@@ -83,7 +83,7 @@ class CachedCursor[DocumentType: Mapping[str, Any]](AsyncCursor[DocumentType]):
         )
         reason = self._view._request_bypass_reason(
             session=self._session,
-            kwargs={"cursor_options": True} if unsupported else {},
+            has_unsupported_options=bool(unsupported),
         )
         if reason is None:
             family, reason = prepare_query_key(
