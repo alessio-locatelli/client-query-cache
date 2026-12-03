@@ -299,15 +299,16 @@ def reject_duplicates(records: Iterable[JsonDict]) -> None:
 def paired_blocks(
     records: Iterable[JsonDict], statistics: Statistics = block_statistics
 ) -> dict[CellKey, dict[str, dict[int, dict[str, float] | None]]]:
-    grouped = list(records)  # pytriage: TR6 - Iterated twice.
-    reject_duplicates(grouped)
     cells: dict[CellKey, dict[str, dict[int, dict[str, float] | None]]] = {}
-    for record in grouped:
-        paths = cells.setdefault(cell_key(record), {})
-        blocks = paths.setdefault(str(record["path"]), {})
-        blocks[cast("int", record["block"])] = (
-            statistics(record) if record["healthy"] else None
-        )
+    for record in records:
+        key = cell_key(record)
+        path = str(record["path"])
+        block = cast("int", record["block"])
+        blocks = cells.setdefault(key, {}).setdefault(path, {})
+        if block in blocks:
+            message = f"duplicate window {(key, path, block)}"
+            raise BenchmarkSetupError(message)
+        blocks[block] = statistics(record) if record["healthy"] else None
     return cells
 
 
