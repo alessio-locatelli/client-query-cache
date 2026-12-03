@@ -1,6 +1,6 @@
 # aiohttp-client-cache integration
 
-This adapter uses process-local `CacheManager` for its broader cached-read coverage. See [manager selection](../getting-started/choose-a-manager.md) for shared identity-read deployments.
+This adapter uses a process-local `CacheManager`. If several workers repeat the same queries, [compare process-local and shared caching](../getting-started/choose-a-manager.md).
 
 The adapter shares the async manager's PyMongo client with aiohttp-client-cache's MongoDB backend. Response and redirect lookups use cached reads; storage writes and other operations keep their upstream behavior. The response storage uses upstream pickle serialization. Restrict database writes to trusted application processes: loading a tampered response can execute code. See [Python's pickle security guidance](https://docs.python.org/3/library/pickle.html).
 
@@ -10,7 +10,7 @@ See the [example catalogue](index.md) for prerequisites, run commands, expected 
 
 ## Complete program
 
-The code below is included from the [canonical Python source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/aiohttp_client_cache_example.py).
+[Complete example source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/aiohttp_client_cache_example.py)
 
 <!-- fmt:off -->
 

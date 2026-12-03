@@ -4,13 +4,13 @@ This example uses process-local `CacheManager`. For a single cache shared by rea
 
 For a smaller starting point, use the [compact FastAPI application](fastapi-minimal.md).
 
-This application caches product descriptions and ordered product pages for two tenants. FastAPI's [application lifespan](https://fastapi.tiangolo.com/advanced/events/) owns one asyncio MongoDB client and cache manager, and request dependencies supply a catalogue repository and an authenticated principal.
+This application caches product descriptions and ordered product pages for two tenants. FastAPI's [application lifespan](https://fastapi.tiangolo.com/advanced/events/) owns one asyncio MongoDB client and cache manager, and request dependencies supply the catalogue repository and the user’s tenant and write permissions.
 
-The application's authentication dependency rejects requests by default. The self-check installs [demonstration dependency overrides](https://fastapi.tiangolo.com/advanced/testing-dependencies/) for Alice, who can edit the north tenant's products, and Bob, who can only read the south tenant's products. These identities are for demonstration only. Supply your application's [trusted authentication dependency](https://fastapi.tiangolo.com/tutorial/security/get-current-user/) when adopting the example. Tenant selectors in requests cannot replace the principal's tenant, and cached documents do not grant write permission.
+The self-check uses [FastAPI dependency overrides](https://fastapi.tiangolo.com/advanced/testing-dependencies/) for two demonstration users. Alice may edit the north tenant’s products. Bob may only read the south tenant’s products. Both cached and direct reads include the tenant filter, and PATCH checks write permission before updating a product.
 
-PATCH writes through PyMongo and reads its response directly using a causally consistent session and majority read/write concerns. That response can observe the acknowledged update without waiting for cache invalidation. Direct reads do not refresh cached content; later GETs can return preceding descriptions until invalidation arrives. Inventory commitments, payments, and immediate authorization decisions require their own database consistency controls; see [consistency limits](../usage/consistency.md).
+PATCH writes through PyMongo and reads its response directly using a causally consistent session and majority read/write concerns. That response can observe the acknowledged update without waiting for cache invalidation. Direct reads do not refresh cached content; later GETs can return old descriptions until invalidation arrives. Inventory commitments, payments, and immediate authorization decisions require their own database consistency controls; see [consistency limits](../usage/consistency.md).
 
-Pages have a bounded size and stable ordering, and their cursors are fully materialized before responding. Delivering a page successfully does not guarantee cache admission. See [cached cursor consumption and limit reuse](../usage/cached-reads.md) and [capacity controls](../reference/api.md#limits).
+Pages have a bounded size and stable ordering, and their cursors are fully materialized before responding. A page can be returned even if it is too large to store. See [cached cursor consumption and limit reuse](../usage/cached-reads.md) and [capacity controls](../reference/api.md#limits).
 
 Large offsets increase the database work required by `skip()`. For large catalogues, prefer [indexed range queries for pagination](https://www.mongodb.com/docs/manual/reference/method/cursor.skip/#using-range-queries).
 
@@ -26,7 +26,7 @@ app = create_app(content_cache_enabled=True)
 
 Restart the application to change the flag. Identity and permission checks run before storage access in both modes, and writes and PATCH responses always read directly.
 
-Direct content reads use the primary with majority read concern. With caching enabled, an eligible miss also reads at majority concern, while a hit returns a stored result without running the query on the server. A hit can return a preceding description until invalidation arrives, and cached reads go to the server whenever the database's change stream is unavailable. Neither mode promises the other's freshness or availability; see [consistency](../usage/consistency.md) and [bypass conditions](../reference/api.md#bypass-conditions).
+Direct content reads use the primary with majority read concern. With caching enabled, an eligible miss also reads at majority concern, while a hit returns a stored result without running the query on the server. A hit can return the old description until invalidation arrives, and cached reads go to the server whenever the database's change stream is unavailable. Neither mode promises the other's freshness or availability; see [consistency](../usage/consistency.md) and [bypass conditions](../reference/api.md#bypass-conditions).
 
 With caching disabled, the application still opens a manager, but the manager starts no change stream and stores no entries. A deployment that never caches can omit the manager; see [rollback to plain PyMongo](../reference/api.md#rollback-to-plain-pymongo). Switching modes requires no data migration.
 
@@ -34,7 +34,7 @@ The self-check starts three deployments over the same data: direct, cached, then
 
 ## Running several workers
 
-To serve the catalogue over HTTP with several worker processes, run this command from the repository checkout:
+Run the command below from the repository checkout to serve the catalogue. The product endpoints return HTTP 401 until you supply your own `authenticated_principal` dependency. Have it authenticate the caller and return the tenant and write permissions your application grants them. Never use a tenant ID from the request as proof of access. See [FastAPI’s current-user dependency](https://fastapi.tiangolo.com/tutorial/security/get-current-user/).
 
 ```console
 CONTENT_CACHE_ENABLED=true uv run docs/examples/fastapi_catalogue_example.py --serve --workers 2 --port 8000
@@ -42,11 +42,11 @@ CONTENT_CACHE_ENABLED=true uv run docs/examples/fastapi_catalogue_example.py --s
 
 [Uvicorn](https://uvicorn.dev/deployment/) starts the requested number of worker processes, and each one builds the application itself. The cache flag therefore comes from the `CONTENT_CACHE_ENABLED` environment variable: `true` caches content reads, and `false`, the default, reads directly. Each worker's lifespan creates its own client and manager and prints its process ID when the manager starts. When you stop the server with Ctrl+C, each worker closes its manager before its client.
 
-This launch mode gives every worker an independent cache and change stream. It does not use `SharedCacheManager`. See [multi-worker servers](../operations/deployment.md#multi-worker-servers) for the memory and change-stream cost. The served application keeps its authentication dependency, so it answers every request with 401 until you supply your trusted one.
+This launch mode gives every worker an independent cache and change stream. It does not use `SharedCacheManager`. See [multi-worker servers](../operations/deployment.md#multi-worker-servers) for the memory and change-stream cost.
 
 ## Complete program
 
-The code below is included from the [canonical Python source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/fastapi_catalogue_example.py).
+[Complete example source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/fastapi_catalogue_example.py)
 
 <!-- fmt:off -->
 

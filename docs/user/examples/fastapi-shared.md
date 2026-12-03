@@ -1,8 +1,8 @@
 # FastAPI with shared caching and Granian
 
-Run multiple actual HTTP workers that reuse product documents and one MongoDB change stream. One parent starts `SharedCacheServer`; Granian passes its connection to spawned application loaders. Each worker's FastAPI lifespan creates an `AsyncMongoClient` and attaches an asyncio `SharedCacheManager`. The owner stays outside the workers.
+Run multiple HTTP workers that reuse product documents and one MongoDB change stream. One parent starts `SharedCacheServer`; Granian passes its connection to spawned application loaders. Each worker's FastAPI lifespan creates an `AsyncMongoClient` and attaches an asyncio `SharedCacheManager`. The owner stays outside the workers.
 
-The product read retains both its `_id` and `tenant_id` predicate across workers. The demonstration uses the fixed tenant `demo`; an application supplies its own trusted tenant context. See [manager selection](../getting-started/choose-a-manager.md) for the full comparison.
+A product lookup uses both its `_id` and `tenant_id`, so workers can reuse the same filtered result. See [manager selection](../getting-started/choose-a-manager.md) for the full comparison.
 
 ## Run and verify
 
@@ -34,9 +34,11 @@ worker 124: shared manager closed before client
 parent: shared cache server closed after workers
 ```
 
-Startup and admission can take several reads. The check allows preceding cached values after PATCH while waiting for updated hits; its deadlines bound the demonstration, not production freshness. There is no TTL or manual cache clear in the check. See [consistency](../usage/consistency.md).
+It can take several reads for the stream to start and the owner to store a result. GET may return the old description after PATCH until the cache processes the change. The self-check’s deadlines apply only to the demonstration. See [consistency](../usage/consistency.md).
 
 ## Serve the application
+
+The server listens on localhost and does not authenticate requests. Its product read and update both use the fixed tenant `demo`. Before exposing it, authenticate each caller, check which tenant and actions they are allowed to access, and use that tenant in both cached and direct queries. A tenant ID supplied in a request is insufficient. Restrict access to diagnostics and follow the [shared connection security requirements](../operations/shared-cache.md#security-and-monitoring).
 
 ```console
 uv run docs/examples/fastapi_shared_example.py --serve --workers 4 --port 8000
@@ -55,8 +57,6 @@ curl -X PATCH http://127.0.0.1:8000/products/book \
 
 PATCH uses PyMongo's `find_one_and_update(..., return_document=AFTER)` with majority write concern. Its response comes from the write, while subsequent GETs can lag until invalidation arrives. Stop with Ctrl+C for graceful cleanup.
 
-This localhost demonstration has no authentication. Add trusted authentication and restrict diagnostics before exposing it. All shared workers must have the same database read visibility. Never remove tenant or permission predicates to make a query eligible for sharing.
-
 ## Application lifecycle
 
 The example pins Granian and uses its [programmatic `serve(target_loader=..., wrap_loader=False)` API](https://github.com/emmett-framework/granian/blob/v2.8.4/granian/server/common.py). A picklable `functools.partial` carries only the connection; it creates the FastAPI app inside each worker. The script selects the `spawn` process method and runs the ASGI lifespan in each worker. The ordinary `granian module:app --workers N` command alone cannot distribute this parent's live connection; run the provided launcher.
@@ -69,4 +69,4 @@ The example pins Granian and uses its [programmatic `serve(target_loader=..., wr
 
 <!-- fmt:on -->
 
-The [complete source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/fastapi_shared_example.py) includes imports, response types, command counting and the HTTP self-check. It is exercised by `just examples`. The parent and each worker use bounded MongoDB operation timeouts; configure those for your own service and shutdown policy. See [shared deployment](../operations/shared-cache.md) for capacity, outage behavior and security.
+The [complete source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/fastapi_shared_example.py) includes imports, response types, command counting and the HTTP self-check. The parent and each worker use bounded MongoDB operation timeouts; configure those for your own service and shutdown policy. See [shared deployment](../operations/shared-cache.md) for capacity, outage behavior and security.
