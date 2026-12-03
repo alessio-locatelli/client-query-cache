@@ -1,6 +1,6 @@
 # Shared cache API
 
-Use this API when workers on one host can safely read and contribute to the same cache. See [how to choose a manager](../getting-started/choose-a-manager.md), [who may hold the shared connection](../operations/shared-cache.md#security-and-monitoring) and the [runnable FastAPI example](../examples/fastapi-shared.md).
+Use this API to share cached query results across worker processes on one host. See [how to choose a manager](../getting-started/choose-a-manager.md) or run the [FastAPI example](../examples/fastapi-shared.md).
 
 ## Server and connection
 
@@ -17,9 +17,9 @@ with SharedCacheServer(
     # Pass connection to workers and wait for them to finish within this block.
 ```
 
-`SharedCacheServer(mongodb_uri, databases, *, config=SharedCacheConfig(), client_options=None)` starts an owner process immediately. `databases` is a nonempty tuple of distinct, nonempty database names. `client_options` configures the owner's own PyMongo client; see the [owner and worker access requirements](../operations/shared-cache.md#security-and-monitoring). Owner change streams use a fixed 100 ms maximum idle wait; the shared API exposes no await-time override.
+`SharedCacheServer(mongodb_uri, databases, *, config=SharedCacheConfig(), client_options=None)` starts an owner process immediately. `databases` is a nonempty tuple of distinct, nonempty database names. `client_options` configures the owner's PyMongo client. Owner change streams use a fixed 100 ms maximum idle wait; the shared API exposes no await-time override.
 
-`cache_server.connection` is a picklable `SharedCacheConnection`, carrying private attachment credentials. Follow the [connection security requirements](../operations/shared-cache.md#security-and-monitoring) when distributing it.
+`cache_server.connection` is a picklable `SharedCacheConnection` carrying the credentials to read and submit cached values across all configured databases. Check [which workers may receive it](../operations/shared-cache.md#security-and-monitoring) before passing it on.
 
 `cache_server.restart()` replaces the shared cache owner process with an empty cache at the same endpoint. Attached workers reconnect lazily and warm again. `cache_server.close()` stops and reaps it; close is repeat-safe. Both must run in the creating parent. The parent must stop workers before closing the server. The server supports synchronous `with`, including for an asyncio application whose workers use async managers.
 

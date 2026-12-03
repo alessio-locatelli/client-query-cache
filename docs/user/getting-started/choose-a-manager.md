@@ -1,12 +1,10 @@
 # Choose a cache manager
 
-Imagine a FastAPI application with four worker processes reading the same products database. Start with **`CacheManager`** unless workers need to reuse each other’s results. Each worker creates its own PyMongo client and manager. When all four cache the same query, they can store four copies of the result and open four change streams for that database. Each manager owns an independent cache, even if two managers run in one process.
+Start with **`CacheManager`**. For example, Uvicorn can start four worker processes to serve requests for the same FastAPI application. At startup, each worker creates its own PyMongo client and manager. When a request for a product reaches a different worker, that worker can fetch the product again even if the first one has already cached it. Each manager owns an independent cache, so all four can store a copy and open a change stream for the products database. See the [FastAPI catalogue running under Uvicorn](../examples/fastapi.md#running-several-workers).
 
-Consider **`SharedCacheManager`** if those workers run on one host under a parent that outlives them. The owner and workers must use the same MongoDB deployment and credentials with equivalent read access. Give the shared connection only to workers that may read every shared value and submit values for the others to use. Tenant-specific collection names do not isolate workers. Check the [host requirements](installation.md#requirements) and [connection security requirements](../operations/shared-cache.md#security-and-monitoring).
+Consider **`SharedCacheManager`** when requests on different workers often repeat the same reads. A worker can then reuse a product fetched by any of the others, and the four workers share one stream for the database. If each worker reads different products, there is less opportunity for reuse.
 
-In the four-worker application, the parent creates one `SharedCacheServer`, which starts a separate cache owner process. The parent gives the same connection to all four workers. Each creates its own PyMongo client and shared manager. They can now reuse one stored result and the owner’s one change stream for the products database. Starting a server in each worker would give each its own cache again.
-
-For a tenant-scoped order, authorize the caller first, then use that tenant in the query, for example `find_one({"_id": order_id, "tenant_id": tenant_id})`. The same check applies whichever worker handles the request.
+Sharing requires one host and a parent that outlives the workers. The parent starts one `SharedCacheServer`, which launches a separate cache owner process, and passes its connection to each worker. Each worker creates its own client and shared manager. Only share the connection if every worker may read and supply values for the whole cache. The application still authorizes each caller’s access to tenant data. Check the [shared deployment requirements](../operations/shared-cache.md#supported-deployment) before choosing this setup.
 
 <a id="why-two-managers"></a>
 

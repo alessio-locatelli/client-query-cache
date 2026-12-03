@@ -4,7 +4,7 @@ For workers that repeatedly read the same data, one application parent can start
 
 ## Supported deployment
 
-Use one host and the same MongoDB deployment, credentials and read access for the owner and all workers. Every holder of the connection can read and contribute to the entire shared cache. Check the [host and MongoDB requirements](../getting-started/installation.md#requirements) and [how to protect the connection](#security-and-monitoring).
+Run the parent, cache owner and workers on one host. Check the [host and MongoDB requirements](../getting-started/installation.md#requirements) and [which workers may receive the connection](#security-and-monitoring).
 
 ## Startup and shutdown
 
@@ -104,8 +104,10 @@ Each group is independent. For workloads that require shared cache state across 
 
 ## Security and monitoring
 
-Keep `SharedCacheConnection` private. Never log or persist it. The private Unix endpoint is restricted to its operating-system user and requires the connection credential. The owner and workers must use the same MongoDB deployment and credentials with equivalent read visibility. Although workers map values read-only, any holder of the credential can read all shared values across the configured databases and submit values for other workers to use.
+Give `SharedCacheConnection` only to workers acting for the same application. A worker with the connection can read every cached value across the configured databases and submit values for other workers to use. Use separate caches for processes whose data or contributions must be isolated.
 
-Keep separate caches for workers whose data or writes must be isolated. Within one application, workers may serve multiple tenants if the application authorizes each request and keeps the authorized tenant in its query. Putting tenant IDs in collection names does nothing to restrict a worker that holds the connection. See [freshness and authorization](../usage/consistency.md#freshness-and-authorization).
+The owner and all workers must use the same MongoDB deployment and credentials with equivalent read access. The private Unix endpoint admits only processes running as the same operating-system user and requires the connection credential. Workers receive read-only mappings of cached data and submit new values through the owner. Never log or persist the connection.
+
+One worker can serve users from several tenants. For each tenant-scoped request, authenticate the caller, check their access to the tenant and the requested operation, and keep the authorized tenant in the query. A tenant filter limits that query’s results. Even a separate collection per tenant cannot restrict what a worker holding the connection can read from the cache. See [freshness and authorization](../usage/consistency.md#freshness-and-authorization).
 
 Use the [shared-manager monitoring guide](monitoring.md#shared-manager-diagnostics) to interpret worker statistics and the owner snapshot and to investigate low reuse. The [release workload measurements](../benchmarks/shared-cache.md) provide a comparison to reproduce for your application.
