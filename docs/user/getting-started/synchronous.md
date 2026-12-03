@@ -1,8 +1,8 @@
 # Synchronous quick start
 
-This tutorial uses the process-local `CacheManager`. For sharing across workers, see [choose a manager](choose-a-manager.md) and the [shared FastAPI example](../examples/fastapi-shared.md).
+[Install the library](installation.md#install) and [start the local MongoDB replica set](installation.md#local-mongodb) before running this example. It writes one document to a dedicated tutorial collection and reads it through a process-local `CacheManager`.
 
-This program writes a document to your local MongoDB replica set and reads it through a cached view. It uses a dedicated tutorial collection.
+The example enables telemetry to show whether a read used the cache. Caching also works with the default settings, which leave statistics disabled.
 
 ```python
 from pymongo import MongoClient
@@ -31,10 +31,12 @@ with (
     print(items)
 ```
 
-Save the program as `quick_start.py` and run `python quick_start.py` in the environment where you installed the library. On an eligible deployment with a healthy stream, repeated reads can hit the cache. If caching is unavailable, both reads execute through PyMongo; [monitoring](../operations/monitoring.md) explains how to inspect bypasses. Startup and concurrent changes can affect the observed hit count.
+Save the program as `quick_start.py` and run `python quick_start.py`. Both lookups should print `{'_id': 'example', 'value': 42}`. A positive hit count means the manager served a stored result without running that query in MongoDB.
+
+If the count is zero, check `cache_manager.stream_health_snapshot(collection.database.name).status` and `cache_manager.snapshot().bypass_reasons` inside the `with` block. Repeat the lookup on the same manager once the stream is healthy. If it stays unavailable, check the [MongoDB topology and permissions](installation.md#requirements). The [cache diagnostics exercise](../usage/eligibility.md) demonstrates a miss followed by a hit on a healthy stream.
 
 Keep the PyMongo `collection` for writes and administration. The cached view exposes [six read methods](../usage/cached-reads.md); `find` and `aggregate` return cursors. Iterate them or use `list(cursor)` / `cursor.to_list()` to materialize their documents. Use `.raw` when a read must execute against MongoDB.
 
 The context managers close the cache manager before the client. A manager never closes your client, and closing only the client leaves the manager's background task running. Reuse a long-lived manager across application requests; see [deployment](../operations/deployment.md#capacity-estimation).
 
-A cached read after a write can still see an earlier value until invalidation arrives. Use a direct PyMongo read where freshness is required, with the appropriate session and concerns; see [consistency](../usage/consistency.md). Eligible cache misses read from the primary with `majority` read concern even though this program leaves read concern unspecified, so they can differ from a direct read that uses the deployment's default, normally `local`; see [bypass conditions](../reference/api.md#bypass-conditions).
+A cached read can still return the old value until the manager processes the write’s change notification. Use a direct PyMongo read where freshness is required, with the appropriate session and concerns; see [consistency](../usage/consistency.md). Eligible cache misses read from the primary with `majority` read concern even though this program leaves read concern unspecified, so they can differ from a direct read that uses the deployment's default, normally `local`; see [bypass conditions](../reference/api.md#bypass-conditions).

@@ -1,8 +1,8 @@
 # Asyncio quick start
 
-This tutorial uses the process-local `CacheManager`. For sharing across workers, see [choose a manager](choose-a-manager.md) and the [shared FastAPI example](../examples/fastapi-shared.md).
+[Install the library](installation.md#install) and [start the local MongoDB replica set](installation.md#local-mongodb) before running this example. It writes one document to a dedicated tutorial collection and reads it through the asyncio process-local `CacheManager`.
 
-This program uses the asyncio manager from `client_query_cache.asynchronous` to write and read a document on your local MongoDB replica set. Await writes and single-result reads. Consume multi-document cursors with async iteration or `to_list()`.
+The example enables telemetry to show whether a read used the cache. Caching also works with the default settings, which leave statistics disabled.
 
 ```python
 import asyncio
@@ -38,13 +38,15 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Save the program as `quick_start_async.py` and run `python quick_start_async.py` in the environment where you installed the library. On an eligible deployment with a healthy stream, repeated reads can hit the cache. If caching is unavailable, reads bypass to PyMongo. Startup and concurrent changes can affect the observed hit count; inspect [bypass reasons and stream health](../operations/monitoring.md#bypass-reasons-and-stream-health) for diagnostics.
+Save the program as `quick_start_async.py` and run `python quick_start_async.py`. Both lookups should print `{'_id': 'example', 'value': 42}`. A positive hit count means the manager served a stored result without running that query in MongoDB.
+
+If the count is zero, check `cache_manager.stream_health_snapshot(collection.database.name).status` and `cache_manager.snapshot().bypass_reasons` inside the `async with` block. Both diagnostics are synchronous. Repeat the awaited lookup on the same manager once the stream is healthy. If it stays unavailable, check the [MongoDB topology and permissions](installation.md#requirements). The [cache diagnostics exercise](../usage/eligibility.md) demonstrates a miss followed by a hit on a healthy stream.
 
 Use the PyMongo collection for writes. `find()` returns an async cursor immediately: use `async for document in cached_collection.find(...)` to iterate it. Await `aggregate()` to receive its async command cursor, then iterate it or await `cursor.to_list()`. Use `.raw` when a read must execute against MongoDB. See [cached reads](../usage/cached-reads.md).
 
 The `async with` block closes the manager before the client. Outside a context manager, call `await cache_manager.close()` before `await client.close()`. The manager owns its background streams and cached data, and you own the client. Keep both alive across application requests; see [deployment](../operations/deployment.md).
 
-Awaiting a cached read does not wait for a preceding write's invalidation. Use a direct PyMongo read with suitable session and concerns for freshness requirements; see [consistency](../usage/consistency.md). Eligible cache misses read from the primary with `majority` read concern even though this program leaves read concern unspecified, so they can differ from a direct read that uses the deployment's default, normally `local`; see [bypass conditions](../reference/api.md#bypass-conditions).
+Even an awaited read can return the old value until the manager processes the write’s change notification. Use a direct PyMongo read with suitable session and concerns for freshness requirements; see [consistency](../usage/consistency.md). Eligible cache misses read from the primary with `majority` read concern even though this program leaves read concern unspecified, so they can differ from a direct read that uses the deployment's default, normally `local`; see [bypass conditions](../reference/api.md#bypass-conditions).
 
 ## Optional uvloop
 
