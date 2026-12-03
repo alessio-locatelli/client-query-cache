@@ -13,7 +13,6 @@ from pymongo.errors import InvalidName
 
 from client_query_cache._core.collation import collation_document, normalize_collation
 from client_query_cache._core.errors import CacheConfigurationError
-from client_query_cache._core.order_sensitive_keys import canonical_order_sensitive_key
 from client_query_cache._types import NonEmptyStr
 
 if TYPE_CHECKING:
@@ -129,12 +128,12 @@ def partition_scalar(value: object) -> bytes | None:
         return None
     if isinstance(value, str) and len(value) > MAX_PROOF_BYTES:
         return None
-    if isinstance(value, int) and not isinstance(value, bool):
+    if type(value) is int or isinstance(value, Int64):
         if not -(2**63) <= value < 2**63:
             return None
-        canonical = canonical_order_sensitive_key(value)
-        assert isinstance(canonical, int)
-        value = int(canonical)  # pytriage: TR6 - Encode Int64 as a plain int.
+        if isinstance(value, Int64):
+            # Equal BSON integers must share one partition regardless of width.
+            value = int(value)
     encoded = BSON.encode({"value": value})
     return encoded if len(encoded) <= MAX_PARTITION_WIRE_BYTES else None
 
