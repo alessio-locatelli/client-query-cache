@@ -1,8 +1,6 @@
 # Cached reads
 
-This guide describes process-local `CacheManager` reads. `SharedCacheManager` shares these read methods across workers with additional eligibility restrictions. Start with [manager selection](../getting-started/choose-a-manager.md) or the [shared API reference](../reference/shared-cache.md).
-
-For short operations paired with observable counters, see the [eligibility exercise](eligibility.md).
+Use a process-local `CacheManager` to cache repeated reads through a collection view. If workers share a cache, the same six methods have [additional restrictions](../reference/shared-cache.md#worker-managers-and-reads).
 
 Keep a PyMongo handle for writes and administration, and a cached view for repeated reads:
 
@@ -20,7 +18,13 @@ The collection must come from the manager's own client. See [cached collection v
 
 ## Read methods
 
-The cached view provides `find_one`, `find`, `aggregate`, `count_documents`, `estimated_document_count`, and `distinct`. These methods either reuse a cached result, fetch a result and try to cache it, or execute directly through PyMongo when the request is ineligible. Receiving a result does not mean it was cached; see the cursor consumption rules below and [uncached fallback](#uncached-fallback).
+The cached view provides `find_one`, `find`, `aggregate`, `count_documents`, `estimated_document_count`, and `distinct`. A read is **eligible** when its method, options, collection and database stream allow it to use caching. Here is what can happen when you call one of these methods:
+
+- On a **hit**, the cache returns a stored result without running the query in MongoDB. On a **miss**, the read goes to MongoDB and the cache may store the result for next time. Storing a fetched result is called **admission**. For example, an oversized result is delivered but never stored.
+- A **bypass** occurs when the cached view skips a cache operation. For example, passing a session sends the read directly through PyMongo. Calling `.raw` yourself skips the view entirely and leaves its counters unchanged.
+- When the cache needs space, it can remove older entries. This is **eviction**.
+
+A read can record a hit or miss and additional bypass events. To see the differences in practice, [compare counters around individual reads](eligibility.md).
 
 `find()` and `aggregate()` return native cursor subclasses. Iterate them or materialize explicitly:
 
@@ -90,7 +94,9 @@ product = cached_products.find_one(
 )
 ```
 
-`find_one()` filters that pin `_id` to an exact value under simple collation, alone or with additional predicates, and qualifying unique-index `find_one()` reads can keep their cached result when another document changes. Other eligible reads use collection-wide write invalidation by default. Process-local `find()` and `count_documents()` can opt into [selective invalidation](selective-invalidation.md) for writes proved irrelevant. See [single-document reads](../reference/api.md#single-document-reads) for sort, collation, projection, index, and decoding rules.
+With simple collation, `find_one({"_id": order_id})` can keep its cached result when another order changes. The same applies if the filter also checks a tenant or another field alongside that exact `_id`. By contrast, a cached list of active orders normally loses its result after any write to the orders collection.
+
+A process-local `find_one()` can also keep a result found by equality on the fields of a qualifying unique index when a different document changes. The query’s collation must match the index, and partial, sparse and hashed indexes do not qualify. See the [single-document lookup rules](../reference/api.md#single-document-reads). Separately, process-local `find()` and `count_documents()` can opt into [selective invalidation](selective-invalidation.md) for writes that cannot affect their results.
 
 ## Why only reads are cached
 
