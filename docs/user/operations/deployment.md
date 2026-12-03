@@ -32,7 +32,7 @@ Closing a manager first disables caching, then waits for pending startup and str
 
 ## Capacity estimation
 
-`CacheCoreConfig(budget_bytes=..., max_entry_bytes=...)` bounds stored BSON across all collections and databases within one manager. The separate `max_namespaces` setting bounds tracked database/collection pairs; when full, other names bypass caching until a collection drop releases a slot. See the [configuration reference](../reference/api.md#configuration). These settings are not an RSS limit; keys, active cursors and application-held results add memory.
+Choose `budget_bytes` for the total size of encoded BSON results across one manager’s databases and collections, and `max_entry_bytes` for the largest result worth storing. Allow extra process or container memory for query keys, bookkeeping, active cursors and documents your application still holds.
 
 For workloads with many small results or large query filters, enable the optional retention safeguards:
 
@@ -44,15 +44,13 @@ cache_config = CacheCoreConfig(
 )
 ```
 
-Choose these example limits from measurements of your own workload. `max_entries` bounds the number of retained entries, not their memory: in the [process-memory report](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/process-memory/summary.md#memory-protection-on-the-issue-337-workload)'s long-filter workload, 50,000 entries still held about 210 MiB, while a `max_key_bytes` below the filters' size retained none. Unique-key aliases also consume slots, so `entry_count` alone does not describe count occupancy. The [API reference](../reference/api.md#optional-retention-limits) explains one-slot fallback, pair admission, occupied caches, key charging and decline observations. In-flight requests, decoded results, opaque scalar referents and allocator retention remain outside these bounds. [Shared managers](../reference/shared-cache.md) have a separate capacity policy.
+Measure the effect of both limits with representative queries. In the [long-filter workload](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/process-memory/summary.md#memory-protection-on-the-issue-337-workload), 50,000 entries still held about 210 MiB. Setting `max_key_bytes` below the filters’ size prevented those results from being stored.
 
-One manager watching three databases opens three streams. Four workers watching those databases open twelve streams and hold four independent cache budgets. Sync and asyncio managers are also independent, even in one process. Avoid constructing a manager per request: startup and independent warming can consume the benefit before the process reuses any data.
+A unique-key lookup can store a document by `_id` and an **alias** that maps the unique key to that `_id`. The alias uses an additional slot. Compare `entry_count + alias_count` with `max_entries`. See [how entries and keys count toward the limits](../reference/api.md#optional-retention-limits).
+
+Size `max_namespaces` for all distinct database/collection pairs the manager needs to track. A tracked collection keeps its slot even when reads stop or its last cached result is evicted. While every slot is occupied, reads of untracked collections go directly to MongoDB. Processing a collection drop frees its slot. See [process-local configuration](../reference/api.md#configuration).
 
 ### Memory beyond the cache budget
-
-`budget_bytes` and `max_entry_bytes` count stored BSON, not process memory.
-Query keys, bookkeeping, in-flight cursors and results retained by your
-application add memory outside those limits.
 
 In the project's native-core measurements, 64,001 cached 59-byte results added
 about 38 MiB of process memory with short filters and 262 MiB with long filters,
@@ -60,11 +58,7 @@ despite holding only 3.6 MiB of BSON. The [measurement record](https://github.co
 identifies the historical revision, environment and workload. These figures
 illustrate the effect of entry shape; they are not current memory guarantees.
 
-Use the [optional retention limits](../reference/api.md#optional-retention-limits)
-for many small results or large filters, and compare resident values and aliases
-with observed process/container memory. Choose limits from your own hit-rate and
-peak-memory measurements. Close cursors you stop reading: each active miss can
-retain candidate data outside the stored cache budget.
+Compare hit rate and peak memory as you adjust the limits. Close cursors you stop reading. A cursor fetching a result can hold data outside the stored cache budget.
 
 Freed allocations may remain mapped for reuse after eviction or manager close.
 Size memory limits for observed peaks and repeated workload cycles, not only
@@ -87,6 +81,8 @@ Gunicorn, Uvicorn and Granian can run independent `CacheManager` instances in wo
 
 With frequent writes, independent caches can reduce read latency while increasing MongoDB CPU: every worker consumes each event and may refetch the same invalidated document. The [concurrent-write measurements](../benchmarks/index.md#multiple-workers-with-concurrent-writes) demonstrate that tradeoff. Measure application and database CPU at the same request rate.
 
-### Shared identity reads
+<a id="shared-identity-reads"></a>
 
-For repeated eligible collection reads across trusted same-host workers, consider [shared caching](shared-cache.md) and the [Granian example](../examples/fastapi-shared.md). One server avoids duplicate stored values and streams. Compare the [public measurements](../benchmarks/shared-cache.md) before changing managers.
+### Share collection reads across workers
+
+If workers on the same host repeat the same queries and [may share all cached data](shared-cache.md#security-and-monitoring), consider [shared caching](shared-cache.md) and the [Granian example](../examples/fastapi-shared.md). One server avoids duplicate stored values and streams. Compare the [public measurements](../benchmarks/shared-cache.md) before changing managers.
