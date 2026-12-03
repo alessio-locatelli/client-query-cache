@@ -188,7 +188,7 @@ def main() -> None:
     parser.add_argument(
         "--workloads",
         nargs="*",
-        default=list(WORKLOADS),  # pytriage: TR6 - Default to the dict keys.
+        default=WORKLOADS.keys(),
     )
     arguments = parser.parse_args()
     accept_previous_budget_keyword(pgo_training, CacheCoreConfig)
