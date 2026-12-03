@@ -46,7 +46,7 @@ The demonstrated benefit comes from repeated reads between storage writes. cachi
 
 ## Complete synchronous program
 
-The code is included from the [canonical Python source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/cachier_example.py).
+[Complete example source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/cachier_example.py)
 
 <!-- fmt:off -->
 
@@ -58,7 +58,7 @@ The code is included from the [canonical Python source](https://github.com/aless
 
 ## Complete asyncio program
 
-The code is included from the [canonical Python source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/cachier_async_example.py).
+[Complete example source](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/examples/cachier_async_example.py)
 
 <!-- fmt:off -->
 
