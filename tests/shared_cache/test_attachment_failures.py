@@ -238,7 +238,7 @@ def incompatible_peer(
     thread.start()
     yield replace(
         endpoint.config,
-        socket_path=str(path),  # pytriage: TR6 - socket_path is a str.
+        socket_path=str(path),
     )
     listener.close()
     thread.join(5)

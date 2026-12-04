@@ -138,7 +138,7 @@ def measure_oversized_result_savings(
         prefix, codec_options=codec_options, repetitions=repetitions
     )
     full_costs = time_encoder_invocations(
-        list(documents),  # pytriage: TR6 - Same type as the prefix.
+        list(documents),
         codec_options=codec_options,
         repetitions=repetitions,
     )
