@@ -8,7 +8,7 @@ Defines how repository code states value constraints in type annotations, so tha
 
 ### Requirement: Value constraints are stated in annotations
 
-Repository Python code SHALL express sign, numeric bounds, and minimum or exact lengths of a value through annotation metadata, not through comments or docstrings. Prose MAY remain where it explains what a value means, for example a sentinel, a unit, or an index base, and no annotation can express that meaning.
+Repository Python code SHALL express sign, numeric bounds, and minimum or exact lengths of a value through annotation metadata, not through comments or docstrings, except where the execution-environment requirement keeps bare annotations. Prose MAY remain where it explains what a value means, for example a sentinel, a unit, or an index base, and no annotation can express that meaning.
 
 #### Scenario: A field is documented as positive
 
@@ -46,12 +46,41 @@ Prose SHALL NOT merely restate that a bare numeric, string, or collection annota
 
 ### Requirement: Shared constrained aliases have one source
 
-Reusable constrained aliases SHALL be defined in one private library module, and each SHALL have at least one use in the repository. Other modules SHALL use annotation metadata inline only for a constraint no shared alias can express, such as an exact length.
+Reusable constrained aliases SHALL be defined in one private library module, and each SHALL have at least one use in the repository. Code that uses the shared aliases SHALL use annotation metadata inline only for a constraint no shared alias can express, such as an exact length.
 
 #### Scenario: A second module needs a positive integer
 
 - **WHEN** another module annotates a positive integer
 - **THEN** it reuses the shared alias instead of declaring its own constraint
+
+### Requirement: Shared aliases follow the execution environment
+
+Repository Python code that runs with the library installed, other than public examples, SHALL use the shared aliases of the private alias module, whatever its directory. Public examples SHALL instead use equivalent types of a library they already use, otherwise inline `annotated_types` metadata listed in their inline script metadata, and built-in dictionary types for documents. Scripts designed to run without the library or its dependencies SHALL keep bare annotations.
+
+#### Scenario: A development script runs in the project environment
+
+- **WHEN** a development script that runs with the library installed annotates a duration that reaches `math.log10()`
+- **THEN** its annotation is the shared `PositiveFloat` alias
+
+#### Scenario: A CI helper runs with the system interpreter
+
+- **WHEN** a script that a workflow runs with the system `python3` annotates a non-negative count
+- **THEN** its annotation remains bare `int`, and the script imports no annotation package
+
+#### Scenario: A public example already uses pydantic
+
+- **WHEN** an example that defines pydantic models annotates a non-negative count
+- **THEN** its annotation is pydantic's `NonNegativeInt`
+
+#### Scenario: A public example uses no library with constrained types
+
+- **WHEN** an example without such a library annotates a non-negative count
+- **THEN** its annotation is `Annotated[int, Ge(0)]` with `Ge` from `annotated_types`, and its inline script metadata lists `annotated-types`
+
+#### Scenario: A public example annotates a document
+
+- **WHEN** an example annotates a MongoDB document
+- **THEN** its annotation is a built-in dictionary type rather than the shared BSON document alias
 
 ### Requirement: Annotation metadata is not runtime validation
 
@@ -92,7 +121,7 @@ Field annotations of every public dataclass SHALL resolve at runtime through `ty
 
 ### Requirement: Numbers that cannot be negative state their range
 
-Repository Python code SHALL write every integer or floating-point type whose values cannot be negative as `NonNegativeInt`, `NonNegativeFloat`, or a narrower shared alias, including annotations, type arguments, type aliases, and `cast` targets. Numeric types whose domain includes negative values SHALL remain bare `int` or `float`.
+Except in library-free scripts, every annotated integer or floating-point type whose values cannot be negative SHALL state that range, including type arguments, type aliases, and `cast` targets, with `NonNegativeInt`, `NonNegativeFloat`, a narrower shared alias, or the public-example equivalent from the execution-environment requirement. Numeric types whose domain includes negative values SHALL remain bare `int` or `float`.
 
 #### Scenario: A counter is annotated
 
@@ -111,7 +140,7 @@ Repository Python code SHALL write every integer or floating-point type whose va
 
 ### Requirement: Static narrowing adds no recurring runtime calls
 
-Repository Python code SHALL NOT call `typing.cast()` on recurring application paths or inside benchmark measurement loops. Casts MAY remain in tests, benchmark setup or reporting, and application setup or report assembly executed at most a few times per application lifetime.
+Repository Python code SHALL NOT call `typing.cast()` on recurring application paths or inside benchmark measurement loops. Casts MAY remain in tests, benchmark setup or reporting, and application setup or report assembly executed at most a few times per application lifetime. Tests SHOULD prefer `assert isinstance(...)` to `typing.cast()` where a runtime type check can express the narrowing.
 
 #### Scenario: A cached read narrows a decoded value
 
@@ -130,7 +159,7 @@ Repository Python code SHALL NOT call `typing.cast()` on recurring application p
 
 ### Requirement: BSON documents and JSON objects use object-valued aliases
 
-Dictionary annotations of BSON documents SHALL use the shared BSON document alias, and dictionary annotations of JSON objects SHALL use the shared JSON object alias. Both aliases SHALL use `object` values, so that use sites narrow a value before relying on its type. A document whose fields a timed benchmark region reads MAY instead use a `TypedDict` that states those fields, so that the region performs no runtime narrowing.
+In code that uses the shared aliases, dictionary annotations of BSON documents SHALL use the shared BSON document alias, and dictionary annotations of JSON objects SHALL use the shared JSON object alias. Both aliases SHALL use `object` values, so that use sites narrow a value before relying on its type. A document whose fields a timed benchmark region reads MAY instead use a `TypedDict` that states those fields, so that the region performs no runtime narrowing.
 
 #### Scenario: A test inserts a document literal
 
