@@ -13,6 +13,10 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 
 ## Unreleased
 
+### Performance
+
+- Minor performance improvements to cached read preparation, shared-cache owner startup, and connection cleanup.
+
 ## [0.14.3] - 2026-11-26
 
 ### Bug fixes
