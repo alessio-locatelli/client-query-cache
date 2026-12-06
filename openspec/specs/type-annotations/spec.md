@@ -105,7 +105,7 @@ Public numeric configuration fields and parameters whose range the library valid
 - **WHEN** a user or tool reads the annotation of a public snapshot hit, miss, or byte counter
 - **THEN** the annotation states that the counter is non-negative
 
-#### Scenario: A caller records logical event bytes directly
+#### Scenario: The cache core records logical event bytes
 
 - **WHEN** a reader inspects the annotation of the internal method that records a logical event byte count
 - **THEN** the annotation states that the count is non-negative, the range the snapshot total relies on
