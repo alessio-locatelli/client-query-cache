@@ -311,7 +311,7 @@ def observed[T](
     return content
 
 
-def session_bypasses(snapshot: CacheSnapshot) -> int:
+def session_bypasses(snapshot: CacheSnapshot) -> NonNegativeInt:
     return next(
         record.count
         for record in snapshot.bypass_reasons

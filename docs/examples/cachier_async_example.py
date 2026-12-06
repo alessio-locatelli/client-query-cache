@@ -1,6 +1,10 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["client-query-cache", "cachier[mongo]>=4.2.0"]
+# dependencies = [
+#   "client-query-cache",
+#   "annotated-types>=0.8.0",
+#   "cachier[mongo]>=4.2.0",
+# ]
 #
 # [tool.uv.sources]
 # client-query-cache = { path = "../.." }
@@ -9,13 +13,13 @@
 import asyncio
 import os
 from time import monotonic
-from typing import Any
+from typing import Annotated, Any
 
+from annotated_types import Ge
 from cachier import cachier
 from pymongo import AsyncMongoClient
 
 from client_query_cache import CacheCoreConfig
-from client_query_cache._types import NonNegativeInt
 from client_query_cache.asynchronous import CacheManager
 
 DATABASE_NAME = "client_query_cache_example_cachier_async"
@@ -51,12 +55,12 @@ async def run_scenario(manager: CacheManager[dict[str, Any]]) -> None:
     async def mongetter() -> CachedCollection:  # noqa: RUF029 -- cachier requires an async mongetter
         return adapter
 
-    calculations: NonNegativeInt = 0
+    calculations: Annotated[int, Ge(0)] = 0
 
     # cachier's decorator has no return annotation and types mongetter as a
     # concrete Collection. This adapter supplies the required collection methods.
     @cachier(backend="mongo", mongetter=mongetter)  # type: ignore[arg-type, untyped-decorator]
-    async def report(region: str) -> NonNegativeInt:
+    async def report(region: str) -> Annotated[int, Ge(0)]:
         nonlocal calculations
         calculations += 1
         cursor = await orders.aggregate(

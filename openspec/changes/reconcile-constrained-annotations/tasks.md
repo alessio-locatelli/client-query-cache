@@ -2,14 +2,14 @@
 
 ## 1. Policy
 
-- [ ] 1.1 Replace the "Constrained annotations" bullet in `AGENTS.md` with a single-line pointer to `openspec/specs/type-annotations/spec.md`; verify the bullet stays one unwrapped line and that every rule the old bullet stated is in the main spec or the delta spec.
+- [x] 1.1 Replace the "Constrained annotations" bullet in `AGENTS.md` with a single-line pointer to `openspec/specs/type-annotations/spec.md`; verify the bullet stays one unwrapped line and that every rule the old bullet stated is in the main spec or the delta spec.
 
 ## 2. Public examples
 
-- [ ] 2.1 In `docs/examples/fastapi_shared_example.py`, import `NonNegativeInt` and `PositiveInt` from `pydantic` instead of `client_query_cache._types`.
-- [ ] 2.2 In `docs/examples/aiohttp_client_cache_example.py`, `cachier_example.py`, and `cachier_async_example.py`, replace each `NonNegativeInt` with `Annotated[int, Ge(0)]` (`from typing import Annotated`, `from annotated_types import Ge`), remove the private import, and add `"annotated-types>=0.8.0"` to the PEP 723 `dependencies`; when the `dependencies` line would exceed Ruff's line length, use the multi-line form of `fastapi_catalogue_example.py`.
-- [ ] 2.3 In the other public examples, annotate every remaining non-negative number per "Shared aliases follow the execution environment": pydantic's `NonNegativeInt` in `fastapi_catalogue_example.py` and `fastapi_shared_example.py`, and `Annotated[int, Ge(0)]` or `Annotated[float, Ge(0)]` with `annotated-types` in the inline metadata in `aiohttp_client_cache_example.py`, `requests_cache_example.py`, and `py_abac_example.py`. Leave `argparse` `type=` converters and FastAPI `Query(ge=...)` parameters unchanged.
-- [ ] 2.4 Verify `git grep -n 'client_query_cache\._' -- docs/examples` returns nothing, `rg -n '\b(int|float)\b' docs/examples/*.py` lists only constrained, `type=`, or `Query` annotations, `just typecheck-examples` passes, and `just pytest tests/examples` passes.
+- [x] 2.1 In `docs/examples/fastapi_shared_example.py`, import `NonNegativeInt` and `PositiveInt` from `pydantic` instead of `client_query_cache._types`.
+- [x] 2.2 In `docs/examples/aiohttp_client_cache_example.py`, `cachier_example.py`, and `cachier_async_example.py`, replace each `NonNegativeInt` with `Annotated[int, Ge(0)]` (`from typing import Annotated`, `from annotated_types import Ge`), remove the private import, and add `"annotated-types>=0.8.0"` to the PEP 723 `dependencies`; when the `dependencies` line would exceed Ruff's line length, use the multi-line form of `fastapi_catalogue_example.py`.
+- [x] 2.3 In the other public examples, annotate every remaining non-negative number per "Shared aliases follow the execution environment": pydantic's `NonNegativeInt` in `fastapi_catalogue_example.py` and `fastapi_shared_example.py`, and `Annotated[int, Ge(0)]` or `Annotated[float, Ge(0)]` with `annotated-types` in the inline metadata in `aiohttp_client_cache_example.py`, `requests_cache_example.py`, and `py_abac_example.py`. Leave `argparse` `type=` converters and FastAPI `Query(ge=...)` parameters unchanged.
+- [x] 2.4 Verify `git grep -n 'client_query_cache\._' -- docs/examples` returns nothing, `rg -n '\b(int|float)\b' docs/examples/*.py` lists only constrained, `type=`, or `Query` annotations, `just typecheck-examples` passes, and `just pytest tests/examples` passes.
 
 ## 3. Development scripts
 
