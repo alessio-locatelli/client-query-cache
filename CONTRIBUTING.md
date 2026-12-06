@@ -147,6 +147,16 @@ The `main` ruleset requires all of them from GitHub Actions. GitHub accepts a sk
 
 Repository administrators can merge a pull request by bypassing the ruleset. The bypass covers required checks as well as the approval requirement.
 
+## Writing tests
+
+- Use `@pytest.mark.parametrize` when the same test logic should run against multiple input/output cases, instead of duplicating nearly identical test functions.
+- Place setup, teardown, and cleanup logic outside the test function, for example in a fixture that yields an object and then cleans up.
+- Do not duplicate code across tests, such as `try`/`finally` blocks or inner functions; extract and reuse it.
+- Use Hypothesis for invariants and operation-ordering over a real input space, the `faker` fixture for incidental values, including realistic single-instance data, and fixed values only as the [test-value conventions](openspec/specs/test-value-conventions/spec.md) allow.
+- Postpone adding defensive code inside `tests/` until a real failure occurs. Fixing a failed test is cheap; maintaining prematurely added pseudo-defensive code costs context and creates false claims about an interface.
+- Never mask code with tests for impossible scenarios, mocking, or patching merely to reach 100% coverage: delete code that never runs in a real application, and delete lines in `tests/` that the full suite does not exercise. Do not write tests for helper utilities inside `tests/`.
+- Coverage pragmas need a concise rationale. Use `# pragma: no cover` for code that is reachable in production but cannot run in the test environment, such as a branch that depends on CI or other environment properties. Use `# pragma: lax no cover` only for a line whose execution legitimately depends on timing between processes or threads, such as a peer-reset race, and name that timing. A flaky test is a defect to investigate and track, not a reason to exclude the code it exercises; ordinary production paths stay [measured](openspec/specs/test-environment/spec.md#requirement-production-branch-coverage-cannot-regress).
+
 ## npm quality options
 
 Sources: [Prettier CLI options](https://github.com/prettier/prettier/blob/3.9.10/docs/cli.md) and
@@ -169,7 +179,7 @@ Sources: [Prettier CLI options](https://github.com/prettier/prettier/blob/3.9.10
 
 Edit published guides and assets in `docs/user/`. Repository-only architecture, maintainer notes, decisions, and research live in `docs/development/`; use its [development index](docs/development/index.md) to find them. Only `docs/user/` is published.
 
-For [`context7.json`](context7.json), follow the [maintenance policy](AGENTS.md#context7json) and [documentation selection requirements](openspec/specs/public-library-documentation/spec.md#requirement-context7-selects-public-documentation-sources). See [Context7's library-owner documentation](https://context7.com/docs/library-owners) for configuration fields.
+For [`context7.json`](context7.json), follow the [rule guidelines](#writing-guidelines) and [documentation selection requirements](openspec/specs/public-library-documentation/spec.md#requirement-context7-selects-public-documentation-sources). See [Context7's library-owner documentation](https://context7.com/docs/library-owners) for configuration fields.
 
 The `check-jsonschema` Prek hook validates `context7.json` against its [official schema](https://context7.com/schema/context7.json), including the 255-character limit for each rule. It runs in the existing CI quality job. Run it directly with `prek run check-jsonschema --files context7.json`.
 
@@ -197,6 +207,16 @@ After `just docs-build`, inspect `docs/.cache/site/llms.txt` for the public sect
 
 Lychee cannot confirm new hosted routes before publication. Its accepted limitation excludes remote checks for the public section prefixes and the two unpublished edition prefixes; local links still undergo link checking and strict site validation. Inspect README's direct hosted links and the example catalogue's hosted links in the local preview, then inspect the deployed revision after publication. See the [documentation validation limitations](docs/development/ci-validation-caches.md#documentation-validation-limitations).
 
+### Writing guidelines
+
+- Read the README, landing page, and each quick start in isolation as a PyMongo developer discovering the library. Lead with the workload, benefit, and first useful step. Introduce advanced options with a concrete use case and link to their guide. State prerequisites before the relevant step.
+- Describe _current_ behavior only, in short, high-level, user-friendly language, in public guides, `--help` text, and other program output. Avoid historical or postmortem framing such as "the old default", "before this flag existed", or "used to qualify for X": a reader who only has the current codebase cannot see the history it implies.
+- Do not compete with official documentation: instead of teaching users how to install third-party tools or debug or configure their environment, give a short hint and a reference to the official resource.
+- Reserve internals for guides where they explain a decision, procedure, or limitation. Document examples, hints, gotchas, and common misuse patterns.
+- When changing terminology, search the repository for the term, variants, and related references, and review matches in context, preserving historical records and unrelated meanings. Use plain language or link unfamiliar terms to their definition at first use on each page.
+- Before cutting text, identify the question it answers. Compare the finished and pre-cleanup versions for lost or buried information. Give capabilities, trade-offs, examples, and evidence the prominence their audience and purpose warrant. Link to moved material where readers need it.
+- Update an existing Context7 rule when its instructions become inaccurate or incomplete. Add a new rule only when it prevents a realistic coding-agent mistake that existing rules do not adequately address; consolidate or remove overlapping rules rather than accumulating additions, and keep detailed behavior in the canonical guides.
+
 ### Inspect both editions
 
 ```console
@@ -223,6 +243,17 @@ To roll back, revert the faulty controller/configuration on `main` and redeploy 
 ## Changelog
 
 Follow the editing policy in the HTML comment at the top of the [changelog source](CHANGELOG.md?plain=1).
+
+## Benchmarks and artifacts
+
+These guidelines apply to benchmarks, stress tests, reports, research notes, experimental scripts, and similar artifacts outside the package.
+
+- **Right-size workloads.** Choose iterations, payload sizes, concurrency, and duration based on the behavior being tested. Start with the smallest representative workload and increase it only when necessary to exercise the target condition, reduce measurement noise, or establish reproducibility. Avoid arbitrary oversized workloads.
+- **Stop when evidence is sufficient.** For benchmarks, use repeated measurements to establish a stable result or report inconclusive findings. For stress tests, verify that the targeted conditions are actually exercised and repeat runs as needed to establish reliability. Do not waste resources chasing precision that cannot affect the engineering decision.
+- **Document meaningful limits.** For maintained benchmarks and stress tests, document the workload configuration and rationale for its size or duration, including observed variability where relevant. Reassess legacy workloads when modifying them, especially when their execution costs appear disproportionate to their value.
+- **Track a file** when it provides lasting value for future maintenance, engineering decisions, understanding non-obvious design constraints, diagnosing problems, or reproducing important behavior. **Use the PR description** for concise findings, decisions, or reproduction instructions that matter to reviewing the change but do not justify a tracked file; summarize rather than copy temporary artifacts. **Add nothing** to the repository or PR description when it provides neither lasting maintenance value nor meaningful review value, and keep disposable experiments and intermediate outputs local.
+- Keep raw benchmark and diagnostic outputs untracked, regardless of size: they can be regenerated. Track only a concise prose summary in Markdown, including the commands needed to reproduce the measurements.
+- Track a JSON file only when it is genuinely important for future developers, such as a fixed reproduction configuration, and keep it under 200 lines. Do not minify or reformat large payloads to evade this limit.
 
 ## Real-server benchmark
 

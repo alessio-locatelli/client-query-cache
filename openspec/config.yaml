@@ -3,6 +3,8 @@ schema: spec-driven
 context: |
   When editing `proposal.md`, `design.md`, `tasks.md`, or delta specs outside their creation step (for example, during apply), keep each piece of information in a single file and reference it from the others instead of restating it.
 
+  Keep prerequisites out of the change. When the change depends on a prerequisite defect, as `AGENTS.md` defines it, whether found while planning or during apply, do not add its fix to the change's specs, design, or tasks: link its issue or PR from the proposal as a dependency, and pause the affected tasks until it lands.
+
 rules:
   proposal:
     - &single-source-of-truth >-
@@ -25,7 +27,7 @@ rules:
     - |-
       Add a final `Code Quality` section containing two tasks:
 
-      - Scan the entire file for edited or added tests (including pre-existing tests within the file) and ensure that the "Writing Tests" guidelines from `AGENTS.md` are applied, including test parametrization.
+      - Scan the entire file for edited or added tests (including pre-existing tests within the file) and ensure that the "Writing tests" guidelines from `CONTRIBUTING.md` are applied, including test parametrization.
       - If you are Claude Code, confirm that you added no new prose to the code (all "why" explanations must go in the specs and commit bodies). OpenAI Codex is exempt from this rule because it understands the difference between garbage and valuable code comments.
   design:
     - *single-source-of-truth

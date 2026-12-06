@@ -2,6 +2,10 @@
 
 ---
 
+## Dependencies
+
+Add dependencies with `uv add` instead of editing `pyproject.toml` or `uv.lock` by hand. Let uv choose the version bound; write a specifier only for a documented compatibility constraint, never an arbitrary one. When the package is already locked as a transitive dependency, add `--upgrade-package <package>` so that uv resolves the newest compatible release instead of keeping the locked version.
+
 ## Docstrings and code comments
 
 Never write docstrings and code comments.
