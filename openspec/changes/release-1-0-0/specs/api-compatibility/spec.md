@@ -111,17 +111,17 @@ Diagnostic snapshot, statistics, and reason types that the library constructs SH
 
 ### Requirement: Support windows follow upstream end of life
 
-A minor release MAY drop a Python or MongoDB server version after its published upstream end of life or after PyMongo drops it, and MAY raise the minimum PyMongo version when the new minimum supports every Python and MongoDB server version that release supports. Release notes SHALL announce each change, and package metadata SHALL declare the supported Python and PyMongo versions so installers skip incompatible releases.
+A minor release MAY drop a Python or MongoDB server version after its published upstream end of life or after PyMongo drops it, and MAY raise the minimum PyMongo version when the new minimum supports every Python and MongoDB server version that release supports. Release notes SHALL announce each change, and package metadata SHALL declare the Python and PyMongo requirements so dependency resolvers can select compatible releases.
 
 #### Scenario: A Python version reaches end of life
 
 - **WHEN** a minor release drops a Python version that reached its upstream end of life
-- **THEN** its release notes announce the drop and installers on that Python version keep selecting the last supporting release
+- **THEN** its release notes announce the drop and dependency resolvers on that Python version keep selecting the last supporting release
 
 #### Scenario: A fix needs a newer PyMongo
 
 - **WHEN** a minor release raises the minimum PyMongo version to one that supports all of the release's Python and MongoDB server versions
-- **THEN** its release notes announce the new minimum and installers resolve a compatible PyMongo
+- **THEN** its release notes announce the new minimum and dependency resolvers select a compatible PyMongo
 
 #### Scenario: A supported runtime is still maintained upstream
 

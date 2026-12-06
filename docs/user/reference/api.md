@@ -1,6 +1,6 @@
 # API reference
 
-This reference describes `CacheManager` and its cached views. For `SharedCacheServer`, `SharedCacheManager` and shared configuration, use the [shared API reference](shared-cache.md). Start with [manager selection](../getting-started/choose-a-manager.md), then the [synchronous](../getting-started/synchronous.md) or [asyncio](../getting-started/asyncio.md) tutorial.
+This reference describes `CacheManager` and its cached views. For `SharedCacheServer`, `SharedCacheManager` and shared configuration, use the [shared API reference](shared-cache.md). Start with [manager selection](../getting-started/choose-a-manager.md), then the [synchronous](../getting-started/synchronous.md) or [asyncio](../getting-started/asyncio.md) tutorial. [Versioning and compatibility](compatibility.md) defines which names and behaviors stay stable across releases.
 
 Synchronous names live at the top level (`client_query_cache`) and wrap `pymongo.MongoClient`. Their asyncio counterparts live under `client_query_cache.asynchronous` and wrap `pymongo.AsyncMongoClient`. In this page, “both APIs” means those two process-local variants. Await single-result reads and `aggregate()` with asyncio; `find()` returns its async cursor immediately.
 
