@@ -27,7 +27,7 @@ from fastapi import FastAPI, HTTPException, Request
 from granian import Granian
 from granian.constants import Interfaces
 from granian.log import LogLevels
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt
 from pymongo import AsyncMongoClient, MongoClient, ReturnDocument
 from pymongo.monitoring import (
     CommandFailedEvent,
@@ -43,7 +43,6 @@ from client_query_cache import (
     SharedCacheConnection,
     SharedCacheServer,
 )
-from client_query_cache._types import NonNegativeInt, PositiveInt
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
@@ -88,7 +87,7 @@ class Observation(WorkerIdentity):
 
 
 class OwnerDiagnostics(BaseModel):
-    incarnation: int
+    incarnation: NonNegativeInt
     streams: dict[NonEmptyStr, NonEmptyStr]
     cache_bytes: NonNegativeInt
     connections: NonNegativeInt

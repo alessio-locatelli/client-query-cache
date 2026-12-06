@@ -1,6 +1,10 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["client-query-cache", "requests-cache>=1.3.3"]
+# dependencies = [
+#   "client-query-cache",
+#   "annotated-types>=0.8.0",
+#   "requests-cache>=1.3.3",
+# ]
 #
 # [tool.uv.sources]
 # client-query-cache = { path = "../.." }
@@ -12,8 +16,9 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock, Thread
 from time import monotonic, sleep
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
+from annotated_types import Ge
 from pymongo import MongoClient
 from requests_cache import CachedSession
 from requests_cache.backends.base import BaseCache
@@ -68,7 +73,7 @@ class CachedMongoDict(MongoDict):
         for document in self.cached_collection.find({}, {"_id": True}):
             yield document["_id"]
 
-    def __len__(self) -> int:
+    def __len__(self) -> Annotated[int, Ge(0)]:
         return self.cached_collection.estimated_document_count()
 
 
@@ -124,11 +129,11 @@ class OriginServer(ThreadingHTTPServer):
         return f"http://127.0.0.1:{self.server_port}/item"
 
     @property
-    def hits(self) -> int:
+    def hits(self) -> Annotated[int, Ge(0)]:
         with self._hits_lock:
             return self._hits
 
-    def record_hit(self) -> int:
+    def record_hit(self) -> Annotated[int, Ge(0)]:
         with self._hits_lock:
             self._hits += 1
             return self._hits
@@ -144,7 +149,8 @@ class OriginServer(ThreadingHTTPServer):
 
 
 def wait_for_stored_response(
-    cache_manager: CacheManager[dict[str, Any]], invalidations_before: int
+    cache_manager: CacheManager[dict[str, Any]],
+    invalidations_before: Annotated[int, Ge(0)],
 ) -> None:
     started = monotonic()
     while (
@@ -168,7 +174,7 @@ def request_repeatedly(session: CachedSession, origin: OriginServer) -> None:
         raise SystemExit(message)
 
 
-def invalidate_and_wait(session: CachedSession, url: str) -> float:
+def invalidate_and_wait(session: CachedSession, url: str) -> Annotated[float, Ge(0)]:
     started = monotonic()
     session.cache.delete(urls=[url])
     while session.cache.contains(url=url):

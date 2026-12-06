@@ -1,6 +1,10 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["client-query-cache", "aiohttp-client-cache[mongodb]>=0.15.0"]
+# dependencies = [
+#   "client-query-cache",
+#   "annotated-types>=0.8.0",
+#   "aiohttp-client-cache[mongodb]>=0.15.0",
+# ]
 #
 # [tool.uv.sources]
 # client-query-cache = { path = "../.." }
@@ -11,7 +15,7 @@ import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from time import monotonic
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from aiohttp import web
 from aiohttp_client_cache.backends.base import CacheBackend, ResponseOrKey
@@ -21,10 +25,10 @@ from aiohttp_client_cache.backends.mongodb import (
     MongoDBPickleCache,
 )
 from aiohttp_client_cache.session import CachedSession
+from annotated_types import Ge
 from pymongo import AsyncMongoClient
 
 from client_query_cache import CacheCoreConfig
-from client_query_cache._types import NonNegativeInt
 from client_query_cache.asynchronous import CacheManager
 
 if TYPE_CHECKING:
@@ -69,7 +73,7 @@ class CachedMongoDBBackend(MongoDBBackend):
 @dataclass(slots=True)
 class Origin:
     url: str
-    hits: int = 0
+    hits: Annotated[int, Ge(0)] = 0
 
 
 @asynccontextmanager
@@ -104,7 +108,7 @@ async def request_item(session: CachedSession, origin: Origin) -> None:
 
 
 async def wait_for_stored_response(
-    manager: CacheManager[dict[str, Any]], invalidations_before: NonNegativeInt
+    manager: CacheManager[dict[str, Any]], invalidations_before: Annotated[int, Ge(0)]
 ) -> None:
     started = monotonic()
     while (

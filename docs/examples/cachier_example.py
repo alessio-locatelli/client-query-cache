@@ -1,6 +1,10 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["client-query-cache", "cachier[mongo]>=4.2.0"]
+# dependencies = [
+#   "client-query-cache",
+#   "annotated-types>=0.8.0",
+#   "cachier[mongo]>=4.2.0",
+# ]
 #
 # [tool.uv.sources]
 # client-query-cache = { path = "../.." }
@@ -8,13 +12,13 @@
 
 import os
 from time import monotonic, sleep
-from typing import Any
+from typing import Annotated, Any
 
+from annotated_types import Ge
 from cachier import cachier
 from pymongo import MongoClient
 
 from client_query_cache import CacheCoreConfig, CacheManager
-from client_query_cache._types import NonNegativeInt
 
 DATABASE_NAME = "client_query_cache_example_cachier"
 DEFAULT_MONGODB_URI = "mongodb://localhost:27017/?directConnection=true"
@@ -49,12 +53,12 @@ def run_scenario(manager: CacheManager[dict[str, Any]]) -> None:
     def mongetter() -> CachedCollection:
         return adapter
 
-    calculations: NonNegativeInt = 0
+    calculations: Annotated[int, Ge(0)] = 0
 
     # cachier's decorator has no return annotation and types mongetter as a
     # concrete Collection. This adapter supplies the required collection methods.
     @cachier(backend="mongo", mongetter=mongetter)  # type: ignore[arg-type, untyped-decorator]
-    def report(region: str) -> NonNegativeInt:
+    def report(region: str) -> Annotated[int, Ge(0)]:
         nonlocal calculations
         calculations += 1
         totals = tuple(

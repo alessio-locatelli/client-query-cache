@@ -1,6 +1,10 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["client-query-cache", "py-abac>=0.4.1"]
+# dependencies = [
+#   "client-query-cache",
+#   "annotated-types>=0.8.0",
+#   "py-abac>=0.4.1",
+# ]
 #
 # [tool.uv.sources]
 # client-query-cache = { path = "../.." }
@@ -8,8 +12,9 @@
 
 import os
 from time import monotonic, sleep
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
+from annotated_types import Ge
 from py_abac import PDP, AccessRequest, Policy  # type: ignore[import-untyped]
 from py_abac.storage.mongo import MongoStorage  # type: ignore[import-untyped]
 from py_abac.storage.mongo.model import PolicyModel  # type: ignore[import-untyped]
@@ -37,7 +42,7 @@ class CachedMongoStorage(MongoStorage):  # type: ignore[misc]
         return PolicyModel.from_doc(document).to_policy()
 
     def get_all(  # pytriage: TR4 -- upstream storage method name
-        self, limit: int, offset: int
+        self, limit: Annotated[int, Ge(0)], offset: Annotated[int, Ge(0)]
     ) -> Iterator[Policy]:
         self._check_limit_and_offset(limit, offset)
         for document in self.cached_collection.find({}, limit=limit, skip=offset):
