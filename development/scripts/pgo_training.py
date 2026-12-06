@@ -30,6 +30,13 @@ from client_query_cache._core.order_sensitive_keys import (
 from client_query_cache._core.query_filters import find_filter_key
 from client_query_cache._core.stream_events import route_change_event
 from client_query_cache._shared.wire import KeyCache, encode_key
+from client_query_cache._types import (
+    BsonDict,
+    ExclusiveProbability,
+    NonNegativeFloat,
+    NonNegativeInt,
+    PositiveInt,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -37,9 +44,8 @@ if TYPE_CHECKING:
 
     from client_query_cache._core.keys import AliasKey
 
-type Document = dict[str, object]
 type Pass = Callable[[], None]
-type Workload = tuple[Pass, int]
+type Workload = tuple[Pass, NonNegativeInt]
 
 NAMESPACE = NamespaceId("training", "documents")
 SEED = 7
@@ -76,12 +82,12 @@ def require(*, condition: bool, reason: str) -> None:
         raise SystemExit(reason)
 
 
-def documents(target_bytes: int, count: int) -> list[Document]:
+def documents(target_bytes: PositiveInt, count: NonNegativeInt) -> list[BsonDict]:
     generator = random.Random(SEED)
     created = dt.datetime(2020, 1, 1, tzinfo=dt.UTC)
-    generated: list[Document] = []
+    generated: list[BsonDict] = []
     for index in range(count):
-        document: Document = {
+        document: BsonDict = {
             "_id": ObjectId(generator.randbytes(12)),
             "index": index,
             "name": f"user-{generator.getrandbits(32):08x}",
@@ -97,7 +103,7 @@ def documents(target_bytes: int, count: int) -> list[Document]:
     return generated
 
 
-def new_core(budget_bytes: int = 64 * 1024 * 1024) -> native.LocalCacheCore:
+def new_core(budget_bytes: PositiveInt = 64 * 1024 * 1024) -> native.LocalCacheCore:
     return native.LocalCacheCore(
         CacheCoreConfig(
             budget_bytes=budget_bytes,
@@ -114,7 +120,11 @@ def read_shape() -> object:
 
 
 def verified(
-    core: native.LocalCacheCore, run: Pass, *, hits: int = 0, misses: int = 0
+    core: native.LocalCacheCore,
+    run: Pass,
+    *,
+    hits: NonNegativeInt = 0,
+    misses: NonNegativeInt = 0,
 ) -> None:
     if not core.enable_telemetry:
         run()
@@ -130,7 +140,7 @@ def verified(
 
 
 def populated_identity_core(
-    resident: Sequence[Document],
+    resident: Sequence[BsonDict],
 ) -> tuple[native.LocalCacheCore, object]:
     core = new_core()
     shape = read_shape()
@@ -140,7 +150,7 @@ def populated_identity_core(
     return core, shape
 
 
-def identity_hit(target_bytes: int) -> Workload:
+def identity_hit(target_bytes: PositiveInt) -> Workload:
     resident = documents(target_bytes, RESIDENT_KEYS)
     core, shape = populated_identity_core(resident)
     keys = [document["_id"] for document in resident]
@@ -154,7 +164,7 @@ def identity_hit(target_bytes: int) -> Workload:
     return run, len(keys)
 
 
-def identity_hit_decoded(target_bytes: int) -> Workload:
+def identity_hit_decoded(target_bytes: PositiveInt) -> Workload:
     resident = documents(target_bytes, RESIDENT_KEYS)
     core, shape = populated_identity_core(resident)
     keys = [document["_id"] for document in resident]
@@ -181,7 +191,7 @@ def identity_miss() -> Workload:
     return run, len(absent)
 
 
-def find_shapes(count: int, limit: int) -> list[PreparedFindRead]:
+def find_shapes(count: NonNegativeInt, limit: NonNegativeInt) -> list[PreparedFindRead]:
     return [
         PreparedFindRead(
             canonicalize(
@@ -238,14 +248,14 @@ def namespace_hit() -> Workload:
     return run, len(discriminators)
 
 
-def key_windows() -> list[list[int]]:
+def key_windows() -> list[list[NonNegativeInt]]:
     return [
         [window * RESIDENT_KEYS + offset for offset in range(RESIDENT_KEYS)]
         for window in range(CHURN_WINDOWS)
     ]
 
 
-def admit_churn(target_bytes: int) -> Workload:
+def admit_churn(target_bytes: PositiveInt) -> Workload:
     document = documents(target_bytes, 1)[0]
     core = new_core(budget_bytes=4 * 1024 * 1024)
     shape = read_shape()
@@ -289,7 +299,7 @@ def write_invalidation() -> Workload:
     return run, len(keys)
 
 
-def large_filter() -> dict[str, object]:
+def large_filter() -> BsonDict:
     return {
         "status": "active",
         "tenant": {"$in": list(range(LARGE_IN_ELEMENTS))},
@@ -411,7 +421,7 @@ class SharedIndex:
         "slot",
     )
 
-    def __init__(self, target_bytes: int, *, admitted: bool = True) -> None:
+    def __init__(self, target_bytes: PositiveInt, *, admitted: bool = True) -> None:
         self.shape_object = read_shape()
         self.shape = encode_key(self.shape_object)
         resident = documents(target_bytes, RESIDENT_KEYS)
@@ -455,7 +465,7 @@ class SharedIndex:
         )
 
 
-def shared_lookup(target_bytes: int, *, hit: bool) -> Workload:
+def shared_lookup(target_bytes: PositiveInt, *, hit: bool) -> Workload:
     shared = SharedIndex(target_bytes)
     lookup = shared.reader.lookup
     shape = shared.shape
@@ -638,7 +648,7 @@ def facade_invalidation() -> Workload:
             route_change_event(core, NAMESPACE.database, event)
             admit(begin(NAMESPACE, key), shape, document, codec_options=OPTIONS)
 
-    def invalidations() -> int:
+    def invalidations() -> NonNegativeInt:
         return core.stream_cost_snapshot(NAMESPACE.database).invalidations
 
     before = invalidations() if core.enable_telemetry else None
@@ -651,7 +661,7 @@ def facade_invalidation() -> Workload:
     return run, len(events)
 
 
-def limited_core(max_entries: int) -> native.LocalCacheCore:
+def limited_core(max_entries: PositiveInt) -> native.LocalCacheCore:
     return native.LocalCacheCore(
         CacheCoreConfig(
             budget_bytes=LIMITED_BUDGET,
@@ -676,7 +686,7 @@ def rotating(
     return run
 
 
-def limited_namespace_admission(*, entries: int) -> Workload:
+def limited_namespace_admission(*, entries: PositiveInt) -> Workload:
     payload = encode_value(documents(MEDIUM_BYTES, 1)[0], OPTIONS)
     core = limited_core(max_entries=entries)
     pipelines = [
@@ -735,7 +745,9 @@ def limited_identity_alias_admission() -> Workload:
     return run, RESIDENT_KEYS
 
 
-def unique_entries(count: int) -> list[tuple[AliasKey, tuple[AliasKey, object], str]]:
+def unique_entries(
+    count: NonNegativeInt,
+) -> list[tuple[AliasKey, tuple[AliasKey, object], str]]:
     shape = read_shape()
     entries = []
     for index in range(count):
@@ -744,7 +756,7 @@ def unique_entries(count: int) -> list[tuple[AliasKey, tuple[AliasKey, object], 
     return entries
 
 
-def limited_unique_admission(*, entries: int) -> Workload:
+def limited_unique_admission(*, entries: PositiveInt) -> Workload:
     document = documents(SMALL_BYTES, 1)[0]
     shape = read_shape()
     core = limited_core(max_entries=entries)
@@ -866,9 +878,9 @@ CORE_POLICY_INDEPENDENT = frozenset(
 
 def train(
     names: Iterable[str],
-    seconds: float,
+    seconds: NonNegativeFloat,
     *,
-    disabled_share: float = DEFAULT_DISABLED_SHARE,
+    disabled_share: ExclusiveProbability = DEFAULT_DISABLED_SHARE,
 ) -> None:
     require(
         condition=0 < disabled_share < 1,
