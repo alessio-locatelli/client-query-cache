@@ -23,8 +23,8 @@
 
 ## 5. Code Quality
 
-- [ ] 5.1 Scan every test file this change edits in full, including pre-existing tests, and apply the "Writing tests" guidelines from `AGENTS.md`, including parametrization.
-- [ ] 5.2 Confirm that no new prose was added to code; all "why" explanations belong in the specs and commit bodies.
+- [x] 5.1 Scan every test file this change edits in full, including pre-existing tests, and apply the "Writing tests" guidelines from `AGENTS.md`, including parametrization.
+- [x] 5.2 Confirm that no new prose was added to code; all "why" explanations belong in the specs and commit bodies.
 
 ## Workflow follow-up
 
