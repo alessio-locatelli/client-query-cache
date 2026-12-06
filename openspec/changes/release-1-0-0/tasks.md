@@ -12,9 +12,9 @@
 
 ## 3. Compatibility policy documentation
 
-- [ ] 3.1 Write `docs/user/reference/compatibility.md` covering every requirement in `specs/api-compatibility/spec.md` for users: the four public import packages, private modules, what major, minor, and patch releases may change, diagnostic-type growth with guidance to tolerate unknown enum members, and support windows. Follow the `AGENTS.md` user-facing prose rules (current behavior only, no history). Verify every statement against the spec.
-- [ ] 3.2 Add `{ "Versioning and compatibility" = "reference/compatibility.md" }` as the last entry of the Reference group in `docs/zensical.toml`, and add the links listed in `design.md` Implementation notes to `docs/user/reference/api.md` and `docs/user/getting-started/installation.md`; verify `just docs-build` succeeds with strict link checking and the page appears under Reference.
-- [ ] 3.3 Update `context7.json` rule 1 per `design.md` Implementation notes; verify `python -m json.tool context7.json >/dev/null` and that the rule matches `docs/user/reference/compatibility.md`.
+- [x] 3.1 Write `docs/user/reference/compatibility.md` covering every requirement in `specs/api-compatibility/spec.md` for users: the four public import packages, private modules, what major, minor, and patch releases may change, diagnostic-type growth with guidance to tolerate unknown enum members, and support windows. Follow the `AGENTS.md` user-facing prose rules (current behavior only, no history). Verify every statement against the spec.
+- [x] 3.2 Add `{ "Versioning and compatibility" = "reference/compatibility.md" }` as the last entry of the Reference group in `docs/zensical.toml`, and add the links listed in `design.md` Implementation notes to `docs/user/reference/api.md` and `docs/user/getting-started/installation.md`; verify `just docs-build` succeeds with strict link checking and the page appears under Reference.
+- [x] 3.3 Update `context7.json` rule 1 per `design.md` Implementation notes; verify `python -m json.tool context7.json >/dev/null` and that the rule matches `docs/user/reference/compatibility.md`.
 
 ## 4. Release metadata and notes
 

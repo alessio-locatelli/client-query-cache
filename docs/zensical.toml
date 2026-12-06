@@ -41,6 +41,7 @@ nav = [
   { "Reference" = [
     { "Process-local API" = "reference/api.md" },
     { "Shared API" = "reference/shared-cache.md" },
+    { "Versioning and compatibility" = "reference/compatibility.md" },
   ] },
   { "Operations" = [
     { "Overview" = "operations/index.md" },

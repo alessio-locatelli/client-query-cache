@@ -50,6 +50,8 @@ It does not prove that the code is free of defects or vulnerabilities, that the 
 
 ## Dependency upgrades
 
+Upgrades within a major version keep the documented public API compatible; see [versioning and compatibility](../reference/compatibility.md) for what major, minor, and patch releases may change.
+
 Deploy from a lockfile or pinned dependency set; see [uv locking and syncing](https://docs.astral.sh/uv/concepts/projects/sync/) or [Poetry's lockfile guidance](https://python-poetry.org/docs/basic-usage/#committing-your-poetrylock-file-to-version-control).
 
 Test PyMongo upgrades, including patch releases, against your application's cached hits, misses, cursor consumption, session bypass, startup, shutdown and recovery. The integration depends on driver behavior beyond query signatures.
