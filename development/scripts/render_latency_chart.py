@@ -6,8 +6,14 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 from xml.sax.saxutils import escape, quoteattr
+
+from client_query_cache._types import (
+    JsonDict,
+    NonNegativeFloat,
+    PositiveFloat,
+    PositiveInt,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 ASSETS_DIRECTORY = REPOSITORY_ROOT / "docs" / "user" / "assets"
@@ -63,16 +69,16 @@ THEMES = (
 @dataclass(frozen=True, slots=True)
 class Bar:
     label: str
-    seconds: float
+    seconds: PositiveFloat
     cached: bool
 
 
 @dataclass(frozen=True, slots=True)
 class Measurements:
-    local_direct_seconds: float
+    local_direct_seconds: PositiveFloat
     remote_deployment: str
-    remote_direct_seconds: float
-    cached_seconds: float
+    remote_direct_seconds: PositiveFloat
+    cached_seconds: PositiveFloat
 
     def bars(self) -> tuple[Bar, ...]:
         return (
@@ -86,13 +92,20 @@ class Measurements:
         )
 
 
-def _local_direct_p50_seconds(report: dict[str, Any], report_path: Path) -> float:
-    for variant in report["measurement"]["variants"]:
-        if variant["name"] != "raw":
-            continue
-        for row in variant["by_outcome"]:
-            if row["operation"] == "read" and row["outcome"] == "raw":
-                return float(row["p50_seconds"])
+def _local_direct_p50_seconds(report: JsonDict, report_path: Path) -> PositiveFloat:
+    match report:
+        case {"measurement": {"variants": list() as variants}}:
+            for variant in variants:
+                match variant:
+                    case {"name": "raw", "by_outcome": list() as rows}:
+                        for row in rows:
+                            match row:
+                                case {
+                                    "operation": "read",
+                                    "outcome": "raw",
+                                    "p50_seconds": int() | float() as seconds,
+                                }:
+                                    return seconds
     message = f"{report_path}: no direct read p50"
     raise SystemExit(message)
 
@@ -131,11 +144,11 @@ def load_measurements(
     )
 
 
-def _unit_exponent(seconds: float) -> int:
+def _unit_exponent(seconds: PositiveFloat) -> int:
     return 3 * math.floor(math.log10(seconds) / 3)
 
 
-def _format_duration(seconds: float, *, spoken: bool) -> str:
+def _format_duration(seconds: PositiveFloat, *, spoken: bool) -> str:
     rounded = float(f"{seconds:.3g}")
     exponent = _unit_exponent(rounded)
     symbol, word = UNITS[exponent]
@@ -149,7 +162,7 @@ def _tick_label(decade: int) -> str:
 
 
 def alt_text(measurements: Measurements) -> str:
-    def spoken(seconds: float) -> str:
+    def spoken(seconds: PositiveFloat) -> str:
         return _format_duration(seconds, spoken=True)
 
     return (
@@ -164,8 +177,8 @@ def alt_text(measurements: Measurements) -> str:
 @dataclass(frozen=True, slots=True)
 class PlacedBar:
     bar: Bar
-    top: float
-    right: float
+    top: NonNegativeFloat
+    right: NonNegativeFloat
     value_label: str
 
 
@@ -173,9 +186,9 @@ class PlacedBar:
 class Layout:
     alt: str
     bars: tuple[PlacedBar, ...]
-    ticks: tuple[tuple[float, str], ...]
-    axis_y: float
-    height: float
+    ticks: tuple[tuple[NonNegativeFloat, str], ...]
+    axis_y: NonNegativeFloat
+    height: NonNegativeFloat
 
 
 def build_layout(measurements: Measurements) -> Layout:
@@ -211,7 +224,13 @@ def build_layout(measurements: Measurements) -> Layout:
 
 
 def _text(
-    x: float, y: float, content: str, *, size: int, fill: str, extra: str = ""
+    x: NonNegativeFloat,
+    y: NonNegativeFloat,
+    content: str,
+    *,
+    size: PositiveInt,
+    fill: str,
+    extra: str = "",
 ) -> str:
     return (
         f'  <text x="{x:g}" y="{y:g}"{extra} font-family="{FONT_FAMILY}" '
@@ -219,14 +238,20 @@ def _text(
     )
 
 
-def _line(x1: float, y1: float, x2: float, y2: float, stroke: str) -> str:
+def _line(
+    x1: NonNegativeFloat,
+    y1: NonNegativeFloat,
+    x2: NonNegativeFloat,
+    y2: NonNegativeFloat,
+    stroke: str,
+) -> str:
     return (
         f'  <line x1="{x1:g}" y1="{y1:g}" x2="{x2:g}" y2="{y2:g}" '
         f'stroke="{stroke}" stroke-width="1"/>'
     )
 
 
-def _bar_path(top: float, right: float, fill: str) -> str:
+def _bar_path(top: NonNegativeFloat, right: NonNegativeFloat, fill: str) -> str:
     bottom = top + BAR_HEIGHT
     radius = min(BAR_RADIUS, (right - PLOT_LEFT) / 2)
     inner = right - radius
