@@ -21,11 +21,14 @@ from client_query_cache._types import NonNegativeInt, PositiveInt
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from faker import Faker
+
 pytestmark = pytest.mark.unit
 
 _QUEUE_BYTES = 4_096
 _THREADS = 8
 _FRAMES = 100
+_MACHINE_QUEUE_BYTES = 128
 
 
 @dataclass(slots=True)
@@ -95,13 +98,13 @@ def test_concurrent_producers_post_complete_records(
 class _AdmissionQueueMachine(RuleBasedStateMachine):
     def __init__(self) -> None:
         super().__init__()
-        self.queue = _queue(128)
+        self.queue = _queue(_MACHINE_QUEUE_BYTES)
         self.accepted: list[bytes] = []
 
     def teardown(self) -> None:
         self.queue.ring.close_descriptor()
 
-    @rule(frame=st.binary(min_size=1, max_size=256))
+    @rule(frame=st.binary(min_size=1, max_size=2 * _MACHINE_QUEUE_BYTES))
     def post(self, frame: bytes) -> None:
         if self.queue.reader.enqueue_admission(frame):
             self.accepted.append(frame)
@@ -117,3 +120,28 @@ def test_admission_queue_operation_order() -> None:
     run_state_machine_as_test(
         _AdmissionQueueMachine, settings=settings(max_examples=60)
     )
+
+
+@pytest.fixture
+def admission_machine() -> Iterator[_AdmissionQueueMachine]:
+    machine = _AdmissionQueueMachine()
+    yield machine
+    machine.teardown()
+
+
+@pytest.mark.parametrize(
+    ("frame_bytes", "accepted"),
+    [(1, True), (_MACHINE_QUEUE_BYTES + 1, False)],
+    ids=("fits", "exceeds-capacity"),
+)
+def test_admission_queue_post_tracks_only_accepted_frames(
+    admission_machine: _AdmissionQueueMachine,
+    faker: Faker,
+    frame_bytes: PositiveInt,
+    *,
+    accepted: bool,
+) -> None:
+    frame = faker.binary(length=frame_bytes)
+    admission_machine.post(frame)
+    assert admission_machine.accepted == ([frame] if accepted else [])
+    admission_machine.drain()
