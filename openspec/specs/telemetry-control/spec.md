@@ -8,7 +8,7 @@ Control optional diagnostic collection without weakening cache correctness or co
 
 ### Requirement: Telemetry requires construction-time opt-in
 
-`CacheCoreConfig` and `SharedCacheConfig` SHALL expose `enable_telemetry=False`. Only exact built-in booleans SHALL be accepted, otherwise raising `CacheConfigurationError`. The setting SHALL remain fixed for each core or shared server lifetime. Both execution models and all storage implementations SHALL honor it.
+`CacheConfig` and `SharedCacheConfig` SHALL expose `enable_telemetry=False`. Only exact built-in booleans SHALL be accepted, otherwise raising `CacheConfigurationError`. The setting SHALL remain fixed for each core or shared server lifetime. Both execution models and all storage implementations SHALL honor it.
 
 #### Scenario: Default construction
 
@@ -41,7 +41,7 @@ Disabled operation SHALL skip diagnostic counter updates, reason normalization, 
 
 ### Requirement: Diagnostic access rejects disabled collection
 
-When telemetry is disabled, cache snapshots, stream-health snapshots, stream-cost snapshots, active stream-cost database discovery, stream-cost reset and owner snapshots SHALL raise `CacheConfigurationError` directing callers to `enable_telemetry=True`. Rejection SHALL occur locally before diagnostic I/O or report construction. Advanced inspection interfaces SHALL follow the same rule. Disabled inspection SHALL NOT fabricate zero values or silently enable collection.
+When telemetry is disabled, cache snapshots, stream-health snapshots, stream-cost snapshots, active stream-cost database discovery, owner snapshots, and metrics registration SHALL raise `CacheConfigurationError` directing callers to `enable_telemetry=True`. Rejection SHALL occur locally before diagnostic I/O or report construction. Disabled inspection SHALL NOT fabricate zero values or silently enable collection.
 
 #### Scenario: Disabled diagnostics are called
 

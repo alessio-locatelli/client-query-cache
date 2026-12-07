@@ -93,7 +93,7 @@ Annotation metadata SHALL NOT replace runtime validation. Annotations state a va
 
 ### Requirement: Public numeric interfaces state their ranges
 
-Public numeric configuration fields and parameters whose range the library validates SHALL carry annotations that state that range. Public snapshot fields SHALL carry annotations stating the range they keep whenever callers respect the annotated ranges of public recording parameters, and those parameters SHALL carry their ranges.
+Public numeric configuration fields and parameters whose range the library validates SHALL carry annotations that state that range. Public snapshot fields SHALL carry annotations stating the range they keep whenever the cache core's internal recording parameters keep their annotated ranges, and those parameters SHALL carry their ranges.
 
 #### Scenario: A user inspects a cache budget field
 
@@ -107,7 +107,7 @@ Public numeric configuration fields and parameters whose range the library valid
 
 #### Scenario: A caller records logical event bytes directly
 
-- **WHEN** a caller reads the annotation of a public method that records a logical event byte count
+- **WHEN** a reader inspects the annotation of the internal method that records a logical event byte count
 - **THEN** the annotation states that the count is non-negative, the range the snapshot total relies on
 
 ### Requirement: Public dataclass annotations resolve at runtime
