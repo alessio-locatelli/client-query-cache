@@ -61,9 +61,9 @@ def test_the_training_workloads_construct_the_budget_keyword_the_build_declares(
     config: Callable[..., tuple[str, int, int]],
 ) -> None:
     training = ModuleType("training")
-    vars(training)["CacheCoreConfig"] = current
+    vars(training)["CacheConfig"] = current
     accept_previous_budget_keyword(training, config)
-    configure = vars(training)["CacheCoreConfig"]
+    configure = vars(training)["CacheConfig"]
     assert configure(budget_bytes=8, max_entry_bytes=2) == (config.__name__, 8, 2)
 
 

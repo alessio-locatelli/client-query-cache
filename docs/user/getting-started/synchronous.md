@@ -7,12 +7,12 @@ The example enables telemetry to show whether a read used the cache. Caching als
 ```python
 from pymongo import MongoClient
 
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 
 with (
     MongoClient("mongodb://localhost:27017") as client,
     CacheManager(
-        client, cache_config=CacheCoreConfig(enable_telemetry=True)
+        client, cache_config=CacheConfig(enable_telemetry=True)
     ) as cache_manager,
 ):
     collection = client["client_query_cache_tutorial"]["items"]

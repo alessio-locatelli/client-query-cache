@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import CacheConfigurationError, CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheConfigurationError, CacheCore
 from client_query_cache._core.collection_metadata import (
     CollectionMetadata,
     CollectionMetadataCache,
@@ -58,11 +58,11 @@ def _trace_python_allocations() -> Generator[None]:
 )
 def test_cache_core_rejects_invalid_namespace_limits(limit: object) -> None:
     with pytest.raises(CacheConfigurationError, match="max_namespaces"):
-        CacheCoreConfig(max_namespaces=limit)  # type: ignore[arg-type]
+        CacheConfig(max_namespaces=limit)  # type: ignore[arg-type]
 
 
 def test_namespace_capacity_bypasses_without_retaining_overflow_state() -> None:
-    core = CacheCore(CacheCoreConfig(max_namespaces=1))
+    core = CacheCore(CacheConfig(max_namespaces=1))
     tracked = NamespaceId("catalogue", "products")
     overflow = NamespaceId("catalogue", "events")
     assert core.try_current_epoch(tracked) is not None
@@ -86,7 +86,7 @@ def test_namespace_capacity_bypasses_without_retaining_overflow_state() -> None:
 def test_drop_releases_capacity_and_rejects_a_capture_from_the_previous_lifetime() -> (
     None
 ):
-    core = CacheCore(CacheCoreConfig(max_namespaces=1))
+    core = CacheCore(CacheConfig(max_namespaces=1))
     namespace = NamespaceId("catalogue", "products")
     old_capture = core.capture_namespace_generation(namespace)
     assert core.admit_namespace(old_capture, "all", [{"revision": "old"}]) is (
@@ -117,7 +117,7 @@ def make_owner() -> Iterator[Callable[..., SharedOwnerCore]]:
         probe_ttl_seconds: PositiveFloat = _PROBE_TTL_SECONDS,
     ) -> SharedOwnerCore:
         owner = SharedOwnerCore(
-            CacheCoreConfig(max_namespaces=namespaces),
+            CacheConfig(max_namespaces=namespaces),
             None,
             list(databases or ("catalogue",)),
             namespaces,
@@ -181,7 +181,7 @@ def test_a_metadata_probe_cannot_reuse_a_dropped_namespace(
 def test_namespace_generation_advances_past_local_writes_before_lifecycle_reset(
     lifecycle_change: Callable[[CacheCore, NamespaceId], object],
 ) -> None:
-    core = CacheCore(CacheCoreConfig(max_namespaces=1))
+    core = CacheCore(CacheConfig(max_namespaces=1))
     namespace = NamespaceId("catalogue", "products")
     core.record_write(namespace, "first")
     core.record_write(namespace, "second")
@@ -410,7 +410,7 @@ def test_storing_metadata_again_refreshes_its_position_before_eviction() -> None
 
 def _assert_namespace_metadata_memory_plateau() -> None:
     with _trace_python_allocations():
-        core = CacheCore(CacheCoreConfig(max_namespaces=_NAMESPACE_LIMIT))
+        core = CacheCore(CacheConfig(max_namespaces=_NAMESPACE_LIMIT))
         collection_metadata = CollectionMetadataCache(_NAMESPACE_LIMIT)
         unique_key_metadata = UniqueKeyMetadataCache(_NAMESPACE_LIMIT)
         retained_bytes: list[NonNegativeInt] = []
@@ -461,7 +461,7 @@ def test_namespace_metadata_reaches_a_memory_plateau_under_name_churn(
 
 
 def test_namespace_registration_capacity_and_epoch_release() -> None:
-    core = CacheCore(CacheCoreConfig(max_namespaces=1))
+    core = CacheCore(CacheConfig(max_namespaces=1))
     registered = NamespaceId("catalogue", "products")
     other = NamespaceId("catalogue", "orders")
     assert core.can_register_namespace(registered)

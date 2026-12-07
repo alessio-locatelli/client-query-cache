@@ -11,7 +11,7 @@ import pytest
 from pymongo import AsyncMongoClient, MongoClient
 from testcontainers.core.container import DockerContainer
 
-from client_query_cache import CacheCoreConfig, CacheManager, StreamHealthStatus
+from client_query_cache import CacheConfig, CacheManager, StreamHealthStatus
 from client_query_cache._types import BsonDict, NonEmptyStr
 from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
 from development.benchmarks.mongodb_image import MONGODB_IMAGE
@@ -149,7 +149,7 @@ async def test_standalone_guidance_preserves_sync_and_async_uncached_reads(
     with (
         MongoClient[BsonDict](uninitialized_mongodb_uri) as client,
         CacheManager(
-            client, cache_config=CacheCoreConfig(enable_telemetry=True)
+            client, cache_config=CacheConfig(enable_telemetry=True)
         ) as manager,
     ):
         collection = client[database_name]["items"]
@@ -162,7 +162,7 @@ async def test_standalone_guidance_preserves_sync_and_async_uncached_reads(
     async with (
         AsyncMongoClient[BsonDict](uninitialized_mongodb_uri) as async_client,
         AsyncCacheManager(
-            async_client, cache_config=CacheCoreConfig(enable_telemetry=True)
+            async_client, cache_config=CacheConfig(enable_telemetry=True)
         ) as async_manager,
     ):
         cached = async_manager[database_name]["items"]

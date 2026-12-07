@@ -13,7 +13,7 @@ from pymongo import AsyncMongoClient, MongoClient
 from pymongo.errors import ConnectionFailure
 from pymongo.synchronous.collection import Collection
 
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 from client_query_cache._core.stream_health import (
     StreamHealthSnapshot,
     StreamHealthStatus,
@@ -207,9 +207,9 @@ def _faulty_worker(
         elif fault == "budget":
             patches.setattr(
                 multiprocess_run,
-                "CacheCoreConfig",
+                "CacheConfig",
                 partial(
-                    CacheCoreConfig,
+                    CacheConfig,
                     budget_bytes=1,
                     max_entry_bytes=1,
                 ),

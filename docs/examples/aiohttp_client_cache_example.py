@@ -28,7 +28,7 @@ from aiohttp_client_cache.session import CachedSession
 from annotated_types import Ge
 from pymongo import AsyncMongoClient
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache.asynchronous import CacheManager
 
 if TYPE_CHECKING:
@@ -159,7 +159,7 @@ async def main() -> None:
         await client[DATABASE_NAME].create_collection("responses")
         async with (
             CacheManager(
-                client, cache_config=CacheCoreConfig(enable_telemetry=True)
+                client, cache_config=CacheConfig(enable_telemetry=True)
             ) as manager,
             local_origin() as origin,
             CachedSession(cache=CachedMongoDBBackend(manager)) as session,

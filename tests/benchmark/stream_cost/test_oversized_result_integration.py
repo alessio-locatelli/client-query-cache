@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._types import BsonDict
 from client_query_cache.synchronous.manager import CacheManager
 from development.benchmarks.stream_cost.oversized_result import (
@@ -40,7 +40,7 @@ def small_max_entry_cache_manager(
 ) -> Iterator[CacheManager[BsonDict]]:
     manager = CacheManager(
         raw_mongo_client,
-        cache_config=CacheCoreConfig(
+        cache_config=CacheConfig(
             budget_bytes=_MAX_ENTRY_BYTES * 4,
             max_entry_bytes=_MAX_ENTRY_BYTES,
             enable_telemetry=True,

@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._types import BsonDict, NonNegativeFloat, NonNegativeInt
 from client_query_cache.synchronous.manager import CacheManager
 from development.benchmarks.stream_cost.compression_matrix import (
@@ -240,7 +240,7 @@ def _run_stream_watching_window(
     tuple[NonNegativeFloat, ...],
 ]:
     with CacheManager(
-        client, cache_config=CacheCoreConfig(enable_telemetry=True)
+        client, cache_config=CacheConfig(enable_telemetry=True)
     ) as manager:
         cache_collection = manager[database_name][_COLLECTION_NAME]
         raw_collection = manager[database_name].raw[_COLLECTION_NAME]

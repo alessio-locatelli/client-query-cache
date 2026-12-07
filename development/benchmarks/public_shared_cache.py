@@ -35,7 +35,7 @@ from pymongo import AsyncMongoClient, MongoClient
 from pymongo.read_concern import ReadConcern
 
 from client_query_cache import (
-    CacheCoreConfig,
+    CacheConfig,
     CacheManager,
     SharedCacheConfig,
     SharedCacheManager,
@@ -296,16 +296,16 @@ class Window:
     async_loop: Literal["asyncio", "uvloop"] = "asyncio"
 
 
-def _core_config(window: Window) -> CacheCoreConfig | None:
+def _core_config(window: Window) -> CacheConfig | None:
     if window.method in _CODE_METHODS:
-        return CacheCoreConfig(
+        return CacheConfig(
             enable_telemetry=window.enable_telemetry,
             budget_bytes=BUDGETS[window.method],
             max_entry_bytes=MAX_ENTRY_BYTES,
         )
     if window.budget_bytes is None or window.max_entry_bytes is None:
-        return CacheCoreConfig(enable_telemetry=window.enable_telemetry)
-    return CacheCoreConfig(
+        return CacheConfig(enable_telemetry=window.enable_telemetry)
+    return CacheConfig(
         enable_telemetry=window.enable_telemetry,
         budget_bytes=window.budget_bytes,
         max_entry_bytes=window.max_entry_bytes,

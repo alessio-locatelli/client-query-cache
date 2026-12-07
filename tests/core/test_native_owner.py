@@ -19,7 +19,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from pymongo import AsyncMongoClient, MongoClient
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._core.codec import encode_value
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_reads import PreparedFindRead
@@ -104,7 +104,7 @@ class Key:
 def native(request: pytest.FixtureRequest) -> Generator[LocalCacheCore]:
     with managed_core(
         NativeCacheCore,
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=256, max_entry_bytes=128, enable_telemetry=request.param
         ),
     ) as core:
@@ -113,7 +113,7 @@ def native(request: pytest.FixtureRequest) -> Generator[LocalCacheCore]:
 
 @contextmanager
 def managed_core(
-    factory: Callable[[CacheCoreConfig], LocalCacheCore], config: CacheCoreConfig
+    factory: Callable[[CacheConfig], LocalCacheCore], config: CacheConfig
 ) -> Generator[LocalCacheCore]:
     core = factory(config)
     assert core.max_namespaces == config.max_namespaces
@@ -572,7 +572,7 @@ def test_exact_find_preserves_limit_identity_and_decodes_complete_results(
 
 
 def test_namespace_capacity_reuse_does_not_revive_an_untracked_capture() -> None:
-    with managed_core(NativeCacheCore, CacheCoreConfig(max_namespaces=1)) as core:
+    with managed_core(NativeCacheCore, CacheConfig(max_namespaces=1)) as core:
         core.capture_namespace_generation(_NAMESPACE)
         other = NamespaceId(_NAMESPACE.database, "other")
         untracked = core.capture_namespace_generation(other)
@@ -628,7 +628,7 @@ def bounded_core(value: object) -> AbstractContextManager[LocalCacheCore]:
     weight = len(encode_value(value))
     return managed_core(
         NativeCacheCore,
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=weight * 2, max_entry_bytes=weight, enable_telemetry=True
         ),
     )
@@ -794,14 +794,14 @@ _BUDGET_BYTES = 128
 
 
 def _shared_owner(
-    config: CacheCoreConfig, index: OwnerIndex | None = None
+    config: CacheConfig, index: OwnerIndex | None = None
 ) -> LocalCacheCore:
     return SharedOwnerCore(
         config, index, [_NAMESPACE.database], config.max_namespaces, _PROBE_TTL_SECONDS
     )
 
 
-_CANDIDATE_CORES: dict[str, Callable[[CacheCoreConfig], LocalCacheCore]] = {
+_CANDIDATE_CORES: dict[str, Callable[[CacheConfig], LocalCacheCore]] = {
     "local": NativeCacheCore,
     "shared": _shared_owner,
     "arena": lambda config: _shared_owner(
@@ -828,7 +828,7 @@ _CANDIDATE_CORES: dict[str, Callable[[CacheCoreConfig], LocalCacheCore]] = {
 def test_generated_collision_and_eviction_schedules_never_return_a_stale_value(
     candidate: str, operations: list[tuple[str, int, int]]
 ) -> None:
-    config = CacheCoreConfig(
+    config = CacheConfig(
         budget_bytes=_BUDGET_BYTES, max_entry_bytes=64, enable_telemetry=True
     )
     admitted = Admitted()
@@ -865,7 +865,7 @@ def key_sizing_calls(monkeypatch: pytest.MonkeyPatch) -> list[Key]:
 def one_slot_native() -> Generator[LocalCacheCore]:
     with managed_core(
         NativeCacheCore,
-        CacheCoreConfig(max_entries=1, max_key_bytes=1024, enable_telemetry=True),
+        CacheConfig(max_entries=1, max_key_bytes=1024, enable_telemetry=True),
     ) as core:
         yield core
 

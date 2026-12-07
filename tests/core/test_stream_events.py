@@ -7,7 +7,7 @@ from unittest.mock import ANY, Mock, call
 import pytest
 from pymongo.errors import OperationFailure
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
@@ -91,7 +91,7 @@ def test_every_relevant_operation_type_is_routed_without_a_full_document(
 
 
 def test_update_event_without_full_document_routes_invalidation_and_lag() -> None:
-    cache = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
     namespace = NamespaceId("db", "coll")
     identity_capture = cache.begin_identity_admission(namespace, "doc-1")
     cache.admit_identity(identity_capture, "full", {"v": 1})
@@ -553,7 +553,7 @@ def test_drop_event_invalidates_identity_guarded_entries_via_epoch() -> None:
 
 
 def test_create_event_reclaims_entries_cached_before_the_namespace_existed() -> None:
-    cache = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
     namespace = NamespaceId("db", "coll")
     namespace_capture = cache.capture_namespace_generation(namespace)
     cache.admit_namespace(namespace_capture, "missing-doc", None)

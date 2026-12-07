@@ -14,8 +14,8 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from client_query_cache import (
+    CacheConfig,
     CacheCore,
-    CacheCoreConfig,
     RetentionDeclineReason,
     RetentionRecordKind,
 )
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from client_query_cache._core.contracts import LocalCacheCore as Core
 
-    type CoreFactory = Callable[[CacheCoreConfig], Core]
+    type CoreFactory = Callable[[CacheConfig], Core]
 
 pytestmark = pytest.mark.unit
 
@@ -40,7 +40,7 @@ pytestmark = pytest.mark.unit
 def core_factory() -> Generator[CoreFactory]:
     cores: list[Core] = []
 
-    def create(config: CacheCoreConfig) -> Core:
+    def create(config: CacheConfig) -> Core:
         core: Core = CacheCore(config)
         cores.append(core)
         return core
@@ -73,7 +73,7 @@ def test_unique_match_retains_a_useful_representation(
     telemetry: bool,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(
+        CacheConfig(
             max_entries=maximum, max_key_bytes=key_limit, enable_telemetry=telemetry
         )
     )
@@ -104,7 +104,7 @@ def test_unique_match_retains_a_useful_representation(
 def test_full_cache_does_not_evict_an_extra_value_for_an_alias(
     core_factory: CoreFactory, namespace: NamespaceId
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_entries=2, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_entries=2, enable_telemetry=True))
     for discriminator in ("oldest", "newer"):
         assert (
             core.admit_namespace(
@@ -134,7 +134,7 @@ def test_full_cache_does_not_evict_an_extra_value_for_an_alias(
 def test_count_capacity_is_shared_across_namespaces(
     core_factory: CoreFactory, namespace: NamespaceId, other_namespace: NamespaceId
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_entries=1, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_entries=1, enable_telemetry=True))
     for target in (namespace, other_namespace, namespace):
         assert (
             core.admit_namespace(core.capture_namespace_generation(target), "query", 1)
@@ -147,7 +147,7 @@ def test_count_capacity_is_shared_across_namespaces(
 def test_large_key_declines_without_reclassifying_the_miss(
     core_factory: CoreFactory, namespace: NamespaceId
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_key_bytes=1024, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_key_bytes=1024, enable_telemetry=True))
     capture = core.capture_namespace_generation(namespace)
     assert (
         core.admit_namespace(capture, "x" * 4096, 1)
@@ -199,7 +199,7 @@ def test_raising_size_callback_declines_only_retention(
     *,
     existing: bool,
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_key_bytes=1024, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_key_bytes=1024, enable_telemetry=True))
     if existing:
         assert (
             core.admit_namespace(
@@ -229,7 +229,7 @@ def test_raising_size_callback_declines_only_retention(
 def test_sizing_interruption_propagates_without_declining_retention(
     core_factory: CoreFactory, namespace: NamespaceId, sized_key: SizedKey
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_key_bytes=1024, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_key_bytes=1024, enable_telemetry=True))
     sized_key.callback = interrupt_sizing
     with pytest.raises(KeyboardInterrupt):
         core.admit_namespace(core.capture_namespace_generation(namespace), sized_key, 1)
@@ -245,7 +245,7 @@ def test_reentrant_sizing_rechecks_the_capture(
     core_factory: CoreFactory, namespace: NamespaceId, sized_key: SizedKey
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(max_entries=2, max_key_bytes=1024, enable_telemetry=True)
+        CacheConfig(max_entries=2, max_key_bytes=1024, enable_telemetry=True)
     )
     capture = core.capture_namespace_generation(namespace)
     sized_key.callback = partial(core.record_write, namespace, "other-document")
@@ -271,7 +271,7 @@ def test_each_record_measures_a_custom_scalar_independently(
     core_factory: CoreFactory, namespace: NamespaceId
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(max_entries=4, max_key_bytes=4096, enable_telemetry=True)
+        CacheConfig(max_entries=4, max_key_bytes=4096, enable_telemetry=True)
     )
     identity = GrowingKey()
     alias = canonical_alias_key("email", "alice@example.com", None)
@@ -306,7 +306,7 @@ def test_identity_lookup_defers_only_a_requested_available_miss(
     resident: bool,
     available: bool,
 ) -> None:
-    core = core_factory(CacheCoreConfig(enable_telemetry=True))
+    core = core_factory(CacheConfig(enable_telemetry=True))
     if resident:
         core.admit_identity(core.begin_identity_admission(namespace, "id"), "full", 1)
     core.set_database_available(namespace.database, available=available)
@@ -334,7 +334,7 @@ def test_hits_and_disabled_admissions_do_not_size_keys(
     sized_key: SizedKey,
     maximum: PositiveInt | None,
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_key_bytes=maximum, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_key_bytes=maximum, enable_telemetry=True))
     assert (
         core.admit_namespace(core.capture_namespace_generation(namespace), sized_key, 1)
         is AdmissionOutcome.ADMITTED
@@ -368,7 +368,7 @@ def test_key_charge_boundary_and_tuple_identity_deduplication(
     charge = sum(
         sys.getsizeof(node) for node in (key, key[1], subtree, subtree[1], *subtree[1])
     )
-    core = core_factory(CacheCoreConfig(max_key_bytes=charge + difference))
+    core = core_factory(CacheConfig(max_key_bytes=charge + difference))
     outcome = core.admit_namespace(core.capture_namespace_generation(namespace), key, 1)
     assert outcome is (
         AdmissionOutcome.DECLINED_RETENTION
@@ -386,7 +386,7 @@ def test_alias_only_decline_keeps_identity_and_bypass_meanings(
     telemetry: bool,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(
+        CacheConfig(
             max_entries=max_entries, max_key_bytes=1024, enable_telemetry=telemetry
         )
     )
@@ -418,9 +418,7 @@ def test_unique_replacement_and_lifecycle_release_capacity(
     key_limit: PositiveInt | None,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(
-            max_entries=maximum, max_key_bytes=key_limit, enable_telemetry=True
-        )
+        CacheConfig(max_entries=maximum, max_key_bytes=key_limit, enable_telemetry=True)
     )
     alias = canonical_alias_key("email", "alice@example.com", None)
     for identity in ("A", "B", "B"):
@@ -449,7 +447,7 @@ def test_unique_pair_uses_one_payload_budget(
     document = {"v": "document"}
     weight = len(encode_value(document))
     core = core_factory(
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=weight,
             max_entry_bytes=weight,
             max_entries=maximum,
@@ -480,7 +478,7 @@ def test_concurrent_cross_namespace_admissions_obey_the_global_bound(
     admission_pool: ThreadPoolExecutor,
     maximum: PositiveInt,
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_entries=maximum, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_entries=maximum, enable_telemetry=True))
     barrier = threading.Barrier(2)
     futures = [
         admission_pool.submit(admit_after_barrier, core, target, barrier, index)
@@ -534,7 +532,7 @@ def test_generated_operation_orders_preserve_capacity_and_fresh_hits(
 ) -> None:
     # The fixture is a factory: each generated example obtains its own core.
     core = core_factory(
-        CacheCoreConfig(max_entries=3, max_key_bytes=2048, enable_telemetry=True)
+        CacheConfig(max_entries=3, max_key_bytes=2048, enable_telemetry=True)
     )
     namespaces = [NamespaceId("generated", name) for name in ("a", "b")]
     versions = [[0] * 4 for _ in namespaces]
@@ -595,9 +593,7 @@ def test_composite_key_declines_and_fallback_observations(
     telemetry: bool,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(
-            max_entries=maximum, max_key_bytes=1024, enable_telemetry=telemetry
-        )
+        CacheConfig(max_entries=maximum, max_key_bytes=1024, enable_telemetry=telemetry)
     )
     identity = "I" * (4096 if "identity" in large_record else 1)
     discriminator = "Q" * (4096 if "namespace" in large_record else 1)
@@ -671,7 +667,7 @@ def test_alias_capacity_decline_never_evicts_an_extra_value(
     namespace: NamespaceId,
     maximum: PositiveInt,
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_entries=maximum, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_entries=maximum, enable_telemetry=True))
     if maximum == 2:
         assert (
             core.admit_namespace(
@@ -700,7 +696,7 @@ def test_oldest_alias_reclamation_preserves_resident_values(
     core_factory: CoreFactory,
     namespace: NamespaceId,
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_entries=3, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_entries=3, enable_telemetry=True))
     alias = canonical_alias_key("email", "alice@example.com", None)
     assert (
         core.admit_identity(
@@ -726,7 +722,7 @@ def test_last_value_eviction_and_capture_release_reclaim_alias_ownership(
 ) -> None:
     weight = len(encode_value(1))
     core = core_factory(
-        CacheCoreConfig(
+        CacheConfig(
             max_entries=5,
             budget_bytes=weight,
             max_entry_bytes=weight,
@@ -767,7 +763,7 @@ def record_reentrant_finalization(core: CacheCore, observations: list[bool]) -> 
 def retiring_core() -> Generator[CacheCore]:
     weight = len(encode_value(1))
     core = CacheCore(
-        CacheCoreConfig(
+        CacheConfig(
             max_entries=4,
             budget_bytes=weight,
             max_entry_bytes=weight,
@@ -824,7 +820,7 @@ def test_unique_policy_does_not_size_unused_representations(
     maximum: PositiveInt,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(max_entries=maximum, max_key_bytes=2048, enable_telemetry=True)
+        CacheConfig(max_entries=maximum, max_key_bytes=2048, enable_telemetry=True)
     )
     sizing = Mock(side_effect=fail_sizing)
     sized_key.callback = sizing
@@ -863,7 +859,7 @@ def test_reentrant_alias_sizing_uses_current_cross_namespace_occupancy(
     sized_key: SizedKey,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(max_entries=2, max_key_bytes=2048, enable_telemetry=True)
+        CacheConfig(max_entries=2, max_key_bytes=2048, enable_telemetry=True)
     )
     sized_key.callback = partial(populate_other_namespace, core, other_namespace)
     alias = canonical_alias_key("email", sized_key, None)
@@ -893,7 +889,7 @@ def test_alias_republication_refreshes_reclamation_order(
     core_factory: CoreFactory,
     namespace: NamespaceId,
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_entries=4, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_entries=4, enable_telemetry=True))
     aliases = [
         canonical_alias_key("email", value, None)
         for value in ("first", "second", "first")
@@ -918,7 +914,7 @@ def test_replacement_planning_skips_already_removed_values(
 ) -> None:
     weight = len(encode_value(1))
     core = core_factory(
-        CacheCoreConfig(
+        CacheConfig(
             max_entries=3,
             budget_bytes=3 * weight,
             max_entry_bytes=3 * weight,
@@ -952,7 +948,7 @@ def test_bson_eviction_deduplicates_aliases_already_reclaimed_for_count(
 ) -> None:
     weight = len(encode_value(1))
     core = core_factory(
-        CacheCoreConfig(
+        CacheConfig(
             max_entries=4,
             budget_bytes=3 * weight,
             max_entry_bytes=3 * weight,
@@ -1014,7 +1010,7 @@ def test_retention_preflight_preserves_existing_admission_guards(
     event: str,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(
+        CacheConfig(
             max_entries=maximum,
             max_key_bytes=1024,
             budget_bytes=1024,
@@ -1055,7 +1051,7 @@ def test_key_sizing_allows_concurrent_invalidation_without_holding_core_locks(
     admission_pool: ThreadPoolExecutor,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(max_entries=2, max_key_bytes=2048, enable_telemetry=True)
+        CacheConfig(max_entries=2, max_key_bytes=2048, enable_telemetry=True)
     )
     capture = core.capture_namespace_generation(namespace)
     sized_key.callback = partial(
@@ -1085,7 +1081,7 @@ def test_invalidated_sizing_cannot_remove_a_newer_namespace_replacement(
     composite: bool,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(max_entries=2, max_key_bytes=2048, enable_telemetry=True)
+        CacheConfig(max_entries=2, max_key_bytes=2048, enable_telemetry=True)
     )
     capture = core.capture_namespace_generation(namespace)
     sized_key.callback = partial(publish_newer_result, core, namespace, sized_key)
@@ -1117,9 +1113,7 @@ def test_individual_key_declines_preserve_existing_residency(
     telemetry: bool,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(
-            max_entries=maximum, max_key_bytes=1024, enable_telemetry=telemetry
-        )
+        CacheConfig(max_entries=maximum, max_key_bytes=1024, enable_telemetry=telemetry)
     )
     core.admit_namespace(core.capture_namespace_generation(namespace), "kept", 1)
     if kind == "identity":
@@ -1141,7 +1135,7 @@ def test_count_limited_find_sources_remain_available_to_prefix_reads(
     core_factory: CoreFactory,
     namespace: NamespaceId,
 ) -> None:
-    core = core_factory(CacheCoreConfig(max_entries=2, enable_telemetry=True))
+    core = core_factory(CacheConfig(max_entries=2, enable_telemetry=True))
     source = find_read_shape({}, None, {"_id": 1}, 0, 0, collation=None, codec="codec")
     request = find_read_shape({}, None, {"_id": 1}, 0, 1, collation=None, codec="codec")
     assert (
@@ -1167,7 +1161,7 @@ def test_repeated_identity_admission_records_each_declined_alias(
     composite: bool,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(max_entries=maximum, max_key_bytes=1024, enable_telemetry=True)
+        CacheConfig(max_entries=maximum, max_key_bytes=1024, enable_telemetry=True)
     )
     assert (
         core.admit_identity(core.begin_identity_admission(namespace, "A"), "full", 1)
@@ -1211,7 +1205,7 @@ def test_key_only_composite_declines_keep_legacy_duplicate_outcomes(
     blocked: str,
 ) -> None:
     core = core_factory(
-        CacheCoreConfig(max_entries=maximum, max_key_bytes=1024, enable_telemetry=True)
+        CacheConfig(max_entries=maximum, max_key_bytes=1024, enable_telemetry=True)
     )
     discriminator = "x" * 4096 if blocked == "namespace" else "query"
     identity = "x" * 4096 if blocked == "identity" else "A"

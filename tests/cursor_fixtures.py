@@ -9,7 +9,7 @@ from pymongo import AsyncMongoClient, MongoClient
 from pymongo.asynchronous.command_cursor import AsyncCommandCursor
 from pymongo.monitoring import CommandListener
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._core import canonical
 from client_query_cache._core.order_sensitive_keys import (
     order_sensitive_discriminator_key,
@@ -81,7 +81,7 @@ async def cursors(
         if isinstance(request.param, tuple)
         else (request.param, DOCUMENT_COUNT, 0, 1024 * 1024)
     )
-    config = CacheCoreConfig(
+    config = CacheConfig(
         max_entry_bytes=entry_limit,
         **(retention[0] if retention else {}),
         enable_telemetry=True,

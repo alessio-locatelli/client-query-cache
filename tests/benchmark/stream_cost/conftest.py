@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from pymongo import MongoClient
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._types import BsonDict, NonNegativeFloat, PositiveFloat
 from client_query_cache.synchronous.manager import CacheManager
 from development.benchmarks.stream_cost import calibration, compression_matrix_runner
@@ -67,7 +67,7 @@ def cache_manager(
     raw_mongo_client: MongoClient[BsonDict],
 ) -> Iterator[CacheManager[BsonDict]]:
     manager = CacheManager(
-        raw_mongo_client, cache_config=CacheCoreConfig(enable_telemetry=request.param)
+        raw_mongo_client, cache_config=CacheConfig(enable_telemetry=request.param)
     )
     yield manager
     manager.close()

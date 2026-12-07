@@ -21,7 +21,7 @@ from pymongo import MongoClient
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 from client_query_cache._core.stream_cost import LagCaptureWindowConfig  # noqa: PLC2701 - Capture every measured invalidation's actual application timestamp.
 from client_query_cache._types import (  # noqa: PLC2701 - Use the library constraint aliases in acquisition records.
     BsonDict,
@@ -82,7 +82,7 @@ def _thread_worker(
         MongoClient[BsonDict](uri, event_listeners=[commands]) as client,
         CacheManager(
             client,
-            cache_config=CacheCoreConfig(
+            cache_config=CacheConfig(
                 lag_capture_window_config=LagCaptureWindowConfig(4096, 1, 0),
                 enable_telemetry=True,
             ),

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from pymongo import AsyncMongoClient, MongoClient, ReadPreference
 from pymongo.read_concern import ReadConcern
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._core.stream_cost import LagCaptureWindowConfig
 from client_query_cache._shared.adapters import (
     AsyncSharedCacheManager,
@@ -100,8 +100,8 @@ class WorkerSpec:
         )
 
 
-def _cache_config(spec: WorkerSpec) -> CacheCoreConfig:
-    return CacheCoreConfig(
+def _cache_config(spec: WorkerSpec) -> CacheConfig:
+    return CacheConfig(
         budget_bytes=spec.budget_bytes,
         max_entry_bytes=spec.max_entry_bytes,
         lag_capture_window_config=LagCaptureWindowConfig(*spec.lag_capture),

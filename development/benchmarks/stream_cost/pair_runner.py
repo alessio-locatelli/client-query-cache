@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from pymongo import MongoClient
     from pymongo.synchronous.collection import Collection
 
-    from client_query_cache import CacheCoreConfig
+    from client_query_cache import CacheConfig
     from client_query_cache.synchronous.manager import CacheManager
     from development.benchmarks.stream_cost.calibration import TopologyChangeListener
     from development.benchmarks.stream_cost.consolidated_stream import (
@@ -227,7 +227,7 @@ def _run_single(
     config: ConsolidatedStreamPairConfig,
     schedule: Sequence[NonNegativeFloat],
     variant: PairVariant,
-    cache_config: CacheCoreConfig | None,
+    cache_config: CacheConfig | None,
 ) -> tuple[CacheManager[BsonDict], RunResult]:
     manager = reset_run_state(
         client, previous_manager, database=database, cache_config=cache_config
@@ -265,7 +265,7 @@ def run_consolidated_stream_pair(
     config: ConsolidatedStreamPairConfig,
     schedule: Sequence[NonNegativeFloat],
     order: tuple[PairVariant, PairVariant],
-    cache_config: CacheCoreConfig | None = None,
+    cache_config: CacheConfig | None = None,
 ) -> PairResult:
     if len(order) != 2 or set(order) != {PairVariant.CONTROL, PairVariant.LOADED}:
         message = (
@@ -394,7 +394,7 @@ def run_consolidated_stream_pairs(
     unrelated_collection_name: str,
     config: ConsolidatedStreamPairConfig,
     schedule: Sequence[NonNegativeFloat],
-    cache_config: CacheCoreConfig | None = None,
+    cache_config: CacheConfig | None = None,
 ) -> tuple[PairResult, ...]:
     orders = counterbalanced_pair_order(config.pair_count)
     return tuple(

@@ -14,7 +14,7 @@ from pymongo.monitoring import CommandListener
 from pymongo.read_concern import ReadConcern
 from testcontainers.core.container import DockerContainer
 
-from client_query_cache import CacheCoreConfig, CachedCollection, CacheManager
+from client_query_cache import CacheConfig, CachedCollection, CacheManager
 from development.benchmarks.mongodb_image import MONGODB_IMAGE
 from tests.conftest import _wait_for_mongodb_ping  # noqa: PLC2701 - Reuse the repository fixture readiness check.
 
@@ -123,7 +123,7 @@ def run(control: MongoClient[Document]) -> None:
         )
         raw.insert_one({"_id": "one-record"})
         with CacheManager(
-            client, cache_config=CacheCoreConfig(enable_telemetry=True)
+            client, cache_config=CacheConfig(enable_telemetry=True)
         ) as manager:
             view = manager.get_cached_collection(raw)
             warm(view, manager)

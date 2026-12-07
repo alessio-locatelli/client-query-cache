@@ -14,7 +14,7 @@ import bson
 from bson import ObjectId
 from bson.codec_options import CodecOptions
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache import _shared_index as native
 from client_query_cache._core.canonical import canonicalize
 from client_query_cache._core.codec import codec_fingerprint, encode_value
@@ -105,7 +105,7 @@ def documents(target_bytes: PositiveInt, count: NonNegativeInt) -> list[BsonDict
 
 def new_core(budget_bytes: PositiveInt = 64 * 1024 * 1024) -> native.LocalCacheCore:
     return native.LocalCacheCore(
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=budget_bytes,
             max_entry_bytes=budget_bytes // 4,
             enable_telemetry=CORE_TELEMETRY_POLICY.get(),
@@ -366,7 +366,7 @@ def capture_array() -> Workload:
 
 def new_owner(index: native.OwnerIndex) -> native.SharedOwnerCore:
     core = native.SharedOwnerCore(
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=4 * 1024 * 1024,
             max_entry_bytes=1024 * 1024,
             enable_telemetry=CORE_TELEMETRY_POLICY.get(),
@@ -663,7 +663,7 @@ def facade_invalidation() -> Workload:
 
 def limited_core(max_entries: PositiveInt) -> native.LocalCacheCore:
     return native.LocalCacheCore(
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=LIMITED_BUDGET,
             max_entry_bytes=LIMITED_BUDGET // 4,
             max_entries=max_entries,

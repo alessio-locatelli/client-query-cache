@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._types import BsonDict
 from client_query_cache.synchronous.manager import CacheManager
 from development.benchmarks.stream_cost.client import (
@@ -188,7 +188,7 @@ def _measure_change_stream_cost_comparison(
     cache_only_raw_collection = database[cache_collection_name]
     insert_dataset(cache_only_raw_collection, dataset)
     with CacheManager(
-        client, cache_config=CacheCoreConfig(enable_telemetry=True)
+        client, cache_config=CacheConfig(enable_telemetry=True)
     ) as manager:
         cache_only_collection = manager[database_name][cache_collection_name]
         before = manager.cache_core.snapshot()
@@ -237,7 +237,7 @@ def _run_variant(
     dataset = seed_dataset(variant)
     insert_dataset(raw_collection, dataset)
     with CacheManager(
-        client, cache_config=CacheCoreConfig(enable_telemetry=True)
+        client, cache_config=CacheConfig(enable_telemetry=True)
     ) as manager:
         cache_collection = manager[database_name]["measured"]
         outcome, measurement = measure_controlled(

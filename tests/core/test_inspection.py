@@ -10,8 +10,8 @@ import pytest
 from client_query_cache import (
     BypassReason,
     BypassReasonCount,
+    CacheConfig,
     CacheCore,
-    CacheCoreConfig,
     RetentionDeclineCount,
 )
 from client_query_cache._core.entries import AdmissionOutcome
@@ -146,7 +146,7 @@ def test_an_unavailable_database_records_a_bypass_instead_of_deferring_a_miss(
 
 def test_snapshot_tracks_evictions(namespace: NamespaceId) -> None:
     core = CacheCore(
-        CacheCoreConfig(budget_bytes=100, max_entry_bytes=50, enable_telemetry=True)
+        CacheConfig(budget_bytes=100, max_entry_bytes=50, enable_telemetry=True)
     )
     for index in range(20):
         capture = core.begin_identity_admission(namespace, f"doc-{index}")

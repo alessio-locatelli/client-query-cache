@@ -15,7 +15,7 @@ DEFAULT_MAX_NAMESPACES = 1024
 
 
 @dataclass(frozen=True, slots=True)
-class CacheCoreConfig:
+class CacheConfig:
     budget_bytes: PositiveInt = DEFAULT_BUDGET_BYTES
     max_entry_bytes: PositiveInt = DEFAULT_MAX_ENTRY_BYTES
     lag_capture_window_config: LagCaptureWindowConfig = (

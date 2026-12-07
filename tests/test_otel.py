@@ -13,7 +13,7 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from pymongo import AsyncMongoClient, MongoClient
 
-from client_query_cache import BypassReason, CacheCore, CacheCoreConfig, CacheManager
+from client_query_cache import BypassReason, CacheConfig, CacheCore, CacheManager
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.errors import CacheConfigurationError
 from client_query_cache._core.keys import NamespaceId, canonical_alias_key
@@ -370,7 +370,7 @@ def test_invalidation_lag_gauge_description_carries_the_clock_skew_limitation(
 
 
 def test_collecting_metrics_does_not_mutate_manager_state() -> None:
-    core = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    core = CacheCore(CacheConfig(enable_telemetry=True))
     core.record_bypass()
     core.record_stream_poll("db")
     core.record_logical_event_bytes("db", 256)
@@ -394,7 +394,7 @@ def test_collecting_metrics_does_not_mutate_manager_state() -> None:
 def test_bypass_reason_metric_has_only_the_fixed_reason_dimension(
     meter: Meter, reader: InMemoryMetricReader, keyword: bool
 ) -> None:
-    core = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    core = CacheCore(CacheConfig(enable_telemetry=True))
     for reason in BypassReason:
         core.record_bypass(reason)
     core.record_bypass(BypassReason.MISSING_COLLECTION)
@@ -418,7 +418,7 @@ def test_bypass_reason_metric_has_only_the_fixed_reason_dimension(
 @pytest.fixture
 def retention_core() -> Iterator[CacheCore]:
     core = CacheCore(
-        CacheCoreConfig(max_entries=1, max_key_bytes=1024, enable_telemetry=True)
+        CacheConfig(max_entries=1, max_key_bytes=1024, enable_telemetry=True)
     )
     yield core
     core.close()
@@ -538,7 +538,7 @@ async def disabled_source(
             if request.param == "native":
                 core: CacheCore = CacheCore()
             else:
-                core = SharedOwnerCore(CacheCoreConfig(), None, ["db"], 1, 30.0)
+                core = SharedOwnerCore(CacheConfig(), None, ["db"], 1, 30.0)
             stack.callback(core.close)
             yield core
             return

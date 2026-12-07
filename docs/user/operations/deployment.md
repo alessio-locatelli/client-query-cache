@@ -37,7 +37,7 @@ Choose `budget_bytes` for the total size of encoded BSON results across one mana
 For workloads with many small results or large query filters, enable the optional retention safeguards:
 
 ```python
-cache_config = CacheCoreConfig(
+cache_config = CacheConfig(
     budget_bytes=64 * 1024 * 1024,
     max_entries=50_000,
     max_key_bytes=16 * 1024,

@@ -1,7 +1,7 @@
 from collections.abc import Callable, Hashable, Mapping
 from typing import final
 
-from client_query_cache._core.config import CacheCoreConfig
+from client_query_cache._core.config import CacheConfig
 from client_query_cache._core.contracts import LocalCacheCore as _LocalCacheCore
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_reads import FindSource
@@ -156,7 +156,7 @@ class LocalCacheCore(_LocalCacheCore):
 class SharedOwnerCore(LocalCacheCore):
     def __init__(
         self,
-        config: CacheCoreConfig,
+        config: CacheConfig,
         index: OwnerIndex | None,
         databases: list[str],
         namespaces: PositiveInt,

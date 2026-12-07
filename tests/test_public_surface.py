@@ -100,10 +100,10 @@ def test_shared_diagnostic_types_are_exported_by_every_public_package(
 
 
 def test_cache_configuration_is_one_class_across_public_packages() -> None:
-    exported = client_query_cache.CacheCoreConfig
-    assert client_query_cache.synchronous.CacheCoreConfig is exported
-    assert client_query_cache.asynchronous.CacheCoreConfig is exported
-    assert "CacheCoreConfig" in client_query_cache.__all__
+    exported = client_query_cache.CacheConfig
+    assert client_query_cache.synchronous.CacheConfig is exported
+    assert client_query_cache.asynchronous.CacheConfig is exported
+    assert "CacheConfig" in client_query_cache.__all__
 
 
 def test_owner_import_skips_worker_adapters() -> None:

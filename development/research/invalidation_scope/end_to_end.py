@@ -27,7 +27,7 @@ from pymongo.monitoring import CommandListener
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 from client_query_cache._core.stream_events import route_change_event
 from client_query_cache._types import (
     BsonDict,
@@ -312,7 +312,7 @@ def writes_for(
 def configured_manager(
     client: pymongo.MongoClient[BsonDict], policy: Policy
 ) -> CacheManager[BsonDict]:
-    config = CacheCoreConfig(enable_telemetry=True)
+    config = CacheConfig(enable_telemetry=True)
     if policy == "disabled":
         return CacheManager(client, cache_config=config)
     # Import only for enabled comparisons so the same runner can measure main.
@@ -568,7 +568,7 @@ def warm_calls(
             build_dedicated_client(uri, TOPOLOGY, event_listeners=(listener,))
         )
         manager = stack.enter_context(
-            CacheManager(client, cache_config=CacheCoreConfig(enable_telemetry=True))
+            CacheManager(client, cache_config=CacheConfig(enable_telemetry=True))
         )
         calls = operations(manager, client[database].target)
         await_warm(manager, calls["by_id", 0])

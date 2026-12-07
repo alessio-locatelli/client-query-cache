@@ -23,7 +23,7 @@ from pymongo.write_concern import WriteConcern
 
 from client_query_cache.asynchronous import (
     BypassReason,
-    CacheCoreConfig,
+    CacheConfig,
     CacheManager,
     CacheSnapshot,
     StreamHealthStatus,
@@ -69,7 +69,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         AsyncMongoClient[ProductDocument](MONGODB_URI) as client,
         CacheManager(
             client,
-            cache_config=CacheCoreConfig(max_entry_bytes=1024, enable_telemetry=True),
+            cache_config=CacheConfig(max_entry_bytes=1024, enable_telemetry=True),
         ) as manager,
     ):
         raw = client[DATABASE_NAME].get_collection(

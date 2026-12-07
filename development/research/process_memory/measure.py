@@ -325,13 +325,13 @@ async def child(
         manager: Any = None
         database = client[DATABASE]
         if mode == "cached":
-            from client_query_cache import CacheCoreConfig
+            from client_query_cache import CacheConfig
             from client_query_cache import CacheManager as SyncManager
             from client_query_cache.asynchronous import CacheManager as AsyncManager
 
             manager = (SyncManager if api == "sync" else AsyncManager)(
                 client,
-                cache_config=CacheCoreConfig(**config, enable_telemetry=True),
+                cache_config=CacheConfig(**config, enable_telemetry=True),
             )
             database = manager[DATABASE]
         catalogue, codes = database[CATALOGUE], database[CODES]
@@ -609,7 +609,7 @@ async def measured_reads(
 async def retention_child(arguments: argparse.Namespace) -> None:
     from pymongo import AsyncMongoClient, MongoClient
 
-    from client_query_cache import CacheCoreConfig
+    from client_query_cache import CacheConfig
     from client_query_cache import CacheManager as SyncManager
     from client_query_cache._core.keys import NamespaceId  # noqa: PLC2701 - Qualification clears the measured namespace between phases.
     from client_query_cache.asynchronous import CacheManager as AsyncManager
@@ -628,7 +628,7 @@ async def retention_child(arguments: argparse.Namespace) -> None:
     if arguments.max_key_bytes is not None:
         config["max_key_bytes"] = arguments.max_key_bytes
     manager: Any = (SyncManager if arguments.api == "sync" else AsyncManager)(
-        client, cache_config=CacheCoreConfig(**config, enable_telemetry=True)
+        client, cache_config=CacheConfig(**config, enable_telemetry=True)
     )
     view = manager[DATABASE][CODES]
     completed = []
@@ -737,7 +737,7 @@ async def retention_child(arguments: argparse.Namespace) -> None:
 
 
 def retention_core(arguments: argparse.Namespace) -> None:
-    from client_query_cache import CacheCore, CacheCoreConfig
+    from client_query_cache import CacheConfig, CacheCore
     from client_query_cache._core.keys import NamespaceId, canonical_alias_key  # noqa: PLC2701 - Measure complete internal alias admission and reclamation.
 
     completed = []
@@ -755,7 +755,7 @@ def retention_core(arguments: argparse.Namespace) -> None:
             }
             if arguments.enabled:
                 config["max_entries"] = count + 2
-            core = CacheCore(CacheCoreConfig(**config, enable_telemetry=True))
+            core = CacheCore(CacheConfig(**config, enable_telemetry=True))
             aliases = [
                 canonical_alias_key("code", f"C{index:07d}", None)
                 for index in range(count)
@@ -813,7 +813,7 @@ def retention_core(arguments: argparse.Namespace) -> None:
         config = {arguments.budget_field: arguments.budget, "max_entry_bytes": MIB}
         if arguments.enabled:
             config["max_entries"] = arguments.max_entries
-        core = CacheCore(CacheCoreConfig(**config, enable_telemetry=True))
+        core = CacheCore(CacheConfig(**config, enable_telemetry=True))
         barrier = threading.Barrier(arguments.threads)
 
         def admit(worker: Annotated[int, Ge(0)]) -> list[Annotated[int, Ge(0)]]:

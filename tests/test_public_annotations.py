@@ -8,7 +8,7 @@ import client_query_cache
 import client_query_cache.asynchronous
 from client_query_cache import (
     BypassReasonCount,
-    CacheCoreConfig,
+    CacheConfig,
     CacheSnapshot,
     SharedBypassReasonCount,
     SharedCapacityUsage,
@@ -64,8 +64,8 @@ def test_shared_find_one_annotations_resolve_at_runtime(
 @pytest.mark.parametrize(
     ("cls", "field", "expected"),
     [
-        pytest.param(CacheCoreConfig, "budget_bytes", (int, Gt(0)), id="shared-budget"),
-        pytest.param(CacheCoreConfig, "max_entry_bytes", (int, Gt(0)), id="entry-size"),
+        pytest.param(CacheConfig, "budget_bytes", (int, Gt(0)), id="shared-budget"),
+        pytest.param(CacheConfig, "max_entry_bytes", (int, Gt(0)), id="entry-size"),
         pytest.param(CacheSnapshot, "hits", (int, Ge(0)), id="snapshot-counter"),
         pytest.param(BypassReasonCount, "count", (int, Ge(0)), id="bypass-count"),
         pytest.param(

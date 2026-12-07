@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, NewType
 import pytest
 from faker import Faker
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -34,7 +34,7 @@ def synthetic_payload() -> SyntheticPayload:
 @pytest.fixture
 def memory_core() -> Iterator[CacheCore]:
     core = CacheCore(
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=SHARED_BUDGET_BYTES,
             max_entry_bytes=128 * 1024,
             enable_telemetry=True,

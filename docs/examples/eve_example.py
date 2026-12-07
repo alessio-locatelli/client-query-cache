@@ -17,7 +17,7 @@ from eve.io.mongo import Mongo  # type: ignore[import-untyped]
 from flask import has_request_context, request
 from pymongo import MongoClient
 
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
@@ -183,7 +183,7 @@ def main() -> None:
     with MongoClient[dict[str, Any]](mongodb_uri, tz_aware=True) as client:
         client.drop_database(DATABASE_NAME)
         with CacheManager(
-            client, cache_config=CacheCoreConfig(enable_telemetry=True)
+            client, cache_config=CacheConfig(enable_telemetry=True)
         ) as manager:
             app = Eve(
                 settings={

@@ -3,7 +3,7 @@ from typing import Any, Protocol
 from bson.codec_options import CodecOptions
 
 from client_query_cache._core.canonical import Canonical
-from client_query_cache._core.config import CacheCoreConfig
+from client_query_cache._core.config import CacheConfig
 from client_query_cache._core.entries import AdmissionOutcome, LookupResult
 from client_query_cache._core.find_reads import (
     FindReadShape,
@@ -213,7 +213,7 @@ class LocalCacheCore(
 ):
     def __init__(
         self,
-        config: CacheCoreConfig | None = None,
+        config: CacheConfig | None = None,
         *,
         invalidation: DatabasePolicies | None = None,
     ) -> None: ...
