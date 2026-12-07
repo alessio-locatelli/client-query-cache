@@ -37,7 +37,7 @@ from client_query_cache import (
     SharedCacheManager,
     SharedCacheServer,
     SharedStreamStatus,
-    shared,
+    _server,
 )
 from client_query_cache._core.snapshots import BypassReason
 from client_query_cache._shared import adapters, attachment, wire
@@ -66,8 +66,8 @@ if TYPE_CHECKING:
 
     from client_query_cache import SharedOwnerSnapshot
     from client_query_cache._core.find_one_reads import CollationInput
+    from client_query_cache._server import SharedCacheConnection
     from client_query_cache.asynchronous import SharedCachedCollection as AsyncView
-    from client_query_cache.shared import SharedCacheConnection
     from client_query_cache.synchronous import SharedCachedCollection as SyncView
     from tests.conftest import DatabaseName, MongoDbUri
 
@@ -129,7 +129,7 @@ def test_startup_failure_after_parent_loss_stays_sanitized(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     config = replace(server._config, mongodb_uri="invalid://private-deployment")
-    shared._owner_main(config, lost_control)
+    _server._owner_main(config, lost_control)
     assert lost_control.closed
     assert "shared cache owner failed" in caplog.text
     assert "private-deployment" not in caplog.text
@@ -1330,13 +1330,13 @@ def test_aborted_owner_startup_releases_resources(
         if restart
         else partial(SharedCacheServer, "mongodb://127.0.0.1:1", ("application",))
     )
-    monkeypatch.setattr(shared, "_owner_main", _abrupt_owner)
+    monkeypatch.setattr(_server, "_owner_main", _abrupt_owner)
     with pytest.raises(CacheConfigurationError, match="failed to start"):
         action()
 
 
 def test_startup_timeout_reaps_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shared, "_owner_main", _stalled_startup)
+    monkeypatch.setattr(_server, "_owner_main", _stalled_startup)
     with pytest.raises(CacheConfigurationError, match="timed out"):
         SharedCacheServer("mongodb://127.0.0.1:1", ("application",))
 

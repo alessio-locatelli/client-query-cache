@@ -53,7 +53,7 @@ from client_query_cache._types import (
     PositiveFloat,
     PositiveInt,
 )
-from client_query_cache.synchronous.streams import ChangeStreamCoordinator
+from client_query_cache.synchronous._streams import ChangeStreamCoordinator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping

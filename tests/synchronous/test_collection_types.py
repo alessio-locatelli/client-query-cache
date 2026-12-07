@@ -16,8 +16,8 @@ if TYPE_CHECKING:
 
     from faker import Faker
 
-    from client_query_cache.synchronous.collection import CachedCollection
-    from client_query_cache.synchronous.manager import CacheManager
+    from client_query_cache.synchronous._collection import CachedCollection
+    from client_query_cache.synchronous._manager import CacheManager
     from tests.conftest import DatabaseName, MongoDbUri
     from tests.stream_helpers import StreamBarrier
 

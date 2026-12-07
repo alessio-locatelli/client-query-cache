@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from client_query_cache import CacheConfig
 from client_query_cache._types import BsonDict, JsonDict, NonNegativeInt
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous import CacheManager
 from development.benchmarks.stream_cost.bootstrap import (
     absolute_threshold_decisive,
     block_bootstrap_percentile_ci,

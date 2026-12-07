@@ -20,10 +20,10 @@ from pymongo.errors import ConnectionFailure
 
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import NonNegativeFloat, NonNegativeInt
-from client_query_cache.asynchronous.streams import (
+from client_query_cache.asynchronous._streams import (
     ChangeStreamCoordinator as AsyncCoordinator,
 )
-from client_query_cache.synchronous.streams import ChangeStreamCoordinator
+from client_query_cache.synchronous._streams import ChangeStreamCoordinator
 from tests.stream_fakes import (
     AsyncScriptedDatabase,
     AsyncScriptedStream,

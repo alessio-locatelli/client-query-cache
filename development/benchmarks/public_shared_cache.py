@@ -85,10 +85,10 @@ if TYPE_CHECKING:
     from pymongo.synchronous.collection import Collection
 
     from client_query_cache import CachedCollection
+    from client_query_cache._server import SharedCacheConnection
     from client_query_cache.asynchronous import (
         CachedCollection as AsyncCachedCollection,
     )
-    from client_query_cache.shared import SharedCacheConnection
 
 _HOT_KEYS = 4096
 _DOCUMENT_BYTES = 4096

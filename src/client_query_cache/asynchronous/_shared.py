@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from pymongo import AsyncMongoClient
     from pymongo.asynchronous.collection import AsyncCollection
 
-    from client_query_cache.shared import SharedCacheConnection
+    from client_query_cache._server import SharedCacheConnection
 
 
 class SharedCachedCollection[DocumentType: Mapping[str, Any]](

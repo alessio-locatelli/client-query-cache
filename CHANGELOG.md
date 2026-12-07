@@ -19,6 +19,7 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 - `register_cache_metrics(meter, manager)` accepts only a process-local or shared manager, and its second parameter is named `manager`. Pass the manager instead of its cache core.
 - `CacheManager.cache_core`, `CacheCore`, `ChangeStreamCoordinator` and `DatabaseStreamSupervisor` are no longer public. Use the manager's `snapshot()`, `stream_cost_snapshot()`, `stream_health_snapshot()` and `active_stream_cost_databases()` for diagnostics.
 - `SharedCacheManager` no longer exposes `cache_core`, `endpoint`, `keys`, `local`, `observation` or `max_entry_bytes`. Use `snapshot()` and `owner_snapshot()` for diagnostics.
+- Implementation modules have underscore names, such as `client_query_cache.synchronous._manager` and `client_query_cache._server`. Import public names from `client_query_cache`, `client_query_cache.synchronous`, `client_query_cache.asynchronous` or `client_query_cache.otel`. Logger names are unchanged.
 - `UnsupportedCacheRequestError` is no longer exported. Cached reads do not raise it: a read whose key cannot be cached runs through PyMongo and records an `uncanonicalizable_key` bypass.
 - `CacheSnapshot.entry_count` now includes unique-key aliases, so it can be compared directly with `max_entries`, and `alias_count` is removed.
 - `BypassReason.UNSPECIFIED` is removed. Cached reads never recorded it; every bypass names a specific reason.

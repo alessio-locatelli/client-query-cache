@@ -18,7 +18,7 @@ from development.benchmarks.stream_cost.errors import BenchmarkSetupError
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from client_query_cache.synchronous.manager import CacheManager
+    from client_query_cache.synchronous import CacheManager
     from development.benchmarks.stream_cost.lag_capture import InvalidationLagCapture
     from development.benchmarks.stream_cost.proxy import DirectPathByteProxy
     from development.benchmarks.stream_cost.topology import IsolatedReplicaSet

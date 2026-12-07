@@ -35,9 +35,9 @@ from client_query_cache._types import (
     NonNegativeInt,
     PositiveInt,
 )
-from client_query_cache.synchronous import manager as manager_module
-from client_query_cache.synchronous import streams as stream_module
-from client_query_cache.synchronous.streams import ChangeStreamCoordinator
+from client_query_cache.synchronous import _manager as manager_module
+from client_query_cache.synchronous import _streams as stream_module
+from client_query_cache.synchronous._streams import ChangeStreamCoordinator
 from development.benchmarks.mongodb_image import MONGODB_IMAGE
 from development.benchmarks.stream_cost.client import build_dedicated_client
 from development.benchmarks.stream_cost.measurement import (
@@ -79,7 +79,7 @@ if TYPE_CHECKING:
 
     from client_query_cache._core.contracts import LocalCacheCore
     from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
-    from client_query_cache.synchronous.collection import CachedCollection
+    from client_query_cache.synchronous import CachedCollection
 
 PathKind = Literal["direct", "current", "production"]
 Policy = Literal["disabled", "insert", "counts", "both"]

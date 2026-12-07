@@ -61,7 +61,7 @@ from client_query_cache._core.traversal import (
 )
 from client_query_cache._core.unique_keys import match_unique_key
 from client_query_cache._types import NonNegativeInt
-from client_query_cache.asynchronous.cursors import (
+from client_query_cache.asynchronous._cursors import (
     CachedCommandCursor,
     CachedCursor,
     aggregate_miss,
@@ -77,12 +77,12 @@ if TYPE_CHECKING:
     from client_query_cache._core.collection_metadata import CollectionProbeResult
     from client_query_cache._core.keys import AliasKey
     from client_query_cache._core.unique_keys import UniqueKeyDefinition
-    from client_query_cache.asynchronous.database import CachedDatabase
+    from client_query_cache.asynchronous._database import CachedDatabase
 
 _FORCED_READ_CONCERN = ReadConcern("majority")
 _COLLECTION_ATTRIBUTE_NAMES = declared_attribute_names(AsyncCollection)
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("client_query_cache.asynchronous.collection")
 
 type _CollationIn = Collation | Mapping[str, Any]
 

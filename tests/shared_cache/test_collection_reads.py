@@ -58,7 +58,7 @@ if TYPE_CHECKING:
     )
     from pymongo.synchronous.collection import Collection
 
-    from client_query_cache.shared import SharedCacheConnection
+    from client_query_cache._server import SharedCacheConnection
     from tests.conftest import MongoDbUri
     from tests.cursor_helpers import ReadCursor
 

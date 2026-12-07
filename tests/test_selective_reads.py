@@ -22,9 +22,9 @@ from client_query_cache._core.selective_invalidation import partition_scalar
 from client_query_cache._core.stream_events import route_change_event
 from client_query_cache._types import BsonDict, NonNegativeInt, PositiveInt
 from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
-from client_query_cache.asynchronous import streams as asynchronous_streams
+from client_query_cache.asynchronous import _streams as asynchronous_streams
 from client_query_cache.synchronous import CacheManager
-from client_query_cache.synchronous import streams as synchronous_streams
+from client_query_cache.synchronous import _streams as synchronous_streams
 from tests.cursor_fixtures import ReadCommands, View
 from tests.cursor_helpers import materialize, resolved
 from tests.polling import wait_until_async

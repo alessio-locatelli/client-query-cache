@@ -19,8 +19,8 @@ from client_query_cache.synchronous import (
     StreamHealthSnapshot,
     StreamHealthStatus,
 )
-from client_query_cache.synchronous.collection import CachedCollection
-from client_query_cache.synchronous.database import CachedDatabase
+from client_query_cache.synchronous._collection import CachedCollection
+from client_query_cache.synchronous._database import CachedDatabase
 from tests.lifecycle_helpers import is_closed
 
 if TYPE_CHECKING:

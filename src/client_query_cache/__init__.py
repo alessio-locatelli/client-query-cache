@@ -5,7 +5,7 @@ from ._core.errors import (
     CacheConfigurationError,
     CacheError,
 )
-from .shared import (
+from ._server import (
     SharedBypassReason,
     SharedBypassReasonCount,
     SharedCacheConfig,

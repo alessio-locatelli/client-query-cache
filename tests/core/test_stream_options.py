@@ -11,8 +11,8 @@ from client_query_cache._core.stream_options import (
     validate_max_await_time_ms,
 )
 from client_query_cache._types import BsonDict, MaxAwaitTimeMs
-from client_query_cache.asynchronous.manager import CacheManager as AsyncCacheManager
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.asynchronous._manager import CacheManager as AsyncCacheManager
+from client_query_cache.synchronous._manager import CacheManager
 
 pytestmark = pytest.mark.unit
 

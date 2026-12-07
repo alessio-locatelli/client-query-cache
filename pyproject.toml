@@ -255,15 +255,16 @@ ignore = [
   "private-member-access",
   "import-private-name",
 ]
-"src/client_query_cache/*/shared.py" = ["private-member-access"]
+"src/client_query_cache/*/_shared.py" = ["private-member-access"]
 
 # Collection adapters preserve PyMongo's filter keyword.
-"src/client_query_cache/*/collection.py" = ["builtin-argument-shadowing"]
+"src/client_query_cache/*/_collection.py" = ["builtin-argument-shadowing"]
 # Research programs are standalone scripts rather than importable packages.
 "development/research/*" = ["implicit-namespace-package"]
 # The default is enabled by ALL. We override it because these experiments
 # observe stream routing through private modules.
 "development/research/invalidation_scope/*" = ["import-private-name"]
+"development/research/collection_adapter/*" = ["import-private-name"]
 # Cold child-process imports keep dependency initialization out of the memory baseline;
 # the same workload intentionally accepts both sync and async, raw and cached objects.
 "development/research/process_memory/measure.py" = [

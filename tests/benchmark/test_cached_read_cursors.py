@@ -26,11 +26,11 @@ from client_query_cache._types import (
     NonNegativeInt,
     PositiveInt,
 )
-from client_query_cache.asynchronous.cursors import (
+from client_query_cache.asynchronous._cursors import (
     CachedCommandCursor as AsyncCachedCommandCursor,
 )
-from client_query_cache.asynchronous.cursors import CachedCursor as AsyncCachedCursor
-from client_query_cache.synchronous.cursors import CachedCommandCursor, CachedCursor
+from client_query_cache.asynchronous._cursors import CachedCursor as AsyncCachedCursor
+from client_query_cache.synchronous._cursors import CachedCommandCursor, CachedCursor
 from tests.cursor_helpers import (
     ReadCursor,
     advance,

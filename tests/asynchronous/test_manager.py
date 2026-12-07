@@ -21,9 +21,9 @@ from client_query_cache.asynchronous import (
     StreamHealthSnapshot,
     StreamHealthStatus,
 )
-from client_query_cache.asynchronous.collection import CachedCollection
-from client_query_cache.asynchronous.database import CachedDatabase
-from client_query_cache.asynchronous.streams import ChangeStreamCoordinator
+from client_query_cache.asynchronous._collection import CachedCollection
+from client_query_cache.asynchronous._database import CachedDatabase
+from client_query_cache.asynchronous._streams import ChangeStreamCoordinator
 from tests.lifecycle_helpers import is_closed
 
 if TYPE_CHECKING:

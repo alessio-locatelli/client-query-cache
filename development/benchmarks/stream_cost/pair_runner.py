@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from pymongo.synchronous.collection import Collection
 
     from client_query_cache import CacheConfig
-    from client_query_cache.synchronous.manager import CacheManager
+    from client_query_cache.synchronous import CacheManager
     from development.benchmarks.stream_cost.calibration import TopologyChangeListener
     from development.benchmarks.stream_cost.consolidated_stream import (
         ConsolidatedStreamPairConfig,

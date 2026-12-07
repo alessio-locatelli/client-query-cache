@@ -26,9 +26,9 @@ from client_query_cache import BypassReason, CacheConfig
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict, NonNegativeInt
-from client_query_cache.synchronous.collection import CachedCollection
-from client_query_cache.synchronous.manager import CacheManager
-from client_query_cache.synchronous.streams import DatabaseStreamSupervisor
+from client_query_cache.synchronous._collection import CachedCollection
+from client_query_cache.synchronous._manager import CacheManager
+from client_query_cache.synchronous._streams import DatabaseStreamSupervisor
 from tests.codec_helpers import DecodedPriceCase, decode_only_decimal_options
 from tests.polling import wait_until as _wait_until
 
@@ -1186,7 +1186,7 @@ def test_find_one_bypasses_when_identity_normalization_yields_an_unhashable_valu
 
     with (
         patch(
-            "client_query_cache.synchronous.collection.normalize_identity_for_cache_key",
+            "client_query_cache.synchronous._collection.normalize_identity_for_cache_key",
             return_value={1, 2, 3},
         ),
         _spy_on_driver("find_one") as spy,

@@ -14,7 +14,7 @@ from client_query_cache._types import (
     NonNegativeInt,
     PositiveFloat,
 )
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous._manager import CacheManager
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

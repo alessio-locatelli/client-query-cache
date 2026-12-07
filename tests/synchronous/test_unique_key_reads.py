@@ -22,7 +22,7 @@ from client_query_cache._core.order_sensitive_keys import (
 )
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous._manager import CacheManager
 from tests.polling import wait_until as _wait_until
 from tests.unique_key_helpers import evict_identity_preserving_namespace
 
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from faker import Faker
 
-    from client_query_cache.synchronous.collection import CachedCollection
+    from client_query_cache.synchronous._collection import CachedCollection
     from tests.conftest import CollectionName, DatabaseName, MongoDbUri
     from tests.stream_helpers import StreamBarrier
 
@@ -711,7 +711,7 @@ def test_unique_key_match_skips_admission_for_an_uncacheable_identity(
 
     with (
         patch(
-            "client_query_cache.synchronous.collection.normalize_identity_for_cache_key",
+            "client_query_cache.synchronous._collection.normalize_identity_for_cache_key",
             return_value=cache_identity,
         ),
         patch.object(

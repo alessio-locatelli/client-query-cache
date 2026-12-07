@@ -7,7 +7,7 @@ The library is feature-complete, has no known defects or planned breaking change
 ## What Changes
 
 - Define the public API boundary and the semantic-versioning compatibility policy for `1.x`, and publish it as a user guide.
-- **BREAKING** (undocumented names only): stop exporting `ChangeStreamCoordinator` and `DatabaseStreamSupervisor` from `client_query_cache.synchronous` and `client_query_cache.asynchronous`; they remain internal to `.streams`.
+- **BREAKING** (undocumented names only): stop exporting `ChangeStreamCoordinator` and `DatabaseStreamSupervisor` from `client_query_cache.synchronous` and `client_query_cache.asynchronous`; they remain internal to `._streams`.
 - Remove private `client_query_cache._types` imports from the public examples.
 - Declare `Development Status :: 5 - Production/Stable` in the package metadata.
 - Point the Context7 import-path rule at the public boundary.

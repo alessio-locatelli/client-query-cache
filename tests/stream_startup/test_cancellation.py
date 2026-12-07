@@ -8,10 +8,10 @@ import pytest
 from client_query_cache import StreamHealthStatus
 from client_query_cache._core.errors import StreamLifecycleError
 from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
-from client_query_cache.asynchronous.streams import (
+from client_query_cache.asynchronous._streams import (
     ChangeStreamCoordinator as AsyncCoordinator,
 )
-from client_query_cache.asynchronous.streams import (
+from client_query_cache.asynchronous._streams import (
     DatabaseStreamSupervisor as AsyncSupervisor,
 )
 from tests.lifecycle_helpers import is_closed

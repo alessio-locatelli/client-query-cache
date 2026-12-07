@@ -19,7 +19,7 @@ from client_query_cache._types import (
     NonNegativeInt,
     PositiveFloat,
 )
-from client_query_cache.asynchronous.manager import CacheManager
+from client_query_cache.asynchronous._manager import CacheManager
 from development.benchmarks.stream_cost.multiprocess_run import WireCommands
 from development.benchmarks.stream_cost.shared_cache.owner import proxy_for
 
@@ -33,8 +33,8 @@ if TYPE_CHECKING:
     from pymongo.asynchronous.collection import AsyncCollection
     from pymongo.monitoring import CommandFailedEvent, CommandStartedEvent
 
-    from client_query_cache.asynchronous.collection import CachedCollection
-    from client_query_cache.asynchronous.streams import (
+    from client_query_cache.asynchronous._collection import CachedCollection
+    from client_query_cache.asynchronous._streams import (
         DatabaseStreamSupervisor as AsyncDatabaseStreamSupervisor,
     )
     from development.benchmarks.stream_cost.shared_cache.owner import FaultableProxy

@@ -56,7 +56,7 @@ __all__ = [
 ]
 
 _SERVERS: weakref.WeakSet[SharedCacheServer] = weakref.WeakSet()
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger("client_query_cache.shared")
 _MAX_NAMESPACES = (1 << 32) - 1
 _MAX_ARENA_BYTES = _MAX_NAMESPACES * 8
 _MAX_SLOTS = 1 << ((sys.maxsize // 64).bit_length() - 1)

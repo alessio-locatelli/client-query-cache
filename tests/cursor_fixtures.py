@@ -162,14 +162,14 @@ def raw_key_traversals(monkeypatch: pytest.MonkeyPatch) -> list[NonNegativeInt]:
         "_core.read_classification",
         "_core.find_reads",
         "_core.keys",
-        "synchronous.collection",
-        "asynchronous.collection",
+        "synchronous._collection",
+        "asynchronous._collection",
     ):
         monkeypatch.setattr(f"client_query_cache.{module}.canonicalize", observe)
     for module in (
         "_core.find_reads",
-        "synchronous.collection",
-        "asynchronous.collection",
+        "synchronous._collection",
+        "asynchronous._collection",
     ):
         monkeypatch.setattr(
             f"client_query_cache.{module}.order_sensitive_discriminator_key", designate

@@ -1,10 +1,13 @@
+import pkgutil
 import subprocess
 import sys
+from typing import TYPE_CHECKING
 
 import pytest
 
 import client_query_cache
 import client_query_cache.asynchronous
+import client_query_cache.otel
 import client_query_cache.synchronous
 from client_query_cache import (
     CachedCollection,
@@ -24,6 +27,9 @@ from client_query_cache.asynchronous import (
 from client_query_cache.asynchronous import (
     SharedCacheManager as AsyncSharedCacheManager,
 )
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 pytestmark = pytest.mark.unit
 
@@ -145,10 +151,10 @@ assert "SharedCachedCollection" in dir(client_query_cache)
 assert "client_query_cache._shared.adapters" not in sys.modules
 assert "client_query_cache.asynchronous" not in sys.modules
 from client_query_cache import SharedCachedCollection, SharedCacheManager
-from client_query_cache.synchronous import shared
+from client_query_cache.synchronous import _shared
 
-assert SharedCachedCollection is shared.SharedCachedCollection
-assert SharedCacheManager is shared.SharedCacheManager
+assert SharedCachedCollection is _shared.SharedCachedCollection
+assert SharedCacheManager is _shared.SharedCacheManager
 """,
         ],
         check=True,
@@ -161,3 +167,43 @@ def test_missing_root_export_raises_attribute_error() -> None:
 
 def test_root_exports_are_discoverable() -> None:
     assert set(client_query_cache.__all__) <= set(dir(client_query_cache))
+
+
+def test_only_public_packages_have_public_module_names() -> None:
+    modules = {
+        module.name
+        for module in pkgutil.walk_packages(
+            client_query_cache.__path__, "client_query_cache."
+        )
+    }
+    assert {
+        name
+        for name in modules
+        if not any(part.startswith("_") for part in name.split("."))
+    } == {
+        "client_query_cache.asynchronous",
+        "client_query_cache.otel",
+        "client_query_cache.synchronous",
+    }
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(client_query_cache, id="root"),
+        pytest.param(client_query_cache.synchronous, id="synchronous"),
+        pytest.param(client_query_cache.asynchronous, id="asynchronous"),
+        pytest.param(client_query_cache.otel, id="otel"),
+    ],
+)
+def test_public_packages_define_only_exported_public_names(
+    module: ModuleType,
+) -> None:
+    defined = {
+        name
+        for name, value in vars(module).items()
+        if not name.startswith("_")
+        and str(getattr(value, "__module__", "")).partition(".")[0]
+        == "client_query_cache"
+    }
+    assert defined <= set(module.__all__)

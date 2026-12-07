@@ -22,9 +22,9 @@ from client_query_cache._shared.diagnostics import (
     SharedStreamStatus,
 )
 
-from .collection import CachedCollection
-from .database import CachedDatabase
-from .manager import CacheManager
+from ._collection import CachedCollection
+from ._database import CachedDatabase
+from ._manager import CacheManager
 
 __all__ = [
     "BypassReason",
@@ -50,12 +50,12 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from .shared import SharedCachedCollection, SharedCacheManager
+    from ._shared import SharedCachedCollection, SharedCacheManager
 
 
 def __getattr__(name: str) -> object:
     if name in {"SharedCacheManager", "SharedCachedCollection"}:
-        from . import shared  # noqa: PLC0415 - Resolve shared exports after both adapter packages initialize.
+        from . import _shared  # noqa: PLC0415 - Resolve shared exports after both adapter packages initialize.
 
-        return getattr(shared, name)
+        return getattr(_shared, name)
     raise AttributeError(name)

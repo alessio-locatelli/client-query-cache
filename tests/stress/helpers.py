@@ -16,10 +16,10 @@ from pymongo.synchronous.database import Database
 from client_query_cache import CacheConfig
 from client_query_cache._core.stream_events import route_change_event
 from client_query_cache._types import NonNegativeInt
-from client_query_cache.asynchronous import streams as async_streams
-from client_query_cache.asynchronous.manager import CacheManager as AsyncManager
-from client_query_cache.synchronous import streams as sync_streams
-from client_query_cache.synchronous.manager import CacheManager as SyncManager
+from client_query_cache.asynchronous import _streams as async_streams
+from client_query_cache.asynchronous._manager import CacheManager as AsyncManager
+from client_query_cache.synchronous import _streams as sync_streams
+from client_query_cache.synchronous._manager import CacheManager as SyncManager
 from tests.conftest import DatabaseName
 
 if TYPE_CHECKING:
