@@ -107,7 +107,7 @@ async def _exercise_stream(observed: ManagedStream) -> None:
         {"$set": {"value": 1}},
     )
     await _wait_for(
-        lambda: manager.cache_core.stream_cost_snapshot(database).invalidations >= 1,
+        lambda: manager.stream_cost_snapshot(database).invalidations >= 1,
         10,
         listener,
     )
@@ -118,16 +118,14 @@ async def _exercise_stream(observed: ManagedStream) -> None:
     await _wait_for(
         lambda: supervisor._stream is not stream and supervisor.healthy, 10, listener
     )
-    before = manager.cache_core.stream_cost_snapshot(database).invalidations
+    before = manager.stream_cost_snapshot(database).invalidations
     await _invoke(
         manager.client[database]["measured"].update_one,
         {"_id": 0},
         {"$set": {"value": 2}},
     )
     await _wait_for(
-        lambda: (
-            manager.cache_core.stream_cost_snapshot(database).invalidations > before
-        ),
+        lambda: manager.stream_cost_snapshot(database).invalidations > before,
         10,
         listener,
     )
@@ -146,7 +144,7 @@ async def _exercise_stream(observed: ManagedStream) -> None:
         listener,
     )
     await _invoke(manager.close)
-    assert not manager.cache_core.is_database_available(database)
+    assert not manager._cache.is_database_available(database)
 
 
 async def test_manager_options_survive_reopen_and_inflight_shutdown(

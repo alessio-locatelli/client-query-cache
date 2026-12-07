@@ -21,6 +21,12 @@ from development.benchmarks.stream_cost.client import (
     BenchmarkClientTopologyConfig,
     WireCompressor,
 )
+from development.benchmarks.stream_cost.lag_capture import (
+    DEFAULT_LAG_CAPTURE_WINDOW_CONFIG,
+    InvalidationLagCapture,
+    LagCaptureSnapshot,
+    LagCaptureWindowConfig,
+)
 from development.benchmarks.stream_cost.proxy import (
     DirectPathByteProxy,
     DirectPathProxyConfig,
@@ -30,6 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from multiprocessing.connection import Connection
 
+    from client_query_cache._core.contracts import LocalCacheCore
     from client_query_cache._shared.coordinator import (
         Message,
         OwnerConfig,
@@ -277,9 +284,30 @@ def race_next_admission(owner: SharedCacheOwner, race: str) -> None:
     SharedCacheOwner._admit = racing  # type: ignore[method-assign,assignment]
 
 
-def _sample(owner: SharedCacheOwner, proxy: FaultableProxy) -> Message:
+class _OwnerLagCapture:
+    __slots__ = ("_capture", "_config", "_core")
+
+    def __init__(self, core: LocalCacheCore, config: LagCaptureWindowConfig) -> None:
+        self._core = core
+        self._config = config
+        self._capture = InvalidationLagCapture(core, config).__enter__()
+
+    def restart(self) -> None:
+        self.close()
+        self._capture = InvalidationLagCapture(self._core, self._config).__enter__()
+
+    def close(self) -> None:
+        self._capture.__exit__(None, None, None)
+
+    def snapshot(self, database: str) -> LagCaptureSnapshot:
+        return self._capture.snapshot(database)
+
+
+def _sample(
+    owner: SharedCacheOwner, proxy: FaultableProxy, lag: _OwnerLagCapture
+) -> Message:
     database = owner.config.databases[0]
-    telemetry = owner.core.stream_cost_snapshot(database)
+    telemetry = lag.snapshot(database)
     return {
         **process_sample(),
         "monotonic": time.monotonic(),
@@ -288,10 +316,8 @@ def _sample(owner: SharedCacheOwner, proxy: FaultableProxy) -> Message:
         "wire_sent": proxy.bytes_sent,
         "wire_received": proxy.bytes_received,
         "invalidations": telemetry.invalidations,
-        "lag_windows": telemetry.invalidation_lag_windows,
-        "apply_readings": [
-            asdict(reading) for reading in telemetry.invalidation_apply_readings
-        ],
+        "lag_windows": telemetry.lag_windows,
+        "apply_readings": [asdict(reading) for reading in telemetry.apply_readings],
         "health": owner.streams.stream_health_snapshot(database).status.value,
         "activation_pending": activation_pending(owner),
     }
@@ -301,9 +327,6 @@ _CONTROL: dict[str, Callable[[SharedCacheOwner, FaultableProxy, Message], object
     "invalidate": lambda owner, _proxy, request: owner.core.record_write(
         NamespaceId(owner.config.databases[0], cast("str", request["collection"])),
         request["key"],
-    ),
-    "reset": lambda owner, _proxy, _request: owner.core.reset_stream_cost_statistics(
-        owner.config.databases[0]
     ),
     "pause-server": lambda owner, _proxy, request: pause_owner(
         owner, cast("float", request["seconds"])
@@ -324,11 +347,17 @@ _CONTROL: dict[str, Callable[[SharedCacheOwner, FaultableProxy, Message], object
 
 
 def _control(
-    owner: SharedCacheOwner, proxy: FaultableProxy, request: Message
+    owner: SharedCacheOwner,
+    proxy: FaultableProxy,
+    lag: _OwnerLagCapture,
+    request: Message,
 ) -> Message:
     operation = cast("str", request["op"])
     if operation == "sample":
-        return _sample(owner, proxy)
+        return _sample(owner, proxy, lag)
+    if operation == "capture-lag":
+        lag.restart()
+        return {"ok": True}
     outcome = _CONTROL[operation](owner, proxy, request)
     if operation == "pause-server":
         return {"ok": True, "resumes_at": outcome}
@@ -336,13 +365,18 @@ def _control(
 
 
 class _ControlChannel:
-    __slots__ = ("_connection", "_owner", "_proxy")
+    __slots__ = ("_connection", "_lag", "_owner", "_proxy")
 
     def __init__(
-        self, owner: SharedCacheOwner, proxy: FaultableProxy, connection: Connection
+        self,
+        owner: SharedCacheOwner,
+        proxy: FaultableProxy,
+        lag: _OwnerLagCapture,
+        connection: Connection,
     ) -> None:
         self._owner = owner
         self._proxy = proxy
+        self._lag = lag
         self._connection = connection
 
     def fileno(self) -> NonNegativeInt:
@@ -357,26 +391,32 @@ class _ControlChannel:
             if limits is not None and limits.native_admission_queue:
                 self._owner._drain_admissions(all_pending=True)
             self._connection.send(
-                _control(self._owner, self._proxy, cast("Message", request))
+                _control(self._owner, self._proxy, self._lag, cast("Message", request))
             )
         return request
 
 
-def owner_main(config: OwnerConfig, control: Connection) -> None:
+def owner_main(
+    config: OwnerConfig,
+    control: Connection,
+    lag_capture: LagCaptureWindowConfig = DEFAULT_LAG_CAPTURE_WINDOW_CONFIG,
+) -> None:
     with proxy_for(config.mongodb_uri) as proxy:
         owner = PausableOwner(
             replace(config, mongodb_uri=f"mongodb://127.0.0.1:{proxy.local_port}")
         )
+        lag = _OwnerLagCapture(owner.core, lag_capture)
         try:
             owner.bind()
             control.send({"kind": "ready", "pid": os.getpid(), **process_sample()})
-            owner.serve(cast("Connection", _ControlChannel(owner, proxy, control)))
+            owner.serve(cast("Connection", _ControlChannel(owner, proxy, lag, control)))
         except RuntimeError as error:
             control.send({"kind": "failure", "error": str(error)})
         finally:
             _HISTORY_READY.set()
             proxy.resume()
             owner.close()
+            lag.close()
             try:
                 control.send({"kind": "closed"})
             except BrokenPipeError:

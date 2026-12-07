@@ -15,10 +15,6 @@ import psutil
 import pytest
 from pymongo.errors import ConnectionFailure
 
-from client_query_cache._core.stream_cost import (
-    LagCaptureWindowConfig,
-    LagCaptureWindows,
-)
 from client_query_cache._types import (
     NonEmptyStr,
     NonNegativeFloat,
@@ -28,6 +24,10 @@ from client_query_cache._types import (
 )
 from development.benchmarks.stream_cost import multiprocess_run
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
+from development.benchmarks.stream_cost.lag_capture import (
+    LagCaptureWindowConfig,
+    LagCaptureWindows,
+)
 from development.benchmarks.stream_cost.multiprocess_run import (
     Protocol,
     capture_ordinals,

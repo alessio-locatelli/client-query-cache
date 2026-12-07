@@ -13,7 +13,7 @@ from bson.son import SON
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from client_query_cache import CacheConfig, CacheCore, SelectiveInvalidation
+from client_query_cache import CacheConfig, SelectiveInvalidation
 from client_query_cache._core.codec import decode_value, encode_value
 from client_query_cache._core.cursor_capture import CursorCapture
 from client_query_cache._core.entries import AdmissionOutcome
@@ -21,6 +21,7 @@ from client_query_cache._core.selective_invalidation import (
     normalize_invalidation,
     partition_scalar,
 )
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict, NonNegativeInt, PositiveInt
 from tests.codec_helpers import (
     Decimal128ToDecimalDecoder,

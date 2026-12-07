@@ -16,6 +16,7 @@ from pymongo import AsyncMongoClient, MongoClient
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._shared.adapters import (
     AsyncSharedCacheManager,
+    LocalObservation,
     SharedCacheManager,
 )
 from client_query_cache._shared.attachment import (
@@ -134,6 +135,14 @@ def reason_totals(
     statistics: SharedCacheStatistics,
 ) -> dict[SharedBypassReason, NonNegativeInt]:
     return {count.reason: count.count for count in statistics.bypass_reasons}
+
+
+def local_observation(
+    manager: SharedCacheManager[Any] | AsyncSharedCacheManager[Any],
+) -> LocalObservation:
+    observation = manager._observation
+    assert observation is not None
+    return observation
 
 
 def ready(manager: SharedCacheManager[BsonDict], database: str) -> None:
@@ -285,7 +294,6 @@ def start_owner(
             max_entry_bytes=max_entry_bytes,
             max_await_time_ms=AWAIT_MS,
             limits=replace(LIMITS, **limits),  # type: ignore[arg-type]
-            lag_capture=(1, 1, 0),
             enable_telemetry=telemetry_enabled,
             shared_index=shared_index,
         )

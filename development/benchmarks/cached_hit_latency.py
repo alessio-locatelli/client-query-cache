@@ -56,14 +56,14 @@ def measure_hit_seconds(uri: str) -> list[NonNegativeFloat]:
         for query in filters:
             cached_collection.find_one(query)
         _keep_cpu_busy()
-        before = manager.cache_core.snapshot()
+        before = manager.snapshot()
         hit_seconds: list[NonNegativeFloat] = []
         for _ in range(_MEASURED_CYCLES):
             for query in filters:
                 start = time.perf_counter()
                 cached_collection.find_one(query)
                 hit_seconds.append(time.perf_counter() - start)
-        after = manager.cache_core.snapshot()
+        after = manager.snapshot()
     hits = after.hits - before.hits
     if hits != len(hit_seconds):
         message = (

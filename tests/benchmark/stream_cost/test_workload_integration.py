@@ -65,9 +65,9 @@ def test_priming_yields_positive_admission_and_hit_deltas(
     insert_dataset(collection.raw, dataset)
 
     document_id = dataset.ids[0]
-    before = cache_manager.cache_core.snapshot()
+    before = cache_manager.snapshot()
     prime_read_variant(lambda: collection.find_one({"_id": document_id}))
-    after = cache_manager.cache_core.snapshot()
+    after = cache_manager.snapshot()
 
     verify_primed(before, after, variant_name=variant.name)
 
@@ -121,11 +121,11 @@ def test_run_workload_variant_composes_the_configured_read_write_mix(
     collection = database[persistent_collection_name]
     insert_dataset(collection.raw, dataset)
 
-    before = cache_manager.cache_core.snapshot()
+    before = cache_manager.snapshot()
     outcome = run_workload_variant(
         cache_manager, collection.raw, collection, variant, dataset
     )
-    after = cache_manager.cache_core.snapshot()
+    after = cache_manager.snapshot()
 
     assert outcome.variant is variant
     assert len(outcome.reads.raw_results) == variant.sampling.reads
@@ -149,11 +149,11 @@ def test_run_workload_variant_still_primes_the_idle_variant(
     collection = database[persistent_collection_name]
     insert_dataset(collection.raw, dataset)
 
-    before = cache_manager.cache_core.snapshot()
+    before = cache_manager.snapshot()
     outcome = run_workload_variant(
         cache_manager, collection.raw, collection, variant, dataset
     )
-    after = cache_manager.cache_core.snapshot()
+    after = cache_manager.snapshot()
 
     assert outcome.reads.raw_results == ()
     assert outcome.reads.cache_results == ()

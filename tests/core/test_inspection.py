@@ -7,14 +7,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import (
-    BypassReason,
-    BypassReasonCount,
-    CacheConfig,
-    CacheCore,
-    RetentionDeclineCount,
-)
+from client_query_cache import BypassReason, BypassReasonCount, CacheConfig
 from client_query_cache._core.entries import AdmissionOutcome
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict
 
 if TYPE_CHECKING:
@@ -37,24 +32,19 @@ def test_snapshot_only_exposes_safe_primitive_fields(core: CacheCore) -> None:
     snapshot = core.snapshot()
     for field in dataclasses.fields(snapshot):
         value = getattr(snapshot, field.name)
-        if field.name == "retention_declines":
-            assert isinstance(value, tuple)
-            assert all(isinstance(record, RetentionDeclineCount) for record in value)
-        elif field.name in {"max_entries", "max_key_bytes"}:
+        if field.name == "max_entries":
             assert value is None or isinstance(value, int)
         elif field.name == "bypass_reasons":
             assert isinstance(value, tuple)
             assert all(isinstance(record, BypassReasonCount) for record in value)
         else:
-            assert isinstance(value, (str, int))
+            assert isinstance(value, int)
 
 
 @pytest.mark.parametrize("core", [True], indirect=True, ids=["telemetry"])
-def test_snapshot_reports_capacity_and_lifecycle(core: CacheCore) -> None:
+def test_snapshot_reports_capacity(core: CacheCore) -> None:
     snapshot = core.snapshot()
-    assert snapshot.lifecycle == "active"
     assert snapshot.budget_bytes > 0
-    assert snapshot.max_entry_bytes > 0
     assert snapshot.used_bytes == 0
     assert snapshot.entry_count == 0
 
@@ -155,19 +145,12 @@ def test_snapshot_tracks_evictions(namespace: NamespaceId) -> None:
     assert core.snapshot().evictions > 0
 
 
-@pytest.mark.parametrize(
-    "reason",
-    [None, *BypassReason],
-    ids=("default", *(reason.value for reason in BypassReason)),
-)
+@pytest.mark.parametrize("reason", BypassReason, ids=lambda reason: reason.value)
 @pytest.mark.parametrize("core", [True], indirect=True, ids=["telemetry"])
-def test_snapshot_tracks_bypasses(core: CacheCore, reason: BypassReason | None) -> None:
+def test_snapshot_tracks_bypasses(core: CacheCore, reason: BypassReason) -> None:
     bypass_count = 2
     for _ in range(bypass_count):
-        if reason is None:
-            core.record_bypass()
-        else:
-            core.record_bypass(reason)
+        core.record_bypass(reason)
 
     snapshot = core.snapshot()
     assert snapshot.bypasses == bypass_count
@@ -175,12 +158,11 @@ def test_snapshot_tracks_bypasses(core: CacheCore, reason: BypassReason | None) 
         BypassReason
     )
     assert sum(record.count for record in snapshot.bypass_reasons) == bypass_count
-    recorded_reason = reason if reason is not None else BypassReason.UNSPECIFIED
     assert (
         next(
             record.count
             for record in snapshot.bypass_reasons
-            if record.reason is recorded_reason
+            if record.reason is reason
         )
         == bypass_count
     )
@@ -254,7 +236,7 @@ def test_oversized_admission_does_not_record_an_ordinary_reason(
     before = core.snapshot()
     capture = core.capture_namespace_generation(namespace)
     assert (
-        core.admit_namespace(capture, "oversized", "x" * before.max_entry_bytes)
+        core.admit_namespace(capture, "oversized", "x" * core.max_entry_bytes)
         is AdmissionOutcome.DECLINED_OVERSIZE
     )
     after = core.snapshot()

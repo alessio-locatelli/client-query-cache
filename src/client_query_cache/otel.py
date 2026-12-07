@@ -15,10 +15,6 @@ except ImportError as error:
     raise ImportError(_message) from error
 
 from client_query_cache._core.errors import CacheConfigurationError
-from client_query_cache._core.stream_cost import (
-    INVALIDATION_LAG_CLOCK_SKEW_LIMITATION,
-    RESIDENT_BYTES_SCOPE,
-)
 from client_query_cache._shared.adapters import (
     AsyncSharedCacheManager,
     SharedCacheManager,
@@ -30,14 +26,19 @@ if TYPE_CHECKING:
 
     from opentelemetry.metrics import CallbackOptions, Meter
 
-    from client_query_cache._core.snapshots import StatisticsSource
+    from client_query_cache._core.contracts import LocalCacheCore
+    from client_query_cache.asynchronous.manager import (
+        CacheManager as AsyncCacheManager,
+    )
+    from client_query_cache.synchronous.manager import CacheManager
 
 __all__ = ["register_cache_metrics"]
 
 _DB_NAMESPACE_ATTRIBUTE = "db.namespace"
 
-type SharedStatisticsSource = SharedCacheManager[Any] | AsyncSharedCacheManager[Any]
-type CounterSource = StatisticsSource | SharedStatisticsSource
+type LocalManager = CacheManager[Any] | AsyncCacheManager[Any]
+type SharedManager = SharedCacheManager[Any] | AsyncSharedCacheManager[Any]
+type CounterSource = LocalCacheCore | SharedManager
 
 _CACHE_COUNTER_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("client_query_cache.cache.hits", "hits", "Cumulative cache hits."),
@@ -85,13 +86,14 @@ _STREAM_COUNTER_FIELDS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 _LAG_GAUGE_DESCRIPTION = (
-    "Simple order-statistic quantile, tagged by the 'percentile' attribute, of "
-    "currently retained invalidation-delivery-lag samples; not a confidence-interval "
-    f"estimate. {INVALIDATION_LAG_CLOCK_SKEW_LIMITATION}"
+    "Simple order-statistic quantile, tagged by the 'percentile' attribute, of the "
+    "most recent invalidation-delivery-lag samples; not a confidence-interval "
+    "estimate. The lag compares the MongoDB server's clock with the application "
+    "host's clock, so it includes any unmeasured offset between them."
 )
 
 
-def _percentile(sorted_samples: tuple[float, ...], percentile: Probability) -> float:
+def _percentile(sorted_samples: list[float], percentile: Probability) -> float:
     index = round(percentile * (len(sorted_samples) - 1))
     return sorted_samples[index]
 
@@ -131,7 +133,7 @@ def _register_cache_counters(
         )
 
 
-def _register_cache_gauges(meter: Meter, cache_core: StatisticsSource) -> None:
+def _register_cache_gauges(meter: Meter, cache_core: LocalCacheCore) -> None:
     def entries_callback(_options: CallbackOptions) -> Iterable[Observation]:
         yield Observation(cache_core.snapshot().entry_count)
 
@@ -142,18 +144,24 @@ def _register_cache_gauges(meter: Meter, cache_core: StatisticsSource) -> None:
         "client_query_cache.cache.entries",
         callbacks=[entries_callback],
         unit="1",
-        description="Current resident cache entry count.",
+        description=(
+            "Current records that occupy max_entries capacity, including "
+            "unique-key aliases."
+        ),
     )
     meter.create_observable_gauge(
         "client_query_cache.cache.resident_bytes",
         callbacks=[resident_bytes_callback],
         unit="By",
-        description=RESIDENT_BYTES_SCOPE,
+        description=(
+            "Manager-wide resident BSON bytes across the shared cache budget; not "
+            "scoped to a single database, collection, or stream."
+        ),
     )
 
 
 def _make_stream_counter_callback(
-    cache_core: StatisticsSource, field: str
+    cache_core: LocalCacheCore, field: str
 ) -> Callable[[CallbackOptions], Iterable[Observation]]:
     def callback(_options: CallbackOptions) -> Iterable[Observation]:
         for database in cache_core.active_stream_cost_databases():
@@ -165,7 +173,7 @@ def _make_stream_counter_callback(
     return callback
 
 
-def _register_stream_counters(meter: Meter, cache_core: StatisticsSource) -> None:
+def _register_stream_counters(meter: Meter, cache_core: LocalCacheCore) -> None:
     for name, field, unit, description in _STREAM_COUNTER_FIELDS:
         meter.create_observable_counter(
             name,
@@ -176,18 +184,11 @@ def _register_stream_counters(meter: Meter, cache_core: StatisticsSource) -> Non
 
 
 def _make_lag_percentile_callback(
-    cache_core: StatisticsSource, lag_percentiles: tuple[Probability, ...]
+    cache_core: LocalCacheCore, lag_percentiles: tuple[Probability, ...]
 ) -> Callable[[CallbackOptions], Iterable[Observation]]:
     def callback(_options: CallbackOptions) -> Iterable[Observation]:
         for database in cache_core.active_stream_cost_databases():
-            snapshot = cache_core.stream_cost_snapshot(database)
-            samples = tuple(
-                sorted(
-                    value
-                    for window in snapshot.invalidation_lag_windows
-                    for value in window
-                )
-            )
+            samples = sorted(cache_core.invalidation_lag_samples(database))
             if not samples:
                 continue
             for percentile in lag_percentiles:
@@ -203,7 +204,7 @@ def _make_lag_percentile_callback(
 
 
 def _register_lag_gauges(
-    meter: Meter, cache_core: StatisticsSource, lag_percentiles: tuple[Probability, ...]
+    meter: Meter, cache_core: LocalCacheCore, lag_percentiles: tuple[Probability, ...]
 ) -> None:
     meter.create_observable_gauge(
         "client_query_cache.stream.invalidation_lag",
@@ -236,16 +237,17 @@ def _register_bypass_reasons(meter: Meter, cache_core: CounterSource) -> None:
 
 def register_cache_metrics(
     meter: Meter,
-    cache_core: StatisticsSource | SharedStatisticsSource,
+    manager: LocalManager | SharedManager,
     *,
     lag_percentiles: tuple[Probability, ...] = (0.5, 0.95, 1.0),
 ) -> None:
-    require_telemetry(enabled=cache_core.enable_telemetry)
+    require_telemetry(enabled=manager.enable_telemetry)
     _validate_lag_percentiles(lag_percentiles)
-    if isinstance(cache_core, (SharedCacheManager, AsyncSharedCacheManager)):
-        _register_cache_counters(meter, cache_core, _WORKER_COUNTER_FIELDS)
-        _register_bypass_reasons(meter, cache_core)
+    if isinstance(manager, (SharedCacheManager, AsyncSharedCacheManager)):
+        _register_cache_counters(meter, manager, _WORKER_COUNTER_FIELDS)
+        _register_bypass_reasons(meter, manager)
         return
+    cache_core = manager._cache  # noqa: SLF001 - The bridge reads the manager's private lag samples.
     _register_cache_counters(meter, cache_core, _CACHE_COUNTER_FIELDS)
     _register_bypass_reasons(meter, cache_core)
     _register_cache_gauges(meter, cache_core)

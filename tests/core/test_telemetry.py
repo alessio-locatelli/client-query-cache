@@ -5,10 +5,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from client_query_cache import CacheConfig, CacheConfigurationError, CacheCore
+from client_query_cache import BypassReason, CacheConfig, CacheConfigurationError
 from client_query_cache._core import native
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.stream_events import route_change_event
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._shared_index import SharedOwnerCore
 from client_query_cache._types import NonEmptyStr
 from client_query_cache.shared import SharedCacheConfig
@@ -82,10 +83,9 @@ def inspected_disabled_core(
         ("snapshot", ()),
         ("stream_cost_snapshot", ("test_db",)),
         ("active_stream_cost_databases", ()),
-        ("reset_stream_cost_statistics", ()),
-        ("reset_stream_cost_statistics", ("test_db",)),
+        ("invalidation_lag_samples", ("test_db",)),
     ],
-    ids=["cache", "stream-cost", "databases", "reset-all", "reset-database"],
+    ids=["cache", "stream-cost", "databases", "lag-samples"],
 )
 def test_disabled_diagnostics_reject_before_building_reports(
     inspected_disabled_core: Core,
@@ -125,11 +125,12 @@ def test_default_reads_enforce_limits_and_invalidate_without_collectors(
     )
     assert not disabled_core.lookup_identity(namespace, "third", "full").hit
     disabled_core.record_miss()
-    disabled_core.record_bypass()
+    disabled_core.record_bypass(BypassReason.SESSION)
     disabled_core.record_oversized_bypass()
     disabled_core.record_stream_poll(namespace.database)
     disabled_core.record_logical_event_bytes(namespace.database, 10)
-    disabled_core.record_invalidation_applied(namespace.database, 0.0, 0.0, 0.0)
+    disabled_core.record_invalidation_applied(namespace.database, 0.0)
+    disabled_core.discard_lag_samples(namespace.database)
 
 
 @pytest.fixture(params=[False, True], ids=["open", "closed"])

@@ -11,7 +11,7 @@ from client_query_cache._core.keys import NamespaceId, canonical_alias_key
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from client_query_cache import CacheCore
+    from client_query_cache._shared_index import LocalCacheCore as CacheCore
 
 pytestmark = pytest.mark.unit
 
@@ -119,7 +119,7 @@ def test_identity_namespace_and_unique_key_entries_coexist(
         alias=alias,
     )
 
-    assert core.snapshot().entry_count == 4
+    assert core.snapshot().entry_count == 5
     assert core.lookup_identity(NamespaceId(*namespace), "doc-1", "full").hit
     assert core.lookup_namespace(NamespaceId(*namespace), ("find", "shape")).hit
     assert core.lookup_namespace(NamespaceId(*namespace), (alias, "full")).hit

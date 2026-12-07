@@ -22,7 +22,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from typing import Any
 
-    from client_query_cache import CacheConfig, CacheCore
+    from client_query_cache import CacheConfig
+    from client_query_cache._shared_index import LocalCacheCore as CacheCore
     from tests.conftest import MongoDbUri
 
 pytestmark = pytest.mark.integration

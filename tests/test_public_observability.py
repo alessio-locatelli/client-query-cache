@@ -245,7 +245,7 @@ async def test_pending_activation_records_stream_unavailable(
     monkeypatch.setattr(
         type(manager._coordinator), "activate_database", mock_type(return_value=None)
     )
-    manager.cache_core.set_database_available("observations", available=available)
+    manager._cache.set_database_available("observations", available=available)
     for _ in range(3):
         returned = cached_collection.find_one({})
         if inspect.isawaitable(returned):
@@ -266,8 +266,8 @@ async def test_pending_activation_records_stream_unavailable(
 def test_manager_metric_callbacks_are_local_and_read_only(
     manager: Manager,
 ) -> None:
-    manager.cache_core.record_bypass(BypassReason.MISSING_COLLECTION)
-    manager.cache_core.record_stream_poll("observations")
+    manager._cache.record_bypass(BypassReason.MISSING_COLLECTION)
+    manager._cache.record_stream_poll("observations")
     before_cache = manager.snapshot()
     before_stream = manager.stream_cost_snapshot("observations")
     reader = InMemoryMetricReader()

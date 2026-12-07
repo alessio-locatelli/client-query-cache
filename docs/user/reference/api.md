@@ -18,7 +18,6 @@ cache_manager = CacheManager(client)
 `invalidation` configures optional per-collection [selective invalidation](#selective-invalidation).
 
 - `cache_manager.client` — the wrapped PyMongo client, unchanged.
-- `cache_manager.cache_core` — the manager's cache storage and bookkeeping object; see [Observability](../operations/monitoring.md#observability).
 - `cache_manager.get_cached_collection(collection)` — a cached read view of one of your PyMongo collections; see [Cached collection views](#cached-collection-views).
 - `cache_manager.close()` (`await cache_manager.close()` for asyncio) — stops every change stream the manager opened and releases cached data. Does not close `cache_manager.client`.
 - `CacheManager` is also a context manager (`with` / `async with`), calling `close()` on exit.
@@ -186,21 +185,17 @@ cache_manager = CacheManager(
 )
 ```
 
-| Field                       | Default                  | Meaning                                                                                                                                                                                           |
-| --------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enable_telemetry`          | `False`                  | Enables the [monitoring interfaces](../operations/monitoring.md).                                                                                                                                 |
-| `budget_bytes`              | 64 MiB                   | Total BSON-encoded size the manager's cache may hold at once, shared across every database and collection that manager caches.                                                                    |
-| `max_entry_bytes`           | 1 MiB                    | The largest single cached value (one document, or one `find`/`aggregate`/`distinct` result) the cache accepts.                                                                                    |
-| `max_entries`               | `None`                   | Optional manager-wide limit on resident values plus unique-key aliases.                                                                                                                           |
-| `max_key_bytes`             | `None`                   | Optional maximum accounted key size for each retained value or alias.                                                                                                                             |
-| `max_namespaces`            | 1,024                    | Maximum number of database/collection pairs whose cache state the manager tracks at once. A dropped collection releases its slot; other names bypass caching while all slots are in use.          |
-| `lag_capture_window_config` | 10 windows of 100 events | Sizes the invalidation-lag sample windows used by the stream-cost telemetry described in [Observability](../operations/monitoring.md#observability). Most applications never need to change this. |
+| Field              | Default | Meaning                                                                                                                                                                                  |
+| ------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enable_telemetry` | `False` | Enables the [monitoring interfaces](../operations/monitoring.md).                                                                                                                        |
+| `budget_bytes`     | 64 MiB  | Total BSON-encoded size the manager's cache may hold at once, shared across every database and collection that manager caches.                                                           |
+| `max_entry_bytes`  | 1 MiB   | The largest single cached value (one document, or one `find`/`aggregate`/`distinct` result) the cache accepts.                                                                           |
+| `max_entries`      | `None`  | Optional manager-wide limit on cached records, counting unique-key aliases as records.                                                                                                   |
+| `max_key_bytes`    | `None`  | Optional maximum accounted key size for each cached record.                                                                                                                              |
+| `max_namespaces`   | 1,024   | Maximum number of database/collection pairs whose cache state the manager tracks at once. A dropped collection releases its slot; other names bypass caching while all slots are in use. |
 
 `budget_bytes` and `max_entry_bytes` must be positive, and `max_entry_bytes` must not exceed
 `budget_bytes`. `max_namespaces` must be positive. Equal budgets are allowed.
-
-The `lag_capture_window_config` has three numeric fields: `window_count` and `events_per_window` must be
-positive; `min_separation_events` must be nonnegative. The default separation is zero, allowing adjacent windows.
 
 Numeric fields require exact built-in integers; `max_entries` and `max_key_bytes` also accept `None` to disable their checks and otherwise must be positive. Booleans, integer subclasses, floats (including NaN and
 infinities), strings, and other types raise `CacheConfigurationError` at configuration construction,
@@ -244,21 +239,19 @@ Admission limits preserve native results and cursor delivery without adding read
 
 ### Optional retention limits
 
-`max_entries` counts resident values and unique-key aliases together across every collection in one manager. When a value needs space, the cache first reclaims old aliases, then evicts least-recently-used values. Removing an alias leaves its value eligible for direct identity reads. An alias whose value was evicted can remain while an in-flight identity read holds its relationship; it still consumes a slot.
+Set `max_entries` when many small results carry more per-entry overhead than their BSON size suggests, and `max_key_bytes` when very large filters make query keys expensive to keep. Both limits apply across every collection in one manager.
 
-For a unique-key read with the count limit enabled, the cache prefers one identity value and its alias, avoiding a second value record and BSON-budget charge. With one available slot it retains the original query result instead, so repeated queries can hit. With two available slots it can retain the pair, supporting both unique-key and identity reads. If a two-slot cache already holds two unrelated values, a new unique-key read can replace the oldest value with its original query result; it does not evict the second value merely to obtain an alias. Existing records, replacements, BSON capacity and key eligibility also affect this choice. Setting only `max_key_bytes` keeps the ordinary admission policy.
+`max_entries` bounds the number of cached records. A unique-key read such as `find_one({"email": ...})` can store, besides the document, a small alias that maps the unique key to the document's `_id`; each alias counts as one record. When the limit is reached, the cache makes room by evicting least-recently-used results, and it may skip storing a record rather than displace another one.
 
-`max_key_bytes` measures a key independently for each candidate value or alias. It sums shallow Python object sizes, visits tuple contents, and counts each object identity once per record. Query results use their canonical query key; identity results include identity and read shape; aliases include the alias key and resolved identity. Shared namespace identifiers and canonical tags are excluded. Equality with the limit is allowed. A key that exceeds the limit, or whose size cannot be obtained, is declined without raising a sizing error to the caller. An independently declined alias can accompany a successfully admitted value.
+`max_key_bytes` bounds the Python memory that the cache accounts for each record's key, such as the canonical form of a query filter. A record whose key exceeds the limit, or whose size cannot be measured, is not stored. A key equal to the limit is allowed.
 
-This charge excludes objects reachable through opaque scalar values, cache indexes and allocator overhead. Neither optional limit bounds in-flight requests, decoded results held by callers, or RSS. Sizing runs for candidate publication, not cache hits. [Deployment guidance](../operations/deployment.md#capacity-estimation) shows an opt-in configuration.
+Neither limit raises an error or changes a read's result: a read that cannot store its result still returns it from MongoDB. With [telemetry enabled](../operations/monitoring.md), `key_size_declines` and `entry_capacity_declines` in [`CacheSnapshot`](#diagnostics) show how often each limit kept a record out of the cache. Neither limit bounds in-flight requests, decoded results held by callers, or process memory. [Deployment guidance](../operations/deployment.md#capacity-estimation) shows an opt-in configuration.
 
 ## Ownership
 
 Create the client and manager inside the process that uses them, and reuse them across requests. The manager owns cached data and one change stream per active database. Close it before closing its caller-owned client, using `with` or `async with` where practical.
 
 Each process-local manager has an independent budget and streams, even when another manager uses the same client or deployment. Use [shared managers](shared-cache.md) for that deployment.
-
-Advanced direct construction of exported cache-core and coordinator types is covered by the [maintainer architecture reference](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/architecture.md#low-level-design). Do not share one core between multiple coordinators.
 
 ## Raw fallback
 
@@ -287,19 +280,17 @@ from client_query_cache import (
     CacheClosedError,
     CacheConfigurationError,
     CacheError,
-    UnsupportedCacheRequestError,
 )
 ```
 
-The three cache exceptions below inherit from `CacheError`, which you can catch to handle them together.
+The two cache exceptions below inherit from `CacheError`, which you can catch to handle them together.
 The same exception classes apply to synchronous and asyncio managers.
 
-| Exception                      | Raised when                                                                                      | What to do                                                                |
-| ------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| `CacheConfigurationError`      | A configuration value is invalid, or diagnostics are requested with telemetry disabled.          | Fix the configuration or [enable telemetry](../operations/monitoring.md). |
-| `CacheClosedError`             | A cached read is attempted after `cache_manager.close()`.                                        | Don't use a manager (or a view obtained from it) after closing it.        |
-| `UnsupportedCacheRequestError` | An explicit low-level cache operation receives an unsupported key value.                         | Use a supported key or the native collection.                             |
-| `ValueError`                   | `cache_manager.get_cached_collection(collection)` receives a collection from a different client. | Pass a collection from `cache_manager.client`.                            |
+| Exception                 | Raised when                                                                                      | What to do                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `CacheConfigurationError` | A configuration value is invalid, or diagnostics are requested with telemetry disabled.          | Fix the configuration or [enable telemetry](../operations/monitoring.md). |
+| `CacheClosedError`        | A cached read is attempted after `cache_manager.close()`.                                        | Don't use a manager (or a view obtained from it) after closing it.        |
+| `ValueError`              | `cache_manager.get_cached_collection(collection)` receives a collection from a different client. | Pass a collection from `cache_manager.client`.                            |
 
 Every other unsupported or ambiguous condition — a tailable, exhaust, or partial-result `find()`, a `$changeStream` aggregation, an incompatible read preference or read concern, a session-bound
 read, a nondeterministic filter or pipeline, a view, a time-series collection, an oversized result, a database whose
@@ -321,14 +312,13 @@ measured_databases = manager.active_stream_cost_databases()
 ```
 
 Snapshots contain cumulative cache counters and capacity observations without document contents or queries.
-Inspection does not activate a stream or make a database request. The advanced `manager.cache_core`
-inspection methods remain available.
+Inspection does not activate a stream or make a database request.
 
-`CacheSnapshot.entry_count` counts resident values, `alias_count` counts retained aliases, and `used_bytes` counts BSON bytes. `budget_bytes`, `max_entries` and `max_key_bytes` expose the configured capacities. After close, resident value and alias counts are zero.
+`CacheSnapshot.entry_count` counts the records that occupy [`max_entries`](#optional-retention-limits) capacity, including unique-key aliases, and `used_bytes` counts stored BSON bytes. `budget_bytes` and `max_entries` echo the configured capacities, so a health check can compute utilization without the configuration. After close, `entry_count` is zero.
 
-`retention_declines` is a fixed tuple of `RetentionDeclineCount(kind, reason, count)` records. Kinds are `namespace_value`, `identity_value` and `alias`; reasons are `key_size_limit`, `key_size_unavailable` and `entry_capacity`. Counters measure declined publications, rather than reads. A failed unique-key pair records its first blocking candidate (identity before alias); a failed namespace fallback adds its own key decline. Retries do not add duplicate events. A successful fallback can therefore have one retention decline. These counters do not change `bypasses`, `oversized_bypasses`, or their OpenTelemetry series; they have no separate OpenTelemetry instruments.
+`key_size_declines` and `entry_capacity_declines` count records that the cache did not store because of `max_key_bytes` or `max_entries`. A low hit rate together with growing decline counts suggests that a limit is too restrictive. The read itself still returns its result, so these counters do not change `bypasses`, `oversized_bypasses`, or their OpenTelemetry series, and they have no separate OpenTelemetry instruments.
 
-`RetentionDeclineCount`, `RetentionRecordKind`, `RetentionDeclineReason`, `CacheSnapshot`, `BypassReason`, `BypassReasonCount`, `StreamCostSnapshot`, `StreamHealthSnapshot`, and
+`CacheSnapshot`, `BypassReason`, `BypassReasonCount`, `StreamCostSnapshot`, `StreamHealthSnapshot`, and
 `StreamHealthStatus` are importable from `client_query_cache`, `client_query_cache.synchronous`, and
 `client_query_cache.asynchronous`. See [bypass reasons and stream health](../operations/monitoring.md#bypass-reasons-and-stream-health)
 for their meaning and limitations.

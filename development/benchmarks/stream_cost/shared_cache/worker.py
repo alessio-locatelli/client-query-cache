@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import Counter
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -10,7 +11,6 @@ from pymongo import AsyncMongoClient, MongoClient, ReadPreference
 from pymongo.read_concern import ReadConcern
 
 from client_query_cache import CacheConfig
-from client_query_cache._core.stream_cost import LagCaptureWindowConfig
 from client_query_cache._shared.adapters import (
     AsyncSharedCacheManager,
     SharedCacheManager,
@@ -33,6 +33,10 @@ from client_query_cache._types import (
 from client_query_cache.asynchronous.manager import CacheManager as AsyncCacheManager
 from client_query_cache.synchronous.manager import CacheManager
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
+from development.benchmarks.stream_cost.lag_capture import (
+    InvalidationLagCapture,
+    LagCaptureWindowConfig,
+)
 from development.benchmarks.stream_cost.multiprocess_run import (
     WireCommands,
     command_delta,
@@ -104,7 +108,6 @@ def _cache_config(spec: WorkerSpec) -> CacheConfig:
     return CacheConfig(
         budget_bytes=spec.budget_bytes,
         max_entry_bytes=spec.max_entry_bytes,
-        lag_capture_window_config=LagCaptureWindowConfig(*spec.lag_capture),
         enable_telemetry=True,
     )
 
@@ -137,12 +140,18 @@ class _Outcomes:
 
 def _outcomes(manager: object) -> _Outcomes:
     if isinstance(manager, (SharedCacheManager, AsyncSharedCacheManager)):
-        observation = manager.observation
+        statistics = manager.snapshot()
         return _Outcomes(
-            observation.hits,
-            observation.misses,
-            sum(observation.bypasses.values()),
-            Counter(observation.bypasses),
+            statistics.hits,
+            statistics.misses,
+            statistics.bypasses,
+            Counter(
+                {
+                    record.reason: record.count
+                    for record in statistics.bypass_reasons
+                    if record.count
+                }
+            ),
         )
     if isinstance(manager, (CacheManager, AsyncCacheManager)):
         snapshot = manager.snapshot()
@@ -171,7 +180,7 @@ def _entries(manager: object) -> NonNegativeInt | None:
 
 def _endpoint_counters(manager: object) -> Payload | None:
     if isinstance(manager, (SharedCacheManager, AsyncSharedCacheManager)):
-        return asdict(manager.endpoint.counters)
+        return asdict(manager._endpoint.counters)
     return None
 
 
@@ -184,13 +193,15 @@ def _delta(after: Payload | None, before: Payload | None) -> Payload | None:
     }
 
 
-def _lag(manager: object, spec: WorkerSpec) -> Payload | None:
-    if not isinstance(manager, (CacheManager, AsyncCacheManager)):
+def _lag(
+    manager: object, capture: InvalidationLagCapture | None, spec: WorkerSpec
+) -> Payload | None:
+    if capture is None or not isinstance(manager, (CacheManager, AsyncCacheManager)):
         return None
-    telemetry = manager.stream_cost_snapshot(spec.database)
+    telemetry = capture.snapshot(spec.database)
     return {
         "invalidations": telemetry.invalidations,
-        "lag_windows": telemetry.invalidation_lag_windows,
+        "lag_windows": telemetry.lag_windows,
         "health": manager.stream_health_snapshot(spec.database).status.value,
     }
 
@@ -209,6 +220,7 @@ class _Measured:
 def _sample(
     spec: WorkerSpec,
     manager: object,
+    capture: InvalidationLagCapture | None,
     listener: WireCommands,
     proxy: object,
     *,
@@ -242,7 +254,7 @@ def _sample(
         },
         "endpoint": _delta(drained.endpoint, before.endpoint),
         "entries": _entries(manager),
-        "lag": _lag(manager, spec),
+        "lag": _lag(manager, capture, spec),
         "loop": loop.summary(),
         "latencies": loop.latencies,
     }
@@ -276,8 +288,10 @@ def _drain_deadline(spec: WorkerSpec) -> NonNegativeFloat:
     return time.monotonic() + spec.drain_seconds
 
 
-def _invalidations(manager: object, spec: WorkerSpec) -> NonNegativeInt:
-    lag = _lag(manager, spec)
+def _invalidations(
+    manager: object, capture: InvalidationLagCapture | None, spec: WorkerSpec
+) -> NonNegativeInt:
+    lag = _lag(manager, capture, spec)
     return (
         cast("int", lag["invalidations"])
         if lag is not None
@@ -312,7 +326,7 @@ async def _shared_async(
 
 
 def sync_worker(connection: Connection, spec: WorkerSpec) -> None:
-    with proxy_for(spec.uri) as proxy:
+    with proxy_for(spec.uri) as proxy, ExitStack() as captures:
         listener = WireCommands((spec.collection,))
         client: MongoClient[BsonDict] = MongoClient(
             f"mongodb://127.0.0.1:{proxy.local_port}",
@@ -320,6 +334,7 @@ def sync_worker(connection: Connection, spec: WorkerSpec) -> None:
             **spec.client_options,  # type: ignore[arg-type]
         )
         manager: CacheManager[BsonDict] | SharedCacheManager[BsonDict] | None = None
+        capture: InvalidationLagCapture | None = None
         try:
             client.admin.command("ping")
             if spec.cell.phase == "fault":
@@ -361,7 +376,11 @@ def sync_worker(connection: Connection, spec: WorkerSpec) -> None:
                 for key in spec.keys:
                     read(key)
             if isinstance(manager, CacheManager):
-                manager.cache_core.reset_stream_cost_statistics(spec.database)
+                capture = captures.enter_context(
+                    InvalidationLagCapture(
+                        manager._cache, LagCaptureWindowConfig(*spec.lag_capture)
+                    )
+                )
             connection.send(
                 _ready(
                     spec,
@@ -380,7 +399,7 @@ def sync_worker(connection: Connection, spec: WorkerSpec) -> None:
             loop = _run_sync(spec, window_start, read, warmup=False)
             application_end = _Measured(manager, listener, proxy)
             deadline = _drain_deadline(spec)
-            while _invalidations(manager, spec) < spec.expected_invalidations:
+            while _invalidations(manager, capture, spec) < spec.expected_invalidations:
                 if time.monotonic() > deadline:
                     raise BenchmarkSetupError("worker invalidation drain incomplete")
                 time.sleep(0.005)
@@ -388,6 +407,7 @@ def sync_worker(connection: Connection, spec: WorkerSpec) -> None:
                 _sample(
                     spec,
                     manager,
+                    capture,
                     listener,
                     proxy,
                     before=before,
@@ -451,7 +471,7 @@ async def _run_async(
 
 
 async def async_worker(connection: Connection, spec: WorkerSpec) -> None:
-    with proxy_for(spec.uri) as proxy:
+    with proxy_for(spec.uri) as proxy, ExitStack() as captures:
         listener = WireCommands((spec.collection,))
         client: AsyncMongoClient[BsonDict] = AsyncMongoClient(
             f"mongodb://127.0.0.1:{proxy.local_port}",
@@ -461,6 +481,7 @@ async def async_worker(connection: Connection, spec: WorkerSpec) -> None:
         manager: (
             AsyncCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict] | None
         ) = None
+        capture: InvalidationLagCapture | None = None
         try:
             await client.admin.command("ping")
             if spec.cell.phase == "fault":
@@ -502,7 +523,11 @@ async def async_worker(connection: Connection, spec: WorkerSpec) -> None:
                 for key in spec.keys:
                     await read(key)
             if isinstance(manager, AsyncCacheManager):
-                manager.cache_core.reset_stream_cost_statistics(spec.database)
+                capture = captures.enter_context(
+                    InvalidationLagCapture(
+                        manager._cache, LagCaptureWindowConfig(*spec.lag_capture)
+                    )
+                )
             connection.send(
                 _ready(
                     spec,
@@ -521,7 +546,7 @@ async def async_worker(connection: Connection, spec: WorkerSpec) -> None:
             loop = await _run_async(spec, window_start, read, warmup=False)
             application_end = _Measured(manager, listener, proxy)
             deadline = _drain_deadline(spec)
-            while _invalidations(manager, spec) < spec.expected_invalidations:
+            while _invalidations(manager, capture, spec) < spec.expected_invalidations:
                 if time.monotonic() > deadline:
                     raise BenchmarkSetupError("worker invalidation drain incomplete")
                 await asyncio.sleep(0.005)
@@ -529,6 +554,7 @@ async def async_worker(connection: Connection, spec: WorkerSpec) -> None:
                 _sample(
                     spec,
                     manager,
+                    capture,
                     listener,
                     proxy,
                     before=before,

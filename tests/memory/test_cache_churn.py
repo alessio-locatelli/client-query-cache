@@ -8,7 +8,7 @@ from client_query_cache._core.keys import NamespaceId, canonical_alias_key
 from .conftest import SHARED_BUDGET_BYTES, SyntheticPayload
 
 if TYPE_CHECKING:
-    from client_query_cache import CacheCore
+    from client_query_cache._shared_index import LocalCacheCore as CacheCore
 
 pytestmark = [pytest.mark.memory, pytest.mark.usefixtures("require_memory_profiling")]
 
@@ -68,7 +68,7 @@ def _assert_resident_aliases(
         core.resolve_alias(namespace, "synthetic", key, None) is not None
         for namespace, key in admitted
     )
-    assert resolvable == snapshot.entry_count
+    assert 2 * resolvable == snapshot.entry_count
 
 
 def _assert_resident_usage(core: CacheCore) -> None:

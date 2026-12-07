@@ -110,7 +110,7 @@ def test_oversized_decision_uses_encoder_savings_only(
     config = registration["oversized_result"]
     manager = MagicMock()
     manager.__enter__.return_value = manager
-    manager.cache_core.snapshot = MagicMock(
+    manager.snapshot = MagicMock(
         side_effect=[
             SimpleNamespace(oversized_bypasses=0),
             SimpleNamespace(oversized_bypasses=1),

@@ -4,10 +4,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import CacheConfig, CacheCore
+from client_query_cache import CacheConfig
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.errors import UnsupportedCacheRequestError
 from client_query_cache._core.keys import canonical_alias_key
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 
 if TYPE_CHECKING:
     from collections.abc import Callable

@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import ctypes
-import dataclasses
 import gc
 import inspect
 import json
@@ -124,18 +123,15 @@ def sample(
         snapshot = manager.snapshot()
         record |= {
             "used_bytes": snapshot.used_bytes,
-            "entries": snapshot.entry_count,
+            "values_and_aliases": snapshot.entry_count,
             "evictions": snapshot.evictions,
             "hits": snapshot.hits,
             "misses": snapshot.misses,
             "bypasses": snapshot.bypasses,
             "oversized_bypasses": snapshot.oversized_bypasses,
             "budget": getattr(snapshot, budget_field),
-            "aliases": getattr(snapshot, "alias_count", None),
-            "retention_declines": [
-                dataclasses.asdict(item)
-                for item in getattr(snapshot, "retention_declines", ())
-            ],
+            "key_size_declines": snapshot.key_size_declines,
+            "entry_capacity_declines": snapshot.entry_capacity_declines,
         }
     record["objects"] = len(gc.get_objects())
     print(json.dumps(record), flush=True)
@@ -354,7 +350,7 @@ async def child(
         sample(phase, session[0], budget_field, origins=observer.count, **extra)
         completed_phases.append(phase)
 
-    actual = implementation(None if session[0] is None else session[0].cache_core)
+    actual = implementation(None if session[0] is None else session[0]._cache)  # noqa: SLF001 - Record the core that served the measured session.
     checkpoint("baseline", libc=platform.libc_ver(), implementation=actual)
     if scenario == "cycles":
         for cycle in range(CYCLES):
@@ -559,7 +555,9 @@ def summarize(report: dict[str, Any]) -> None:
             cached["rss"] - direct["rss"] for direct, cached in pairs
         )
         used = statistics.median(_resident(cached, "used_bytes") for _, cached in pairs)
-        entries = statistics.median(_resident(cached, "entries") for _, cached in pairs)
+        entries = statistics.median(
+            _resident(cached, "values_and_aliases") for _, cached in pairs
+        )
         print(
             f"| {scenario} | {api} | {phase} | "
             f"{_span([direct['rss'] for direct, _ in pairs], MIB)} | "
@@ -639,7 +637,6 @@ async def retention_child(arguments: argparse.Namespace) -> None:
             manager,
             arguments.budget_field,
             origins=observer.count,
-            live_aliases=manager.snapshot().alias_count,
             **extra,
         )
         completed.append(phase)
@@ -654,7 +651,7 @@ async def retention_child(arguments: argparse.Namespace) -> None:
         if time.monotonic() > deadline:
             raise RuntimeError("retention preflight did not become warm")
         await asyncio.sleep(0.01)
-    manager.cache_core.clear_namespace(NamespaceId(DATABASE, CODES))
+    manager._cache.clear_namespace(NamespaceId(DATABASE, CODES))  # noqa: SLF001 - Empty the namespace without a measured write.
     if arguments.prefill:
         for index in range(2048, 2048 + 8):
             await call(view.find_one({"code": f"C{index:07d}"}))
@@ -665,7 +662,7 @@ async def retention_child(arguments: argparse.Namespace) -> None:
         python=sys.version,
         limits=config,
         api=arguments.api,
-        implementation=implementation(manager.cache_core),
+        implementation=implementation(manager._cache),  # noqa: SLF001 - Record the core that served the measurement.
     )
     large = arguments.scenario == "large-keys"
 
@@ -708,15 +705,12 @@ async def retention_child(arguments: argparse.Namespace) -> None:
             ("unrelated", arguments.distinct + 1),
             ("matched", 8194 if arguments.single_identity else arguments.distinct - 1),
         ):
-            before = manager.cache_core.stream_cost_snapshot(DATABASE).invalidations
+            before = manager.stream_cost_snapshot(DATABASE).invalidations
             await call(
                 view.raw.update_one({"_id": identity}, {"$inc": {"revision": 1}})
             )
             deadline = time.monotonic() + 30
-            while (
-                manager.cache_core.stream_cost_snapshot(DATABASE).invalidations
-                <= before
-            ):
+            while manager.stream_cost_snapshot(DATABASE).invalidations <= before:
                 if time.monotonic() > deadline:
                     raise RuntimeError("retention write invalidation did not arrive")
                 await asyncio.sleep(0.005)
@@ -728,7 +722,7 @@ async def retention_child(arguments: argparse.Namespace) -> None:
                     arguments.warm_repeats,
                 ),
             )
-    manager.cache_core.clear_namespace(NamespaceId(DATABASE, CODES))
+    manager._cache.clear_namespace(NamespaceId(DATABASE, CODES))  # noqa: SLF001 - Empty the namespace without a measured write.
     checkpoint("clear")
     await call(manager.close())
     checkpoint("close")
@@ -737,8 +731,9 @@ async def retention_child(arguments: argparse.Namespace) -> None:
 
 
 def retention_core(arguments: argparse.Namespace) -> None:
-    from client_query_cache import CacheConfig, CacheCore
+    from client_query_cache import CacheConfig
     from client_query_cache._core.keys import NamespaceId, canonical_alias_key  # noqa: PLC2701 - Measure complete internal alias admission and reclamation.
+    from client_query_cache._shared_index import LocalCacheCore as CacheCore  # noqa: PLC2701 - Measure the native core directly.
 
     completed = []
 

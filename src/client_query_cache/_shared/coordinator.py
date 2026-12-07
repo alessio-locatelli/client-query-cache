@@ -29,7 +29,6 @@ from client_query_cache._core.errors import (
 from client_query_cache._core.find_reads import FindReadShape
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._core.snapshots import BypassReason
-from client_query_cache._core.stream_cost import LagCaptureWindowConfig
 from client_query_cache._shared.diagnostics import (
     SharedBypassReason,
     SharedStreamStatus,
@@ -105,7 +104,6 @@ class OwnerConfig:
     max_entry_bytes: PositiveInt
     max_await_time_ms: MaxAwaitTimeMs
     limits: TransportLimits
-    lag_capture: tuple[PositiveInt, PositiveInt, NonNegativeInt]
     shared_index: SharedIndexLimits | None = None
     enable_telemetry: bool = False
 
@@ -321,7 +319,6 @@ class SharedCacheOwner:
                 budget_bytes=config.budget_bytes,
                 max_entry_bytes=config.max_entry_bytes,
                 max_namespaces=namespaces,
-                lag_capture_window_config=LagCaptureWindowConfig(*config.lag_capture),
             ),
             self._index,
             list(config.databases),

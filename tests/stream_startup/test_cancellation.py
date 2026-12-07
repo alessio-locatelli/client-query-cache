@@ -14,6 +14,7 @@ from client_query_cache.asynchronous.streams import (
 from client_query_cache.asynchronous.streams import (
     DatabaseStreamSupervisor as AsyncSupervisor,
 )
+from tests.lifecycle_helpers import is_closed
 from tests.stream_fakes import AsyncScriptedDatabase as AsyncDatabase
 from tests.stream_fakes import AsyncScriptedStream as AsyncStream
 from tests.stream_fakes import as_async_database
@@ -64,7 +65,7 @@ async def test_async_close_defers_repeated_cancellation_and_shares_cleanup(
     assert startup.coordinator._shutdown_task is not None
     assert startup.coordinator._shutdown_task.done()
     if isinstance(startup.owner, AsyncCacheManager):
-        assert startup.owner.snapshot().lifecycle == "closed"
+        assert is_closed(startup.owner._cache)
 
 
 @pytest.fixture

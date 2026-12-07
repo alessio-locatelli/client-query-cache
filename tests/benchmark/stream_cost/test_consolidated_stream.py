@@ -373,16 +373,11 @@ def test_verify_unrelated_write_minimum(
 
 
 @dataclass(slots=True)
-class _FakeCacheCore:
+class _FakeManager:
     active_databases: list[str]
 
     def active_stream_cost_databases(self) -> list[str]:
         return self.active_databases
-
-
-@dataclass(slots=True)
-class _FakeManagerWithCacheCore:
-    cache_core: _FakeCacheCore
 
 
 @pytest.mark.parametrize(
@@ -392,7 +387,7 @@ class _FakeManagerWithCacheCore:
 def test_verify_single_consolidated_stream_rejects_anything_but_exactly_one(
     active_databases: list[str],
 ) -> None:
-    fake_manager = _FakeManagerWithCacheCore(_FakeCacheCore(active_databases))
+    fake_manager = _FakeManager(active_databases)
     with pytest.raises(BenchmarkSetupError, match="exactly one consolidated stream"):
         verify_single_consolidated_stream(
             cast("CacheManager[BsonDict]", fake_manager), database="db"
@@ -400,9 +395,8 @@ def test_verify_single_consolidated_stream_rejects_anything_but_exactly_one(
 
 
 def test_verify_single_consolidated_stream_accepts_a_single_matching_stream() -> None:
-    fake_manager = _FakeManagerWithCacheCore(_FakeCacheCore(["db"]))
     verify_single_consolidated_stream(
-        cast("CacheManager[BsonDict]", fake_manager), database="db"
+        cast("CacheManager[BsonDict]", _FakeManager(["db"])), database="db"
     )
 
 

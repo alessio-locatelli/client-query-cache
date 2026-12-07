@@ -46,7 +46,7 @@ cache_config = CacheConfig(
 
 Measure the effect of both limits with representative queries. In the [long-filter workload](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/process-memory/summary.md#memory-protection-on-the-issue-337-workload), 50,000 entries still held about 210 MiB. Setting `max_key_bytes` below the filters’ size prevented those results from being stored.
 
-A unique-key lookup can store a document by `_id` and an **alias** that maps the unique key to that `_id`. The alias uses an additional slot. Compare `entry_count + alias_count` with `max_entries`. See [how entries and keys count toward the limits](../reference/api.md#optional-retention-limits).
+A unique-key lookup can store a document by `_id` and an **alias** that maps the unique key to that `_id`. The alias uses an additional slot, and the snapshot's `entry_count` includes it, so compare `entry_count` directly with `max_entries`. Growing `key_size_declines` or `entry_capacity_declines` with a low hit rate suggests that a limit is too restrictive. See [how entries and keys count toward the limits](../reference/api.md#optional-retention-limits).
 
 Size `max_namespaces` for all distinct database/collection pairs the manager needs to track. A tracked collection keeps its slot even when reads stop or its last cached result is evicted. While every slot is occupied, reads of untracked collections go directly to MongoDB. Processing a collection drop frees its slot. See [process-local configuration](../reference/api.md#configuration).
 

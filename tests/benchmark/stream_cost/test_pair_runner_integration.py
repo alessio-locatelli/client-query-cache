@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, ClassVar
 import pytest
 
 from client_query_cache import CacheConfig
-from client_query_cache._core.stream_cost import LagCaptureWindowConfig
 from client_query_cache._types import (
     BsonDict,
     NonNegativeFloat,
@@ -28,6 +27,10 @@ from development.benchmarks.stream_cost.consolidated_stream import (
     generate_relevant_write_schedule,
 )
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
+from development.benchmarks.stream_cost.lag_capture import (
+    InvalidationLagCapture,
+    LagCaptureWindowConfig,
+)
 from development.benchmarks.stream_cost.pair_runner import run_consolidated_stream_pair
 
 if TYPE_CHECKING:
@@ -111,12 +114,10 @@ def test_run_consolidated_stream_pair_produces_a_lag_distribution_per_run(
     )
     schedule = generate_relevant_write_schedule(4, total_duration_seconds=1.0, seed=1)
     order = counterbalanced_pair_order(config.pair_count)[0]
-    cache_config = CacheConfig(
-        lag_capture_window_config=LagCaptureWindowConfig(
-            window_count=2, events_per_window=2, min_separation_events=0
-        ),
-        enable_telemetry=True,
+    lag_capture_config = LagCaptureWindowConfig(
+        window_count=2, events_per_window=2, min_separation_events=0
     )
+    cache_config = CacheConfig(enable_telemetry=True)
 
     pair_result = run_consolidated_stream_pair(
         client,
@@ -128,6 +129,7 @@ def test_run_consolidated_stream_pair_produces_a_lag_distribution_per_run(
         schedule=schedule,
         order=order,
         cache_config=cache_config,
+        lag_capture_config=lag_capture_config,
     )
 
     assert order == (PairVariant.CONTROL, PairVariant.LOADED)
@@ -196,12 +198,10 @@ def test_run_consolidated_stream_pair_rejects_a_run_with_too_few_windows(
     )
     schedule = generate_relevant_write_schedule(2, total_duration_seconds=0.05, seed=1)
     order = counterbalanced_pair_order(config.pair_count)[0]
-    cache_config = CacheConfig(
-        lag_capture_window_config=LagCaptureWindowConfig(
-            window_count=1, events_per_window=2, min_separation_events=0
-        ),
-        enable_telemetry=True,
+    lag_capture_config = LagCaptureWindowConfig(
+        window_count=1, events_per_window=2, min_separation_events=0
     )
+    cache_config = CacheConfig(enable_telemetry=True)
 
     with pytest.raises(BenchmarkSetupError, match="capture window"):
         run_consolidated_stream_pair(
@@ -214,6 +214,7 @@ def test_run_consolidated_stream_pair_rejects_a_run_with_too_few_windows(
             schedule=schedule,
             order=order,
             cache_config=cache_config,
+            lag_capture_config=lag_capture_config,
         )
 
 
@@ -222,12 +223,10 @@ def test_execute_run_reports_observed_invalidations_not_the_schedule_length(
     database: str,
     cache_manager_factory: Callable[[CacheConfig | None], CacheManager[BsonDict]],
 ) -> None:
-    cache_config = CacheConfig(
-        lag_capture_window_config=LagCaptureWindowConfig(
-            window_count=2, events_per_window=1, min_separation_events=0
-        ),
-        enable_telemetry=True,
+    lag_capture_config = LagCaptureWindowConfig(
+        window_count=2, events_per_window=1, min_separation_events=0
     )
+    cache_config = CacheConfig(enable_telemetry=True)
     manager = cache_manager_factory(cache_config)
 
     def double_issue_replay(
@@ -236,9 +235,7 @@ def test_execute_run_reports_observed_invalidations_not_the_schedule_length(
         issue_write()
         issue_write()
         pair_runner._await_condition(
-            lambda: (
-                manager.cache_core.stream_cost_snapshot(database).invalidations >= 2
-            ),
+            lambda: manager.stream_cost_snapshot(database).invalidations >= 2,
             timeout_seconds=5.0,
             poll_interval_seconds=0.01,
             timeout_message="the second invalidation was not observed in time",
@@ -261,15 +258,17 @@ def test_execute_run_reports_observed_invalidations_not_the_schedule_length(
         warmup_duration_seconds=0.01,
     )
 
-    run_result = pair_runner._execute_run(
-        manager,
-        database=database,
-        relevant_collection_names=["relevant_a", "relevant_b"],
-        unrelated_collection_name="unrelated",
-        config=config,
-        schedule=(0.0,),
-        variant=PairVariant.CONTROL,
-    )
+    with InvalidationLagCapture(manager._cache, lag_capture_config) as capture:
+        run_result = pair_runner._execute_run(
+            manager,
+            capture,
+            database=database,
+            relevant_collection_names=["relevant_a", "relevant_b"],
+            unrelated_collection_name="unrelated",
+            config=config,
+            schedule=(0.0,),
+            variant=PairVariant.CONTROL,
+        )
 
     assert run_result.relevant_write_count == 2
 
@@ -326,9 +325,13 @@ def test_execute_run_stops_the_unrelated_writer_when_replay_fails(
         warmup_duration_seconds=0.01,
     )
 
-    with pytest.raises(BenchmarkSetupError, match="simulated replay failure"):
+    with (
+        InvalidationLagCapture(manager._cache) as capture,
+        pytest.raises(BenchmarkSetupError, match="simulated replay failure"),
+    ):
         pair_runner._execute_run(
             manager,
+            capture,
             database=database,
             relevant_collection_names=["relevant_a", "relevant_b"],
             unrelated_collection_name="unrelated",

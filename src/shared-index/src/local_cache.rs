@@ -9,7 +9,7 @@ use pyo3::gc::PyVisit;
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
 use pyo3::types::{
-    PyBool, PyBytes, PyDict, PyFloat, PyInt, PyString, PyTuple, PyType, PyWeakrefMethods,
+    PyBool, PyBytes, PyFloat, PyInt, PyString, PyTuple, PyType, PyWeakrefMethods,
     PyWeakrefReference,
 };
 
@@ -246,9 +246,9 @@ struct Sizer<'a, 'py> {
 }
 
 impl<'py> Sizer<'_, 'py> {
-    fn decide(&mut self, roots: &[&Bound<'py, PyAny>]) -> PyResult<Option<usize>> {
+    fn decide(&mut self, roots: &[&Bound<'py, PyAny>]) -> PyResult<bool> {
         let Some(maximum) = self.owner.key_limit else {
-            return Ok(None);
+            return Ok(false);
         };
         let tag = self.owner.operation(self.py, CANONICAL_TAG).as_ptr();
         self.pending.clear();
@@ -269,13 +269,13 @@ impl<'py> Sizer<'_, 'py> {
             };
             charge = charge.saturating_add(size);
             if charge > maximum {
-                return Ok(Some(KEY_SIZE_LIMIT));
+                return Ok(true);
             }
             if let Some(tuple) = tuple {
                 self.pending.extend(tuple.iter());
             }
         }
-        Ok(None)
+        Ok(false)
     }
     fn size(
         &mut self,
@@ -303,9 +303,9 @@ impl<'py> Sizer<'_, 'py> {
         }
         Ok(size)
     }
-    fn failure(&self, error: PyErr) -> PyResult<Option<usize>> {
+    fn failure(&self, error: PyErr) -> PyResult<bool> {
         if error.is_instance_of::<PyException>(self.py) {
-            Ok(Some(KEY_SIZE_UNAVAILABLE))
+            Ok(true)
         } else {
             Err(error)
         }
@@ -313,7 +313,7 @@ impl<'py> Sizer<'_, 'py> {
 }
 
 struct NamespaceDecision {
-    key: Option<usize>,
+    key: bool,
     pending: usize,
 }
 
@@ -646,7 +646,7 @@ struct Statistics {
     evictions: u64,
     oversized: u64,
     bypasses: Vec<u64>,
-    declines: [u64; 9],
+    declines: [u64; 2],
 }
 
 struct State {
@@ -660,7 +660,6 @@ struct State {
     max_entries: Option<usize>,
     alias_chain: Option<Chain>,
     used: usize,
-    value_count: usize,
     names: HashMap<Arc<str>, Database>,
     namespaces: HashMap<u64, Namespace>,
     availability: HashMap<Arc<str>, (bool, u64)>,
@@ -1000,7 +999,6 @@ impl State {
             }
             chain_insert(&mut self.rows, &mut self.lru, slot, Link::Role);
             self.used += weight;
-            self.value_count += 1;
         }
         self.changed();
         slot
@@ -1092,7 +1090,6 @@ impl State {
             }
         }
         self.used -= weight;
-        self.value_count -= 1;
         self.unindex_node(slot, hash);
         let node = self.rows.take(slot).node;
         if let Body::Selective { ref guard, .. } = node.body {
@@ -1438,7 +1435,6 @@ impl State {
             *order = Chain::default();
         }
         self.used = 0;
-        self.value_count = 0;
         self.changed();
         Retired {
             _closed: Some(storage),
@@ -1621,7 +1617,7 @@ impl State {
                 .is_some_and(|maximum| self.rows.len() >= maximum)
         {
             if let Some(statistics) = &mut self.statistics {
-                statistics.declines[8] += 1;
+                statistics.declines[ENTRY_CAPACITY_DECLINE] += 1;
             }
             return false;
         }
@@ -1666,8 +1662,8 @@ const REASONS: usize = 15;
 const GETSIZEOF: usize = 16;
 const CANONICAL_TAG: usize = 17;
 const CONFIGURATION_ERROR: usize = 18;
-const KEY_SIZE_LIMIT: usize = 0;
-const KEY_SIZE_UNAVAILABLE: usize = 1;
+const KEY_SIZE_DECLINE: usize = 0;
+const ENTRY_CAPACITY_DECLINE: usize = 1;
 const KEY_NODES: usize = 32;
 
 fn calibrated_tuple_size(getsizeof: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
@@ -2032,7 +2028,7 @@ impl LocalOwner {
             seen: HashSet::default(),
         }
     }
-    fn key_decision(&self, py: Python<'_>, roots: &[&Bound<'_, PyAny>]) -> PyResult<Option<usize>> {
+    fn key_decision(&self, py: Python<'_>, roots: &[&Bound<'_, PyAny>]) -> PyResult<bool> {
         self.sizer(py, false).decide(roots)
     }
     fn lookup_gate(&self, py: Python<'_>, database: &str) -> PyResult<bool> {
@@ -2179,9 +2175,9 @@ impl LocalOwner {
                 if !Self::namespace_capture_valid(&state, capture) {
                     return Ok(STALE);
                 }
-                if let Some(reason) = key_decision {
+                if key_decision {
                     if let Some(statistics) = &mut state.statistics {
-                        statistics.declines[reason] += 1;
+                        statistics.declines[KEY_SIZE_DECLINE] += 1;
                     }
                     if let Some(policy) = &prepared
                         && let Some(statistics) = &mut state.statistics
@@ -2281,14 +2277,11 @@ impl LocalOwner {
         }
         let mut sizer = self.sizer(py, alias.is_some());
         let key_decision = sizer.decide(&[identity, &shape])?;
-        let alias_decision = if key_decision.is_none() {
-            alias
+        let alias_decision = !key_decision
+            && alias
                 .map(|alias| sizer.decide(&[alias, identity]))
                 .transpose()?
-                .flatten()
-        } else {
-            None
-        };
+                .unwrap_or(false);
         loop {
             let (revision, pins, aliases, hash, alias_hash) = {
                 let mut state = self.state.lock().expect("local owner mutex");
@@ -2300,9 +2293,9 @@ impl LocalOwner {
                 if !Self::identity_capture_valid(py, &state, capture) {
                     return Ok(STALE);
                 }
-                if let Some(reason) = key_decision {
+                if key_decision {
                     if let Some(statistics) = &mut state.statistics {
-                        statistics.declines[3 + reason] += 1;
+                        statistics.declines[KEY_SIZE_DECLINE] += 1;
                     }
                     return Ok(RETENTION);
                 }
@@ -2337,9 +2330,9 @@ impl LocalOwner {
             let namespace = capture.namespace_id.expect("valid capture");
             let metadata = capture.handle.expect("identity capture");
             let publish = |state: &mut State, retired: &mut Retired| {
-                if let Some(reason) = alias_decision {
+                if alias_decision {
                     if let Some(statistics) = &mut state.statistics {
-                        statistics.declines[6 + reason] += 1;
+                        statistics.declines[KEY_SIZE_DECLINE] += 1;
                     }
                 } else if let (Some(alias), Some(hash)) = (alias, alias_hash) {
                     state.publish_alias(
@@ -2416,22 +2409,14 @@ impl LocalOwner {
             return Ok(outcome);
         }
         let mut sizer = self.sizer(py, true);
-        let identity_decision = if maximum == 1 {
-            None
-        } else {
-            sizer.decide(&[identity, shape])?
-        };
-        let alias_decision = if maximum > 1 && identity_decision.is_none() {
-            sizer.decide(&[alias, identity])?
-        } else {
-            None
-        };
-        let pair_eligible = maximum > 1 && identity_decision.is_none() && alias_decision.is_none();
-        if !pair_eligible {
-            let blocked = identity_decision
-                .map(|reason| 3 + reason)
-                .or_else(|| alias_decision.map(|reason| 6 + reason))
-                .unwrap_or(8);
+        let key_declined = maximum > 1
+            && (sizer.decide(&[identity, shape])? || sizer.decide(&[alias, identity])?);
+        if maximum == 1 || key_declined {
+            let blocked = if key_declined {
+                KEY_SIZE_DECLINE
+            } else {
+                ENTRY_CAPACITY_DECLINE
+            };
             let decision = sizer.decide(&[key])?;
             return self.admit_namespace_bytes(
                 py,
@@ -2570,11 +2555,11 @@ impl LocalOwner {
                 continue;
             };
             if let Some(statistics) = &mut state.statistics {
-                statistics.declines[8] += 1;
+                statistics.declines[ENTRY_CAPACITY_DECLINE] += 1;
             }
-            if let Some(reason) = namespace_decision {
+            if namespace_decision {
                 if let Some(statistics) = &mut state.statistics {
-                    statistics.declines[reason] += 1;
+                    statistics.declines[KEY_SIZE_DECLINE] += 1;
                 }
                 return Ok(RETENTION);
             }
@@ -2669,7 +2654,6 @@ impl LocalOwner {
                     .extract::<Option<usize>>()?
                     .map(|_| Chain::default()),
                 used: 0,
-                value_count: 0,
                 names: HashMap::new(),
                 namespaces: HashMap::new(),
                 availability: HashMap::new(),
@@ -2684,7 +2668,7 @@ impl LocalOwner {
                     evictions: 0,
                     oversized: 0,
                     bypasses: vec![0; reason_count],
-                    declines: [0; 9],
+                    declines: [0; 2],
                 }),
                 unavailable_reason,
                 invalidated_reason,
@@ -2756,41 +2740,21 @@ impl LocalOwner {
     }
     fn snapshot(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.require_telemetry(py)?;
-        let (values, declines) = {
+        let statistics = {
             let state = self.state.lock().expect("local owner mutex");
             let statistics = state.statistics.as_ref().expect("enabled statistics");
             (
-                (
-                    state.closed,
-                    state.used,
-                    state.value_count,
-                    statistics.hits,
-                    statistics.misses,
-                    statistics.evictions,
-                    statistics.oversized,
-                    statistics.bypasses.clone(),
-                    state.rows.len() - state.value_count,
-                ),
-                statistics.declines,
+                state.used,
+                state.rows.len(),
+                statistics.hits,
+                statistics.misses,
+                statistics.evictions,
+                statistics.oversized,
+                statistics.bypasses.clone(),
+                statistics.declines[KEY_SIZE_DECLINE],
+                statistics.declines[ENTRY_CAPACITY_DECLINE],
             )
         };
-        let (closed, used, count, hits, misses, evictions, oversized, reasons, aliases) = values;
-        let statistics = (
-            closed,
-            used,
-            count,
-            hits,
-            misses,
-            evictions,
-            oversized,
-            reasons,
-            aliases,
-            declines
-                .iter()
-                .any(|count| *count != 0)
-                .then(|| PyTuple::new(py, declines))
-                .transpose()?,
-        );
         Ok(self
             .operation(py, SNAPSHOT)
             .call1((statistics, self.config.bind(py)))?
@@ -2807,19 +2771,14 @@ impl LocalOwner {
                 .misses += 1;
         }
     }
-    #[pyo3(signature = (reason=None))]
-    fn record_bypass(&self, py: Python<'_>, reason: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+    fn record_bypass(&self, py: Python<'_>, reason: &Bound<'_, PyAny>) -> PyResult<()> {
         if !self.enable_telemetry {
             return Ok(());
         }
-        let reasons = self.operation(py, REASONS);
-        let index = if let Some(reason) = reason {
-            reasons
-                .call_method1(pyo3::intern!(py, "index"), (reason,))?
-                .extract()?
-        } else {
-            reasons.len()? - 1
-        };
+        let index: usize = self
+            .operation(py, REASONS)
+            .call_method1(pyo3::intern!(py, "index"), (reason,))?
+            .extract()?;
         self.state
             .lock()
             .expect("local owner mutex")
@@ -3753,7 +3712,7 @@ impl LocalOwner {
         }
         let mut sizer = self.sizer(py, true);
         let namespace_decision = sizer.decide(&[&key])?;
-        if let Some(reason) = sizer.decide(&[&identity, &shape])? {
+        if sizer.decide(&[&identity, &shape])? {
             let outcome = self.admit_namespace_bytes(
                 py,
                 capture,
@@ -3762,7 +3721,7 @@ impl LocalOwner {
                 None,
                 NamespaceAdmission::Fallback(NamespaceDecision {
                     key: namespace_decision,
-                    pending: 3 + reason,
+                    pending: KEY_SIZE_DECLINE,
                 }),
             )?;
             return self.outcome(
@@ -3845,9 +3804,9 @@ impl LocalOwner {
             metadata.captures += 1;
             let generation = metadata.generation;
             let epoch = state.namespaces[&namespace].epoch;
-            if let Some(reason) = alias_decision {
+            if alias_decision {
                 if let Some(statistics) = &mut state.statistics {
-                    statistics.declines[6 + reason] += 1;
+                    statistics.declines[KEY_SIZE_DECLINE] += 1;
                 }
             } else {
                 state.publish_alias(
@@ -3862,9 +3821,9 @@ impl LocalOwner {
                     &mut retired,
                 );
             }
-            let ns_result = if let Some(reason) = namespace_decision {
+            let ns_result = if namespace_decision {
                 if let Some(statistics) = &mut state.statistics {
-                    statistics.declines[reason] += 1;
+                    statistics.declines[KEY_SIZE_DECLINE] += 1;
                 }
                 None
             } else {
@@ -3907,8 +3866,8 @@ impl LocalOwner {
             let id_result = state.put(py, id_node, block, previous_id, &mut retired);
             let admitted = ns_result.is_some_and(|handle| state.resident(handle))
                 && id_result.is_some_and(|handle| state.resident(handle));
-            let policy_declined = namespace_decision.is_some()
-                && id_result.is_some_and(|handle| state.resident(handle));
+            let policy_declined =
+                namespace_decision && id_result.is_some_and(|handle| state.resident(handle));
             state
                 .identity_mut(handle)
                 .expect("reserved unique identity")
@@ -3957,44 +3916,39 @@ impl LocalOwner {
         py: Python<'_>,
         database: &str,
         raw_lag_seconds: f64,
-        wall_seconds: f64,
-        monotonic_seconds: f64,
     ) -> PyResult<()> {
         if !self.enable_telemetry {
             return Ok(());
         }
         self.stream_cost.bind(py).call_method1(
             pyo3::intern!(py, "record_invalidation"),
-            (database, raw_lag_seconds, wall_seconds, monotonic_seconds),
+            (database, raw_lag_seconds),
         )?;
         Ok(())
     }
-    #[pyo3(signature = (database=None))]
-    fn reset_stream_cost_statistics(&self, py: Python<'_>, database: Option<&str>) -> PyResult<()> {
-        self.require_telemetry(py)?;
-        match database {
-            Some(database) => {
-                self.stream_cost
-                    .bind(py)
-                    .call_method1(pyo3::intern!(py, "reset"), (database,))?;
-            }
-            None => {
-                self.stream_cost
-                    .bind(py)
-                    .call_method0(pyo3::intern!(py, "reset_all"))?;
-            }
+    fn discard_lag_samples(&self, py: Python<'_>, database: &str) -> PyResult<()> {
+        if !self.enable_telemetry {
+            return Ok(());
         }
+        self.stream_cost
+            .bind(py)
+            .call_method1(pyo3::intern!(py, "discard_lag_samples"), (database,))?;
         Ok(())
     }
     fn stream_cost_snapshot(&self, py: Python<'_>, database: &str) -> PyResult<Py<PyAny>> {
         self.require_telemetry(py)?;
-        let used = self.state.lock().expect("local owner mutex").used;
-        let kwargs = PyDict::new(py);
-        kwargs.set_item("resident_bytes", used)?;
         Ok(self
             .stream_cost
             .bind(py)
-            .call_method(pyo3::intern!(py, "snapshot"), (database,), Some(&kwargs))?
+            .call_method1(pyo3::intern!(py, "snapshot"), (database,))?
+            .unbind())
+    }
+    fn invalidation_lag_samples(&self, py: Python<'_>, database: &str) -> PyResult<Py<PyAny>> {
+        self.require_telemetry(py)?;
+        Ok(self
+            .stream_cost
+            .bind(py)
+            .call_method1(pyo3::intern!(py, "lag_samples"), (database,))?
             .unbind())
     }
     fn active_stream_cost_databases(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {

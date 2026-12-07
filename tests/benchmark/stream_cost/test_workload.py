@@ -55,10 +55,8 @@ def _snapshot(
     oversized_bypasses: NonNegativeInt = 0,
 ) -> CacheSnapshot:
     return CacheSnapshot(
-        lifecycle="active",
         used_bytes=0,
         budget_bytes=1,
-        max_entry_bytes=1,
         entry_count=entry_count,
         hits=hits,
         misses=misses,
@@ -320,18 +318,14 @@ def test_perform_reads_helpers_issue_one_find_per_id(
 
 def test_wait_for_invalidations_to_settle_returns_once_the_count_is_reached() -> None:
     manager = MagicMock()
-    manager.cache_core.stream_cost_snapshot.return_value = SimpleNamespace(
-        invalidations=2
-    )
+    manager.stream_cost_snapshot.return_value = SimpleNamespace(invalidations=2)
 
     wait_for_invalidations_to_settle(manager, "measured", 2, context="test")
 
 
 def test_wait_for_invalidations_to_settle_times_out() -> None:
     manager = MagicMock()
-    manager.cache_core.stream_cost_snapshot.return_value = SimpleNamespace(
-        invalidations=0
-    )
+    manager.stream_cost_snapshot.return_value = SimpleNamespace(invalidations=0)
 
     with (
         patch(

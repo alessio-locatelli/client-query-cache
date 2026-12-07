@@ -65,6 +65,7 @@ from tests.shared_cache.conftest import (
     COLLECTION,
     DOCUMENTS,
     async_shared_manager,
+    local_observation,
     ready,
     reason_totals,
     refresh_metadata,
@@ -148,12 +149,12 @@ def test_oversized_find_results_are_not_admitted(
     assert big is not None
     assert after is not None
     if owner.config.enable_telemetry:
-        assert manager.observation.oversized == 2
+        assert local_observation(manager).oversized == 2
         assert manager.snapshot().oversized_bypasses == 2
         assert owner.counters()["detached"] == 0
     assert (
         refresh_metadata(
-            manager.endpoint.request, NamespaceId(seeded_database, "large")
+            manager._endpoint.request, NamespaceId(seeded_database, "large")
         )
         is not None
     )
@@ -204,9 +205,9 @@ def test_unportable_and_bypassed_finds_execute_natively(
     assert len(unportable) == DOCUMENTS
     assert subcollection.name == f"{COLLECTION}.sub"
     if owner.config.enable_telemetry:
-        assert manager.observation.bypasses[UNPORTABLE_KEY] == 1
-        assert async_manager.observation.bypasses[UNPORTABLE_KEY] == 1
-        assert sum(async_manager.observation.bypasses.values()) == 2
+        assert local_observation(manager).bypasses[UNPORTABLE_KEY] == 1
+        assert local_observation(async_manager).bypasses[UNPORTABLE_KEY] == 1
+        assert sum(local_observation(async_manager).bypasses.values()) == 2
     with (
         MongoClient[BsonDict](mongodb_uri) as other,
         pytest.raises(ValueError, match="different client"),
@@ -240,7 +241,7 @@ def test_complete_namespace_results_are_reused(
     first = read(collection)
     assert (
         refresh_metadata(
-            manager.endpoint.request, NamespaceId(seeded_database, COLLECTION)
+            manager._endpoint.request, NamespaceId(seeded_database, COLLECTION)
         )
         is not None
     )
@@ -252,7 +253,7 @@ def test_complete_namespace_results_are_reused(
     else:
         assert hit == DOCUMENTS
     if owner.config.enable_telemetry:
-        assert manager.observation.hits == 1
+        assert local_observation(manager).hits == 1
 
 
 @pytest.mark.parametrize(
@@ -272,7 +273,7 @@ def test_owner_bypasses_reach_find_one_and_find(
 
     def expired() -> bool:
         assert collection.find_one({"_id": 20}) is not None
-        reply = select_identity(manager.endpoint, manager, seeded_database, 20)
+        reply = select_identity(manager._endpoint, manager, seeded_database, 20)
         return (
             reply is not None
             and reply["r"] == "bypass"
@@ -286,7 +287,10 @@ def test_owner_bypasses_reach_find_one_and_find(
 
     assert len(documents) == 2
     if manager.enable_telemetry:
-        assert manager.observation.bypasses[SharedBypassReason.PROGRESS_EXPIRED] >= 2
+        assert (
+            local_observation(manager).bypasses[SharedBypassReason.PROGRESS_EXPIRED]
+            >= 2
+        )
 
 
 def test_owner_snapshot_reports_a_stalled_stream_and_its_recovery(
@@ -331,7 +335,7 @@ def test_exhausted_captures_leave_reads_native(
     manager = open_manager(client, owner)
     collection = manager[seeded_database][COLLECTION]
     ready(manager, seeded_database)
-    held = select_identity(manager.endpoint, manager, seeded_database, 21)
+    held = select_identity(manager._endpoint, manager, seeded_database, 21)
 
     document = collection.find_one({"_id": 22})
     documents = collection.find({}, **_SORTED, limit=3).to_list()
@@ -403,7 +407,7 @@ def test_large_hits_are_reassembled_from_partial_reads(
     document = collection.find_one({"_id": "large"})
 
     assert document == {"_id": "large", "payload": "x" * 600_000, "revision": 0}
-    assert manager.observation.hits == 1
+    assert local_observation(manager).hits == 1
 
 
 @pytest.mark.parametrize(
@@ -468,7 +472,7 @@ def test_async_requests_survive_owner_pauses_and_loss(
             while await collection._cache_ineligibility_reason() is not None:  # noqa: ASYNC110 - Readiness has no event to await.
                 await asyncio.sleep(0.02)
             await collection.find_one({"_id": 25})
-            endpoint = manager.endpoint
+            endpoint = manager._endpoint
             shape = encode_key(collection._find_one_default_shape)
             namespace = NamespaceId(seeded_database, COLLECTION)
             metadata = manager._metadata.find(namespace)
@@ -558,9 +562,9 @@ async def shared_find_view(
             view = async_manager[seeded_database][COLLECTION]
 
         async def warm() -> bool:
-            before = view._shared.observation.hits
+            before = local_observation(view._shared).hits
             assert await materialize(view.find({"_id": "warmup"})) == []
-            return view._shared.observation.hits > before
+            return local_observation(view._shared).hits > before
 
         await wait_until_async(warm)
         yield view, owner
@@ -593,15 +597,15 @@ async def test_shared_find_reuses_prepared_family(
     raw_key_traversals.clear()
     admitted = owner.counters()["admitted"]
     query = {"revision": {"$in": [0, 1, 2]}}
-    hits = view._shared.observation.hits
-    misses = view._shared.observation.misses
+    hits = local_observation(view._shared).hits
+    misses = local_observation(view._shared).misses
 
     complete = await materialize(view.find(query, **_SORTED, limit=stored_limit))
     wait_for(lambda: owner.counters()["admitted"] == admitted + 1)
     hit = await materialize(view.find(query, **_SORTED, limit=hit_limit))
 
-    assert view._shared.observation.hits == hits + 1
-    assert view._shared.observation.misses == misses + 1
+    assert local_observation(view._shared).hits == hits + 1
+    assert local_observation(view._shared).misses == misses + 1
     assert [document["_id"] for document in complete] == list(
         range(abs(stored_limit) or DOCUMENTS)
     )
@@ -665,7 +669,7 @@ class _SharedReads:
         )
 
     def request(self, message: attachment.Message) -> attachment.Message | None:
-        endpoint = self.manager.endpoint
+        endpoint = self.manager._endpoint
         if isinstance(endpoint, SyncEndpoint):
             return endpoint.request(message)
         return self._run(endpoint.request(message))
@@ -682,10 +686,10 @@ class _SharedReads:
         metadata = self.manager._metadata.find(namespace)
         assert assignment is not None
         assert metadata is not None
-        assert self.manager.local is not None
+        assert self.manager._local is not None
         database, slot, _incarnation = assignment
         return (
-            self.manager.local.reader.lookup(
+            self.manager._local.reader.lookup(
                 database,
                 slot,
                 metadata.checked_epoch,
@@ -721,7 +725,7 @@ class _SharedReads:
         self._run(manager._reattach_local(local))
 
     def disconnect_data(self) -> None:
-        endpoint = self.manager.endpoint
+        endpoint = self.manager._endpoint
         if isinstance(endpoint, SyncEndpoint):
             endpoint._drop()
             return
@@ -735,7 +739,7 @@ class _SharedReads:
         self._run(abandon())
 
     def close_endpoint(self) -> None:
-        endpoint = self.manager.endpoint
+        endpoint = self.manager._endpoint
         if isinstance(endpoint, SyncEndpoint):
             endpoint.close()
         else:
@@ -745,8 +749,8 @@ class _SharedReads:
     def detached(self) -> bool:
         if self._runner is not None:
             self._run(asyncio.sleep(_LOOP_TURN_SECONDS))
-        assert self.manager.local is not None
-        return self.manager.local.reader.detached
+        assert self.manager._local is not None
+        return self.manager._local.reader.detached
 
     def close(self) -> None:
         manager = self.manager
@@ -792,16 +796,16 @@ def test_admitted_identity_hits_are_served_locally(
     owner, reads = open_reads(_SHARED_INDEX)
     first = [reads.find_one(key) for key in range(DOCUMENTS)]
     _admitted(owner, DOCUMENTS)
-    requests = reads.manager.endpoint.counters.requests
+    requests = reads.manager._endpoint.counters.requests
 
     second = [reads.find_one(key) for key in range(DOCUMENTS)]
 
     assert second == first
     assert [document["_id"] for document in first if document] == list(range(DOCUMENTS))
-    assert reads.manager.endpoint.counters.requests == requests
-    assert reads.manager.observation.hits == DOCUMENTS
-    assert reads.manager.observation.misses == DOCUMENTS
-    counters = reads.manager.endpoint.counters
+    assert reads.manager._endpoint.counters.requests == requests
+    assert local_observation(reads.manager).hits == DOCUMENTS
+    assert local_observation(reads.manager).misses == DOCUMENTS
+    counters = reads.manager._endpoint.counters
     assert (counters.failures, counters.timeouts) == (0, 0)
     assert not reads.detached
 
@@ -822,21 +826,21 @@ def test_local_misses_read_through_without_selection_or_capture_handles(
         )
     )
     requests = (
-        reads.manager.endpoint.counters.requests
+        reads.manager._endpoint.counters.requests
         if owner.config.enable_telemetry
         else None
     )
     first = [reads.find_one(key) for key in range(DOCUMENTS)]
     wait_for(lambda: all(reads.retained(key) for key in range(DOCUMENTS)))
     if owner.config.enable_telemetry:
-        assert reads.manager.endpoint.counters.requests == requests
+        assert reads.manager._endpoint.counters.requests == requests
         assert owner.counters()["misses"] == 0
         assert owner.observation()["captures"] == 0
     assert [reads.find_one(key) for key in range(DOCUMENTS)] == first
     if owner.config.enable_telemetry:
-        assert reads.manager.observation.hits == DOCUMENTS
-        assert reads.manager.observation.misses == DOCUMENTS
-        assert reads.manager.endpoint.counters.native_admissions == (
+        assert local_observation(reads.manager).hits == DOCUMENTS
+        assert local_observation(reads.manager).misses == DOCUMENTS
+        assert reads.manager._endpoint.counters.native_admissions == (
             DOCUMENTS if native_queue else 0
         )
 
@@ -845,10 +849,10 @@ def test_failed_locally_captured_reads_need_no_discard(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
 ) -> None:
     owner, reads = open_reads(replace(_SHARED_INDEX, local_miss_admission=True))
-    requests = reads.manager.endpoint.counters.requests
+    requests = reads.manager._endpoint.counters.requests
     with pytest.raises(OperationFailure):
         reads.find_one(0, projection=_INVALID_PROJECTION)
-    assert reads.manager.endpoint.counters.requests == requests
+    assert reads.manager._endpoint.counters.requests == requests
     assert owner.counters()["admissions"] == 0
     assert owner.observation()["captures"] == 0
 
@@ -865,18 +869,18 @@ def test_local_misses_in_new_threads_connect_only_for_socket_admission(
             native_admission_queue=native_queue,
         )
     )
-    requests = reads.manager.endpoint.counters.requests
-    connects = reads.manager.endpoint.counters.connects
+    requests = reads.manager._endpoint.counters.requests
+    connects = reads.manager._endpoint.counters.connects
 
     first = reads.find_concurrently(0, 1)
     _admitted(owner, 1)
 
     assert first == [reads.find_one(0)]
     new_thread = isinstance(reads.manager, SharedCacheManager) and not native_queue
-    assert reads.manager.endpoint.counters.requests == requests + new_thread
-    assert reads.manager.endpoint.counters.connects == connects + new_thread
-    assert reads.manager.observation.hits == 1
-    assert reads.manager.endpoint.counters.native_admissions == native_queue
+    assert reads.manager._endpoint.counters.requests == requests + new_thread
+    assert reads.manager._endpoint.counters.connects == connects + new_thread
+    assert local_observation(reads.manager).hits == 1
+    assert reads.manager._endpoint.counters.native_admissions == native_queue
 
 
 @pytest.mark.parametrize("native_queue", [False, True], ids=("socket", "native-queue"))
@@ -891,7 +895,7 @@ def test_local_misses_use_the_control_queue_or_reconnect_after_data_channel_loss
             native_admission_queue=native_queue,
         )
     )
-    endpoint = reads.manager.endpoint
+    endpoint = reads.manager._endpoint
     requests = endpoint.counters.requests
     connects = endpoint.counters.connects
     reads.disconnect_data()
@@ -908,7 +912,7 @@ def test_local_misses_use_the_control_queue_or_reconnect_after_data_channel_loss
     assert endpoint.counters.requests == requests + int(not native_queue)
     assert endpoint.counters.connects == connects + int(not native_queue)
     assert endpoint.counters.native_admissions == native_queue
-    assert reads.manager.observation.hits == 1
+    assert local_observation(reads.manager).hits == 1
     assert not reads.detached
 
 
@@ -940,7 +944,7 @@ def test_only_active_queue_recovery_makes_disconnected_misses_reconnect(
     _owner, reads = open_reads(
         replace(_SHARED_INDEX, local_miss_admission=True, native_admission_queue=True)
     )
-    endpoint = reads.manager.endpoint
+    endpoint = reads.manager._endpoint
     counters = endpoint._counters
     before = (counters.requests, counters.connects) if counters is not None else None
     reads.disconnect_data()
@@ -971,7 +975,7 @@ def test_only_active_queue_recovery_makes_disconnected_misses_reconnect(
         assert counters.requests == before[0] + expected_reconnects
         assert counters.connects == before[1] + expected_reconnects
         assert counters.native_admissions == 1 - expected_reconnects
-        assert reads.manager.observation.hits == 1
+        assert local_observation(reads.manager).hits == 1
     assert not reads.detached
 
     if reconnect:
@@ -1014,7 +1018,7 @@ def test_recovery_at_owner_connection_capacity_preserves_native_reads(
     pre_accept_refusal: bool,
 ) -> None:
     owner, reads = capacity_reads
-    endpoint = reads.manager.endpoint
+    endpoint = reads.manager._endpoint
     if pre_accept_refusal:
         # Simulate EAGAIN from a full listener backlog before owner acceptance.
         refusal = BlockingIOError(errno.EAGAIN, "attachment backlog is full")
@@ -1046,13 +1050,13 @@ def test_recovery_at_owner_connection_capacity_preserves_native_reads(
     time.sleep(_PAST_REATTACH_BACKOFF_SECONDS)
     assert not endpoint.admission_recovery.active
     admitted = observation["counters"]["admitted"]
-    hits = reads.manager.observation.hits
+    hits = local_observation(reads.manager).hits
     assert reads.find_one(1) is not None
     _admitted(owner, admitted + 1)
     assert reads.find_one(1) is not None
     assert endpoint.counters.failures == failures
     assert owner.observation()["connections"] == 2
-    assert reads.manager.observation.hits == hits + 1
+    assert local_observation(reads.manager).hits == hits + 1
     assert not reads.detached
 
 
@@ -1064,7 +1068,7 @@ def test_failed_socket_recovery_admits_during_capacity_refusal_and_cooldown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner, reads = capacity_reads
-    endpoint = reads.manager.endpoint
+    endpoint = reads.manager._endpoint
     # Hold recovery active and keep the refused socket's retry cooldown in effect.
     clock = Mock(monotonic=Mock(return_value=time.monotonic()))
     monkeypatch.setattr(attachment, "time", clock)
@@ -1078,7 +1082,10 @@ def test_failed_socket_recovery_admits_during_capacity_refusal_and_cooldown(
         "find_one",
     )
     before = (
-        (owner.counters()["connections_rejected"], reads.manager.observation.misses)
+        (
+            owner.counters()["connections_rejected"],
+            local_observation(reads.manager).misses,
+        )
         if owner.config.enable_telemetry
         else None
     )
@@ -1090,7 +1097,7 @@ def test_failed_socket_recovery_admits_during_capacity_refusal_and_cooldown(
             assert endpoint.counters.native_admissions == count
         assert database_reads.count == count
         if before is not None:
-            assert reads.manager.observation.misses == before[1] + count
+            assert local_observation(reads.manager).misses == before[1] + count
         assert reads.find_one(key) is not None
         assert database_reads.count == count
         if before is not None:
@@ -1102,7 +1109,7 @@ def test_failed_socket_recovery_admits_during_capacity_refusal_and_cooldown(
         assert observation["connections"] == 2
         assert observation["counters"]["connections_rejected"] == before[0] + 1
         assert observation["captures"] == 0
-        assert reads.manager.observation.bypasses == {}
+        assert local_observation(reads.manager).bypasses == {}
     assert not reads.detached
 
 
@@ -1112,15 +1119,15 @@ def test_closed_endpoints_drop_native_admissions(
     _owner, reads = open_reads(
         replace(_SHARED_INDEX, local_miss_admission=True, native_admission_queue=True)
     )
-    local = reads.manager.local
+    local = reads.manager._local
     assert local is not None
     assert local.reader.admissions_enabled
     reads.close_endpoint()
 
-    reads.manager.endpoint.send({"op": "discard", "handle": 0}, local.reader)
+    reads.manager._endpoint.send({"op": "discard", "handle": 0}, local.reader)
 
-    assert reads.manager.endpoint.counters.native_admissions == 0
-    assert reads.manager.endpoint.counters.dropped_one_way == 1
+    assert reads.manager._endpoint.counters.native_admissions == 0
+    assert reads.manager._endpoint.counters.dropped_one_way == 1
 
 
 @pytest.mark.parametrize(
@@ -1143,8 +1150,8 @@ def test_oversized_local_frames_preserve_the_data_channel(
     assert reads.find_one(identity) == document
 
     if owner.config.enable_telemetry:
-        assert reads.manager.endpoint.counters.dropped_one_way == 2
-    assert reads.manager.endpoint.connected
+        assert reads.manager._endpoint.counters.dropped_one_way == 2
+    assert reads.manager._endpoint.connected
     if owner.config.enable_telemetry:
         assert owner.counters()["admissions"] == 0
     assert not reads.detached
@@ -1154,10 +1161,10 @@ def test_oversized_local_reads_need_no_discard(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
 ) -> None:
     owner, reads = open_reads(replace(_SHARED_INDEX, local_miss_admission=True))
-    reads.manager.max_entry_bytes = 1
-    requests = reads.manager.endpoint.counters.requests
+    reads.manager._max_entry_bytes = 1
+    requests = reads.manager._endpoint.counters.requests
     assert reads.find_one(0) is not None
-    assert reads.manager.endpoint.counters.requests == requests
+    assert reads.manager._endpoint.counters.requests == requests
     assert owner.counters()["admissions"] == 0
     assert owner.observation()["captures"] == 0
 
@@ -1185,14 +1192,14 @@ async def test_cancelling_a_local_miss_retains_no_owner_capture(
             await asyncio.Future[None]()
 
         monkeypatch.setattr(AsyncCollection, "find_one", native_read)
-        requests = manager.endpoint.counters.requests  # pytriage: TR11 - Baseline.
+        requests = manager._endpoint.counters.requests  # pytriage: TR11 - Baseline.
         async with asyncio.TaskGroup() as group:
             task = group.create_task(collection.find_one({"_id": 0}))
             await started.wait()
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
-        assert manager.endpoint.counters.requests == requests
+        assert manager._endpoint.counters.requests == requests
         assert owner.counters()["admissions"] == 0
         assert owner.observation()["captures"] == 0
 
@@ -1207,7 +1214,7 @@ def test_unpublished_entries_fall_back_to_owner_hits(
     first = reads.find_one(1)
     reads.settle()
     requests = (
-        reads.manager.endpoint.counters.requests
+        reads.manager._endpoint.counters.requests
         if owner.config.enable_telemetry
         else None
     )
@@ -1216,8 +1223,8 @@ def test_unpublished_entries_fall_back_to_owner_hits(
 
     assert second == first
     if requests is not None:
-        assert reads.manager.endpoint.counters.requests == requests + 1
-        assert reads.manager.observation.hits == 1
+        assert reads.manager._endpoint.counters.requests == requests + 1
+        assert local_observation(reads.manager).hits == 1
         assert owner.observation()["shared_index"]["published"] == 0
 
 
@@ -1234,15 +1241,16 @@ def test_namespaces_without_a_slot_bypass_with_bounded_owner_state(
     )
     first = reads.find_one(1, _OTHER)
     assert owner.counters()["admitted"] == 0
-    requests = reads.manager.endpoint.counters.requests
+    requests = reads.manager._endpoint.counters.requests
 
     second = reads.find_one(1, _OTHER)
 
     assert second == first == {"_id": 1, "payload": "other"}
-    assert reads.manager.endpoint.counters.requests == requests
-    assert reads.manager.observation.hits == 0
+    assert reads.manager._endpoint.counters.requests == requests
+    assert local_observation(reads.manager).hits == 0
     assert (
-        reads.manager.observation.bypasses[SharedBypassReason.NAMESPACE_CAPACITY] == 2
+        local_observation(reads.manager).bypasses[SharedBypassReason.NAMESPACE_CAPACITY]
+        == 2
     )
     assert reads.manager._metadata._capacity == 1
     assert reads.manager._slots._capacity == 1
@@ -1267,13 +1275,13 @@ def test_namespaces_without_a_slot_skip_the_collection_probe(
     else:
         probe = AsyncMock(wraps=collection._probe_collection)
     monkeypatch.setattr(type(collection), "_probe_collection", lambda _self: probe())
-    requests = reads.manager.endpoint.counters.requests
+    requests = reads.manager._endpoint.counters.requests
 
     assert reads.find_one(1, _OTHER) == {"_id": 1, "payload": "other"}
     assert reads.find_one(1, _OTHER) == {"_id": 1, "payload": "other"}
 
     assert probe.call_count == 0
-    assert reads.manager.endpoint.counters.requests == requests + 1
+    assert reads.manager._endpoint.counters.requests == requests + 1
 
 
 @pytest.mark.parametrize(
@@ -1310,7 +1318,7 @@ def test_shared_metadata_probe_handles_capacity_races_and_probe_failures(
     _owner, reads = open_reads(_SHARED_INDEX)
     manager = reads.manager
     namespace = NamespaceId(seeded_database, "capacity-race")
-    endpoint_type = type(manager.endpoint)
+    endpoint_type = type(manager._endpoint)
     owner_replies, expected = response_and_expected
     replies = iter(owner_replies)
 
@@ -1352,7 +1360,7 @@ def test_missing_collection_does_not_consume_a_shared_namespace_slot(
     second = reads.find_one(1, _OTHER)
 
     assert second == first == {"_id": 1, "payload": "other"}
-    assert reads.manager.observation.hits == 1
+    assert local_observation(reads.manager).hits == 1
     assert len(reads.manager._metadata) == 2
 
 
@@ -1367,9 +1375,9 @@ def test_view_does_not_consume_a_shared_namespace_slot(
     expected = client[seeded_database][COLLECTION].find_one({"_id": 0})
 
     assert reads.find_one(0, view_name) == expected
-    requests = reads.manager.endpoint.counters.requests
+    requests = reads.manager._endpoint.counters.requests
     assert reads.find_one(0, view_name) == expected
-    assert reads.manager.endpoint.counters.requests == requests
+    assert reads.manager._endpoint.counters.requests == requests
 
     metadata = reads.manager._metadata.find(NamespaceId(seeded_database, view_name))
     assert metadata is not None
@@ -1442,7 +1450,7 @@ def test_a_namespace_reset_makes_local_reads_refresh_metadata(
     wait_for(lambda: reads.find_one(1) is None)
 
     if owner.config.enable_telemetry:
-        assert reads.manager.observation.bypasses[METADATA_REFRESH] >= 1
+        assert local_observation(reads.manager).bypasses[METADATA_REFRESH] >= 1
 
 
 @pytest.mark.parametrize(
@@ -1460,7 +1468,7 @@ def test_owner_exit_detaches_local_reads(
 
     assert reads.find_one(1) == document
     if owner.config.enable_telemetry:
-        assert reads.manager.observation.bypasses[OWNER_UNAVAILABLE] == 1
+        assert local_observation(reads.manager).bypasses[OWNER_UNAVAILABLE] == 1
 
 
 def _serve_handshake(
@@ -1583,7 +1591,7 @@ def test_a_replacement_owner_reattaches_the_local_index(
     first, reads = open_reads(_SHARED_INDEX)
     reads.find_one(1)
     _admitted(first, 1)
-    previous = reads.manager.local
+    previous = reads.manager._local
     assert previous is not None
 
     os.kill(first.pid, signal.SIGKILL)
@@ -1595,18 +1603,18 @@ def test_a_replacement_owner_reattaches_the_local_index(
     wait_for(
         lambda: (
             reads.find_one(1) is not None
-            and reads.manager.local is not previous
+            and reads.manager._local is not previous
             and replacement.counters()["admitted"] == 1
         )
     )
-    requests = reads.manager.endpoint.counters.requests
+    requests = reads.manager._endpoint.counters.requests
 
     local = reads.find_one(1)
 
     assert native == local == {"_id": 1, "payload": "value-1", "revision": 0}
-    assert reads.manager.endpoint.counters.requests == requests
-    assert reads.manager.local is not None
-    assert reads.manager.local.incarnation == replacement.observation()["incarnation"]
+    assert reads.manager._endpoint.counters.requests == requests
+    assert reads.manager._local is not None
+    assert reads.manager._local.incarnation == replacement.observation()["incarnation"]
 
 
 def _slow_attaches(monkeypatch: pytest.MonkeyPatch) -> list[float]:
@@ -1643,7 +1651,7 @@ def test_concurrent_reads_reattach_once_after_owner_replacement(
     first.process.join(10)
     wait_for(lambda: reads.detached)
     native = reads.find_one(1)
-    previous = reads.manager.local
+    previous = reads.manager._local
     replacement = start_owner(  # pytriage: TR11 (reads need the owner)
         shared_index=_SHARED_INDEX
     )
@@ -1651,15 +1659,15 @@ def test_concurrent_reads_reattach_once_after_owner_replacement(
     time.sleep(_PAST_REATTACH_BACKOFF_SECONDS)
 
     concurrently = reads.find_concurrently(1, _CONCURRENT_READS)
-    reattached = reads.manager.local
+    reattached = reads.manager._local
     reads.reattach_from(previous)
 
     assert concurrently == [native] * _CONCURRENT_READS
     assert len(attaches) == 1
-    assert reads.manager.local is reattached
+    assert reads.manager._local is reattached
     assert replacement.observation()["shared_index"]["sessions"] == 1
-    assert reads.manager.local is not None
-    assert reads.manager.local.incarnation == replacement.observation()["incarnation"]
+    assert reads.manager._local is not None
+    assert reads.manager._local.incarnation == replacement.observation()["incarnation"]
 
 
 def test_a_read_whose_metadata_is_discarded_by_reattachment_bypasses(
@@ -1687,11 +1695,11 @@ def test_a_read_whose_metadata_is_discarded_by_reattachment_bypasses(
         "_cache_ineligibility_reason",
         discarding if isinstance(manager, SharedCacheManager) else discarding_async,
     )
-    requests = manager.endpoint.counters.requests
+    requests = manager._endpoint.counters.requests
 
     assert reads.find_one(1) == {"_id": 1, "payload": "value-1", "revision": 0}
-    assert manager.observation.bypasses == {adapters.METADATA_REFRESH: 1}
-    assert manager.endpoint.counters.requests == requests
+    assert local_observation(manager).bypasses == {adapters.METADATA_REFRESH: 1}
+    assert manager._endpoint.counters.requests == requests
 
 
 def test_slots_of_another_incarnation_are_never_read_locally(
@@ -1707,15 +1715,15 @@ def test_slots_of_another_incarnation_are_never_read_locally(
     database, slot, incarnation = assignment
     assert isinstance(incarnation, int)
     reads.manager._slots.store(namespace, (database, slot, Int64(incarnation + 1)))
-    previous = reads.manager.local  # pytriage: TR5 (before fallback)
-    requests = reads.manager.endpoint.counters.requests
+    previous = reads.manager._local  # pytriage: TR5 (before fallback)
+    requests = reads.manager._endpoint.counters.requests
 
     fallback = reads.find_one(1)
     reattached = reads.find_one(1)
 
     assert fallback == reattached == {"_id": 1, "payload": "value-1", "revision": 0}
-    assert reads.manager.endpoint.counters.requests > requests
-    assert reads.manager.local is not previous
+    assert reads.manager._endpoint.counters.requests > requests
+    assert reads.manager._local is not previous
     refreshed_assignment = reads.manager._slots.find(namespace)
     assert refreshed_assignment is not None
     assert refreshed_assignment[2] == incarnation
@@ -1731,14 +1739,14 @@ def test_scalar_read_recovers_natively_when_control_connection_is_lost(
     owner = start_owner()
     manager = open_manager(client, owner)
     ready(manager, seeded_database)
-    manager.endpoint.close()
+    manager._endpoint.close()
     assert manager[seeded_database][COLLECTION].count_documents({}) == DOCUMENTS
 
     async def asynchronous() -> None:
         async with async_shared_manager(owner, mongodb_uri) as async_manager:
             view = async_manager[seeded_database][COLLECTION]
             await view._cache_ineligibility_reason()
-            await async_manager.endpoint.close()
+            await async_manager._endpoint.close()
             assert await view.count_documents({}) == DOCUMENTS
 
     asyncio.run(asynchronous())

@@ -340,10 +340,10 @@ def _identity_keys(
         return default_shape
     try:
         return (
-            view._shared.keys.encode(canonical_order_sensitive_key(cache_identity)),
+            view._shared._keys.encode(canonical_order_sensitive_key(cache_identity)),
             default_shape
             if default_shape is not None
-            else view._shared.keys.encode(read_shape),
+            else view._shared._keys.encode(read_shape),
         )
     except UnportableKeyError:
         return UNPORTABLE_KEY
@@ -354,7 +354,7 @@ def _default_shape_key(view: View) -> bytes | str:
     if reason is not None:
         return UNPORTABLE_KEY
     try:
-        return view._shared.keys.encode(shape)
+        return view._shared._keys.encode(shape)
     except UnportableKeyError:
         return UNPORTABLE_KEY
 
@@ -374,7 +374,7 @@ def _identity_message(view: View, keys: tuple[bytes, bytes] | str) -> Message | 
 
 def _local_select(view: View, keys: tuple[bytes, bytes] | str) -> object:
     shared = view._shared
-    local = shared.local
+    local = shared._local
     if local is None or isinstance(keys, str):
         return NO_LOCAL_HIT
     namespace = view._namespace()
@@ -398,7 +398,7 @@ def _local_select(view: View, keys: tuple[bytes, bytes] | str) -> object:
             return NO_LOCAL_HIT
         if identity_key == b"":
             return NO_LOCAL_HIT
-        if not local.admissions_enabled and not shared.endpoint.connected:
+        if not local.admissions_enabled and not shared._endpoint.connected:
             return NO_LOCAL_HIT
         token = local.reader.capture(database, slot, metadata.checked_epoch)
         if token is not None:
@@ -415,9 +415,9 @@ def _local_select(view: View, keys: tuple[bytes, bytes] | str) -> object:
                 },
                 local.reader,
                 recover_socket=(
-                    shared.endpoint.admission_recovery.fallback_until > 0
-                    and not shared.endpoint.connected
-                    and shared.endpoint.admission_recovery.active
+                    shared._endpoint.admission_recovery.fallback_until > 0
+                    and not shared._endpoint.connected
+                    and shared._endpoint.admission_recovery.active
                 ),
             )
         return NO_LOCAL_HIT
@@ -432,7 +432,7 @@ def _remember_slot(shared: Shared, namespace: NamespaceId, reply: Message) -> No
     except KeyError:
         return
     assert isinstance(slot, list)
-    shared._slots.store(namespace, (slot[0], slot[1], shared.endpoint.incarnation))
+    shared._slots.store(namespace, (slot[0], slot[1], shared._endpoint.incarnation))
 
 
 def _reattached(shared: Shared) -> None:
@@ -443,12 +443,12 @@ def _reattached(shared: Shared) -> None:
 
 def _find_message(cursor: Cursor, shape: FindReadShape) -> Message | str | None:
     shared = cursor._shared
-    local = shared.local
+    local = shared._local
     try:
         if local is None:
-            family = shared.keys.encode(canonicalize(shape.family))
+            family = shared._keys.encode(canonicalize(shape.family))
         else:
-            family, key = shared.keys.find(shape.family, shape.limit)
+            family, key = shared._keys.find(shape.family, shape.limit)
     except UnportableKeyError:
         return UNPORTABLE_KEY
     if local is not None:
@@ -555,7 +555,7 @@ def _apply_find_reply(
         return
     cursor._capture = RemoteCursorCapture(
         _RemoteCaptureCore(
-            shared.endpoint.send, shared.max_entry_bytes, shared._observation
+            shared._endpoint.send, shared._max_entry_bytes, shared._observation
         ),
         reply["handle"],
         None,
@@ -613,7 +613,7 @@ def _shared_collation_reason(collation: object) -> str | None:
 
 def _namespace_message(view: View, discriminator: object) -> Message | str:
     try:
-        key = view._shared.keys.encode(canonicalize(discriminator))
+        key = view._shared._keys.encode(canonicalize(discriminator))
     except UnportableKeyError:
         return UNPORTABLE_KEY
     return _select(view._shared, "select-namespace", view._namespace(), shape=key)
@@ -630,8 +630,8 @@ def _remote_capture(
 ) -> RemoteCursorCapture:
     return RemoteCursorCapture(
         _RemoteCaptureCore(
-            view._shared.endpoint.send,
-            view._shared.max_entry_bytes,
+            view._shared._endpoint.send,
+            view._shared._max_entry_bytes,
             view._shared._observation,
         ),
         handle,
@@ -697,11 +697,11 @@ def _publish_scalar(view: View, handle: object, value: object) -> None:
         handle,
         value,
         view.raw.codec_options,
-        view._shared.max_entry_bytes,
+        view._shared._max_entry_bytes,
         view._shared._observation,
     )
     assert admission is not None
-    view._shared.endpoint.send(admission)
+    view._shared._endpoint.send(admission)
 
 
 def _default_identity_request(
@@ -768,7 +768,7 @@ class SharedCachedCursor[DocumentType: Mapping[str, Any]](
             if self._shared._observation is not None:
                 self._shared._observation.record_bypass(message)
             return
-        _apply_find_reply(self, self._shared.endpoint.request(message), shape)
+        _apply_find_reply(self, self._shared._endpoint.request(message), shape)
 
     @override
     def _clone_base(self, session: Any) -> SharedCachedCursor[DocumentType]:
@@ -810,7 +810,7 @@ class AsyncSharedCachedCursor[DocumentType: Mapping[str, Any]](
             if self._shared._observation is not None:
                 self._shared._observation.record_bypass(message)
             return
-        _apply_find_reply(self, await self._shared.endpoint.request(message), shape)
+        _apply_find_reply(self, await self._shared._endpoint.request(message), shape)
 
     @override
     def _clone_base(self, session: Any) -> AsyncSharedCachedCursor[DocumentType]:
@@ -853,7 +853,7 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         if snapshot is not NO_LOCAL_HIT:
             return snapshot  # type: ignore[return-value]
         reply = (
-            self._shared.endpoint.request(message)
+            self._shared._endpoint.request(message)
             if isinstance(message, dict)
             else None
         )
@@ -866,7 +866,7 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
             value = read(self._forced_collection_handle())
         except BaseException:
             if handle is not None:
-                self._shared.endpoint.send({"op": "discard", "handle": handle})
+                self._shared._endpoint.send({"op": "discard", "handle": handle})
             raise
         _publish_scalar(self, handle, value)
         return value
@@ -966,7 +966,7 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         document = _local_select(self, keys)
         if document is not NO_LOCAL_HIT and not isinstance(document, LocalMiss):
             return document  # type: ignore[return-value]
-        endpoint = self._shared.endpoint
+        endpoint = self._shared._endpoint
         value: object
         if isinstance(document, LocalMiss) and not document.recover_socket:
             if self._shared._observation is not None:
@@ -1000,7 +1000,7 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
                 value,
                 document,
                 self._collection.codec_options,
-                self._shared.max_entry_bytes,
+                self._shared._max_entry_bytes,
                 self._shared._observation,
             )
             if admission is not None:
@@ -1055,7 +1055,7 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         snapshot = _namespace_local(self, message)
         if snapshot is NO_LOCAL_HIT:
             reply = (
-                self._shared.endpoint.request(message)
+                self._shared._endpoint.request(message)
                 if isinstance(message, dict)
                 else None
             )
@@ -1174,7 +1174,7 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         if snapshot is not NO_LOCAL_HIT:
             return snapshot  # type: ignore[return-value]
         reply = (
-            await self._shared.endpoint.request(message)
+            await self._shared._endpoint.request(message)
             if isinstance(message, dict)
             else None
         )
@@ -1187,7 +1187,7 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
             value = await read(self._forced_collection_handle())
         except BaseException:
             if handle is not None:
-                self._shared.endpoint.send({"op": "discard", "handle": handle})
+                self._shared._endpoint.send({"op": "discard", "handle": handle})
             raise
         _publish_scalar(self, handle, value)
         return value
@@ -1291,7 +1291,7 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         document = _local_select(self, keys)
         if document is not NO_LOCAL_HIT and not isinstance(document, LocalMiss):
             return document  # type: ignore[return-value]
-        endpoint = self._shared.endpoint
+        endpoint = self._shared._endpoint
         value: object
         if isinstance(document, LocalMiss) and not document.recover_socket:
             if self._shared._observation is not None:
@@ -1327,7 +1327,7 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
                 value,
                 document,
                 self._collection.codec_options,
-                self._shared.max_entry_bytes,
+                self._shared._max_entry_bytes,
                 self._shared._observation,
             )
             if admission is not None:
@@ -1382,7 +1382,7 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         snapshot = _namespace_local(self, message)
         if snapshot is NO_LOCAL_HIT:
             reply = (
-                await self._shared.endpoint.request(message)
+                await self._shared._endpoint.request(message)
                 if isinstance(message, dict)
                 else None
             )
@@ -1512,16 +1512,16 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
     __slots__ = (
         "_client",
         "_closed",
+        "_endpoint",
+        "_keys",
+        "_local",
+        "_max_entry_bytes",
         "_metadata",
         "_observation",
         "_reattach",
         "_reattach_after",
         "_reattaching",
         "_slots",
-        "endpoint",
-        "keys",
-        "local",
-        "max_entry_bytes",
     )
 
     def __init__(
@@ -1532,13 +1532,13 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
     ) -> None:
         self._client = client
         self._closed = False
-        self.endpoint = endpoint
-        self.local = local
-        self.max_entry_bytes = endpoint.config.max_entry_bytes
+        self._endpoint = endpoint
+        self._local = local
+        self._max_entry_bytes = endpoint.config.max_entry_bytes
         self._observation = (
             LocalObservation() if endpoint.config.enable_telemetry else None
         )
-        self.keys = KeyCache(_KEY_CACHE_ENTRIES)
+        self._keys = KeyCache(_KEY_CACHE_ENTRIES)
         self._metadata = NamespaceMetadataCache[CollectionMetadata](
             endpoint.config.max_namespaces
         )
@@ -1550,19 +1550,13 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
         self._reattaching = threading.Lock()
 
     def _check_open(self) -> None:
-        self.endpoint._check_owner()
+        self._endpoint._check_owner()
         if self._closed:
             raise CacheClosedError("the shared cache manager is closed")
 
     @property
-    def observation(self) -> LocalObservation:
-        require_telemetry(enabled=self.enable_telemetry)
-        assert self._observation is not None
-        return self._observation
-
-    @property
     def enable_telemetry(self) -> bool:
-        return self.endpoint.config.enable_telemetry
+        return self._endpoint.config.enable_telemetry
 
     def snapshot(self) -> SharedCacheStatistics:
         require_telemetry(enabled=self.enable_telemetry)
@@ -1572,7 +1566,7 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
     def owner_snapshot(self) -> SharedOwnerSnapshot | None:
         require_telemetry(enabled=self.enable_telemetry)
         self._check_open()
-        reply = self.endpoint.request({"op": "observe"})
+        reply = self._endpoint.request({"op": "observe"})
         return None if reply is None else owner_snapshot_from_wire(reply)
 
     @property
@@ -1580,23 +1574,23 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
         return self._client
 
     @property
-    def cache_core(self) -> LocalObservation | _DisabledObservation:
+    def _cache(self) -> LocalObservation | _DisabledObservation:
         return _DISABLED_OBSERVATION if self._observation is None else self._observation
 
     def _reattach_local(self, local: LocalIndex | None) -> None:
         if not self._reattaching.acquire(blocking=False):
             return
         try:
-            if self.local is not local:
+            if self._local is not local:
                 return
             try:
-                replacement = LocalIndex.attach(self.endpoint.config)
+                replacement = LocalIndex.attach(self._endpoint.config)
             except OSError as error:
                 if not attachment_unavailable(error):
                     raise
                 self._reattach_after = time.monotonic() + _REATTACH_SECONDS
                 return
-            self.local = replacement
+            self._local = replacement
             _reattached(self)
         finally:
             self._reattaching.release()
@@ -1618,17 +1612,17 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
     ) -> BypassReason | str | None:
         if (
             self._reattach
-            and (self.local is not None or self.endpoint.connected)
+            and (self._local is not None or self._endpoint.connected)
             and time.monotonic() >= self._reattach_after
         ):
-            self._reattach_local(self.local)
+            self._reattach_local(self._local)
         cached = _cached_metadata(self._metadata, namespace)
         if cached is not None and cached is not _STALE:
             return cached.bypass_reason or (
                 PROTOTYPE_SCOPE if cached.default_collation is not None else None
             )
         metadata_version = self._metadata.version
-        capacity = self.endpoint.request(
+        capacity = self._endpoint.request(
             {
                 "op": "metadata-probe",
                 "ns": [namespace.database, namespace.collection],
@@ -1674,7 +1668,7 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
                 )
                 return probe_reason
             metadata_requested = True
-            reply = self.endpoint.request(
+            reply = self._endpoint.request(
                 {
                     "op": "metadata",
                     "ns": [namespace.database, namespace.collection],
@@ -1692,7 +1686,7 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
             )
         finally:
             if not metadata_requested:
-                self.endpoint.request(
+                self._endpoint.request(
                     {
                         "op": "metadata-cancel",
                         "ns": [namespace.database, namespace.collection],
@@ -1720,13 +1714,13 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
         )
 
     def close(self) -> None:
-        self.endpoint._check_owner()
+        self._endpoint._check_owner()
         if self._closed:
             return
         self._closed = True
-        if self.local is not None:
-            self.local.close()
-        self.endpoint.close()
+        if self._local is not None:
+            self._local.close()
+        self._endpoint.close()
 
 
 class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
@@ -1734,16 +1728,16 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
     __slots__ = (
         "_client",
         "_closed",
+        "_endpoint",
+        "_keys",
+        "_local",
+        "_max_entry_bytes",
         "_metadata",
         "_observation",
         "_reattach",
         "_reattach_after",
         "_reattaching",
         "_slots",
-        "endpoint",
-        "keys",
-        "local",
-        "max_entry_bytes",
     )
 
     def __init__(
@@ -1754,13 +1748,13 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
     ) -> None:
         self._client = client
         self._closed = False
-        self.endpoint = endpoint
-        self.local = local
-        self.max_entry_bytes = endpoint.config.max_entry_bytes
+        self._endpoint = endpoint
+        self._local = local
+        self._max_entry_bytes = endpoint.config.max_entry_bytes
         self._observation = (
             LocalObservation() if endpoint.config.enable_telemetry else None
         )
-        self.keys = KeyCache(_KEY_CACHE_ENTRIES)
+        self._keys = KeyCache(_KEY_CACHE_ENTRIES)
         self._metadata = NamespaceMetadataCache[CollectionMetadata](
             endpoint.config.max_namespaces
         )
@@ -1772,19 +1766,13 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
         self._reattaching = asyncio.Lock()
 
     def _check_open(self) -> None:
-        self.endpoint._check_owner()
+        self._endpoint._check_owner()
         if self._closed:
             raise CacheClosedError("the shared cache manager is closed")
 
     @property
-    def observation(self) -> LocalObservation:
-        require_telemetry(enabled=self.enable_telemetry)
-        assert self._observation is not None
-        return self._observation
-
-    @property
     def enable_telemetry(self) -> bool:
-        return self.endpoint.config.enable_telemetry
+        return self._endpoint.config.enable_telemetry
 
     def snapshot(self) -> SharedCacheStatistics:
         require_telemetry(enabled=self.enable_telemetry)
@@ -1794,7 +1782,7 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
     async def owner_snapshot(self) -> SharedOwnerSnapshot | None:
         require_telemetry(enabled=self.enable_telemetry)
         self._check_open()
-        reply = await self.endpoint.request({"op": "observe"})
+        reply = await self._endpoint.request({"op": "observe"})
         return None if reply is None else owner_snapshot_from_wire(reply)
 
     @property
@@ -1802,23 +1790,23 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
         return self._client
 
     @property
-    def cache_core(self) -> LocalObservation | _DisabledObservation:
+    def _cache(self) -> LocalObservation | _DisabledObservation:
         return _DISABLED_OBSERVATION if self._observation is None else self._observation
 
     async def _reattach_local(self, local: AsyncLocalIndex | None) -> None:
         if self._reattaching.locked():
             return
         async with self._reattaching:
-            if self.local is not local:
+            if self._local is not local:
                 return
             try:
-                replacement = await AsyncLocalIndex.attach(self.endpoint.config)
+                replacement = await AsyncLocalIndex.attach(self._endpoint.config)
             except OSError as error:
                 if not attachment_unavailable(error):
                     raise
                 self._reattach_after = time.monotonic() + _REATTACH_SECONDS
                 return
-            self.local = replacement
+            self._local = replacement
             _reattached(self)
         if local is not None:
             await local.close()
@@ -1838,17 +1826,17 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
     ) -> BypassReason | str | None:
         if (
             self._reattach
-            and (self.local is not None or self.endpoint.connected)
+            and (self._local is not None or self._endpoint.connected)
             and time.monotonic() >= self._reattach_after
         ):
-            await self._reattach_local(self.local)
+            await self._reattach_local(self._local)
         cached = _cached_metadata(self._metadata, namespace)
         if cached is not None and cached is not _STALE:
             return cached.bypass_reason or (
                 PROTOTYPE_SCOPE if cached.default_collation is not None else None
             )
         metadata_version = self._metadata.version
-        capacity = await self.endpoint.request(
+        capacity = await self._endpoint.request(
             {
                 "op": "metadata-probe",
                 "ns": [namespace.database, namespace.collection],
@@ -1894,7 +1882,7 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
                 )
                 return probe_reason
             metadata_requested = True
-            reply = await self.endpoint.request(
+            reply = await self._endpoint.request(
                 {
                     "op": "metadata",
                     "ns": [namespace.database, namespace.collection],
@@ -1912,7 +1900,7 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
             )
         finally:
             if not metadata_requested:
-                await self.endpoint.request(
+                await self._endpoint.request(
                     {
                         "op": "metadata-cancel",
                         "ns": [namespace.database, namespace.collection],
@@ -1940,8 +1928,8 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
         )
 
     async def close(self) -> None:
-        self.endpoint._check_owner()
+        self._endpoint._check_owner()
         self._closed = True
-        if self.local is not None:
-            await self.local.close()
-        await self.endpoint.close()
+        if self._local is not None:
+            await self._local.close()
+        await self._endpoint.close()

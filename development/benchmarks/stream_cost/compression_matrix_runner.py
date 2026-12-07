@@ -20,6 +20,7 @@ from development.benchmarks.stream_cost.consolidated_stream import (
 )
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
 from development.benchmarks.stream_cost.generators import generate_seeded_documents
+from development.benchmarks.stream_cost.lag_capture import InvalidationLagCapture
 from development.benchmarks.stream_cost.measurement import (
     ControlledMeasurement,
     OperationLatency,
@@ -41,11 +42,13 @@ if TYPE_CHECKING:
     from pymongo.synchronous.collection import Collection
 
     from client_query_cache._core.snapshots import CacheSnapshot
-    from client_query_cache._core.stream_cost import InvalidationApplyReading
     from client_query_cache.synchronous.collection import CachedCollection
     from development.benchmarks.stream_cost.client import WireCompressor
     from development.benchmarks.stream_cost.compressor_preflight import (
         CompressorPreflightResult,
+    )
+    from development.benchmarks.stream_cost.lag_capture import (
+        InvalidationApplyReading,
     )
     from development.benchmarks.stream_cost.proxy import DirectPathByteProxy
     from development.benchmarks.stream_cost.topology import IsolatedReplicaSet
@@ -119,11 +122,11 @@ def _issue_cache_reads(
     latencies: list[OperationLatency],
 ) -> None:
     for document_id in ids:
-        before = manager.cache_core.snapshot()
+        before = manager.snapshot()
         started = time.monotonic()
         cache_collection.find_one({"_id": document_id})
         seconds = time.monotonic() - started
-        after = manager.cache_core.snapshot()
+        after = manager.snapshot()
         _require_cache_hit(document_id, before, after)
         latencies.append(OperationLatency("read", "hit", seconds))
 
@@ -239,9 +242,12 @@ def _run_stream_watching_window(
     list[OperationLatency],
     tuple[NonNegativeFloat, ...],
 ]:
-    with CacheManager(
-        client, cache_config=CacheConfig(enable_telemetry=True)
-    ) as manager:
+    with (
+        CacheManager(
+            client, cache_config=CacheConfig(enable_telemetry=True)
+        ) as manager,
+        InvalidationLagCapture(manager._cache) as capture,
+    ):
         cache_collection = manager[database_name][_COLLECTION_NAME]
         raw_collection = manager[database_name].raw[_COLLECTION_NAME]
 
@@ -249,17 +255,17 @@ def _run_stream_watching_window(
             dataset, window.sampling.reads, seed=window.seed
         )
 
-        before = manager.cache_core.snapshot()
+        before = manager.snapshot()
         _prime_cache_reads(
             cache_collection,
             dataset=dataset,
             read_ids=read_ids,
             warmup_reads=window.warmup.reads,
         )
-        after = manager.cache_core.snapshot()
+        after = manager.snapshot()
         verify_primed(before, after, variant_name=window.name)
 
-        active = manager.cache_core.active_stream_cost_databases()
+        active = manager.active_stream_cost_databases()
         if active != [database_name]:
             message = (
                 f"expected exactly one stream serving database {database_name!r}, "
@@ -288,9 +294,7 @@ def _run_stream_watching_window(
                     len(actual_offsets),
                     context=window.name,
                 )
-                readings = manager.cache_core.stream_cost_snapshot(
-                    database_name
-                ).invalidation_apply_readings
+                readings = capture.snapshot(database_name).apply_readings
                 invalidation_latencies = _invalidation_latencies(
                     actual_offsets, start_monotonic, readings
                 )
@@ -299,7 +303,7 @@ def _run_stream_watching_window(
             _operation, replica_set=replica_set, proxy=proxy
         )
 
-        active = manager.cache_core.active_stream_cost_databases()
+        active = manager.active_stream_cost_databases()
         if active != [database_name]:  # pragma: no cover - stream never fails here
             message = (
                 f"stream serving database {database_name!r} was no longer healthy "

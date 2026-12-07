@@ -81,19 +81,19 @@ def worker(
                 raise TimeoutError("stream and warm entry did not become ready")
             time.sleep(0.02)
         # Metadata is ready. Exercise the no-data-socket case explicitly.
-        manager.endpoint._drop()
+        manager._endpoint._drop()
         # Detachment deliberately starts the endpoint reconnect cooldown.
         time.sleep(0.1)
 
         def connect() -> None:
             if mode == "connected":
-                assert manager.endpoint.request({"op": "observe"}) is not None
+                assert manager._endpoint.request({"op": "observe"}) is not None
 
         ready = threading.Barrier(_CONCURRENCY)
 
         def prewarm(_index: NonNegativeInt) -> bool:
             ready.wait(15)
-            return manager.endpoint.connected
+            return manager._endpoint.connected
 
         if hot_passes:
             deadline = time.monotonic() + 30
@@ -108,7 +108,7 @@ def worker(
                 if time.monotonic() > deadline:
                     raise TimeoutError("full hot set did not reach cache hits")
                 time.sleep(0.1)
-            manager.endpoint._drop()
+            manager._endpoint._drop()
             time.sleep(0.1)
         phases = (
             tuple(f"hot-{batch}" for batch in range(hot_passes))
@@ -116,7 +116,7 @@ def worker(
             else ("cold", "revisit", "recovery")
         )
         reads_per_pass = _KEYS * 16 if hot_passes else _KEYS
-        setup_connects = manager.endpoint.counters.connects
+        setup_connects = manager._endpoint.counters.connects
         with ThreadPoolExecutor(
             max_workers=_CONCURRENCY, initializer=connect
         ) as threads:
@@ -126,7 +126,7 @@ def worker(
                 _BARRIER.wait(30)
                 _BARRIER.wait(30)
                 before = manager.snapshot()
-                counters = asdict(manager.endpoint.counters)
+                counters = asdict(manager._endpoint.counters)
                 started = time.monotonic()
 
                 def read(offset: NonNegativeInt) -> NonNegativeFloat:
@@ -162,9 +162,9 @@ def worker(
                 else:
                     latencies = tuple(threads.map(read, range(reads_per_pass)))
                 after = manager.snapshot()
-                sent = manager.endpoint.counters.one_way - counters["one_way"]
+                sent = manager._endpoint.counters.one_way - counters["one_way"]
                 dropped = (
-                    manager.endpoint.counters.dropped_one_way
+                    manager._endpoint.counters.dropped_one_way
                     - counters["dropped_one_way"]
                 )
                 assert sent + dropped == after.misses - before.misses
@@ -192,7 +192,9 @@ def worker(
                         "bypasses": after.bypasses - before.bypasses,
                         "endpoint": {
                             name: value - counters[name]
-                            for name, value in asdict(manager.endpoint.counters).items()
+                            for name, value in asdict(
+                                manager._endpoint.counters
+                            ).items()
                         },
                         "connected_threads": connected_threads,
                     }

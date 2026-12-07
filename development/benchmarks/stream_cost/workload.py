@@ -255,11 +255,11 @@ def run_paired_reads(
         seconds = time.monotonic() - raw_started
         raw_values.append(raw_value)
         raw_latencies.append(OperationLatency("read", "raw", seconds))
-        before = cache_collection.database.manager.cache_core.snapshot()
+        before = cache_collection.database.manager.snapshot()
         cache_started = time.monotonic()
         cache_value = cache_collection.find_one({"_id": document_id})
         seconds = time.monotonic() - cache_started
-        after = cache_collection.database.manager.cache_core.snapshot()
+        after = cache_collection.database.manager.snapshot()
         if after.hits > before.hits:
             outcome = "hit"
         elif after.misses > before.misses:
@@ -338,12 +338,12 @@ def run_workload_variant(
         )
 
     warmup_id = dataset.ids[0]
-    before = manager.cache_core.snapshot()
+    before = manager.snapshot()
     prime_read_variant(
         lambda: cache_collection.find_one({"_id": warmup_id}),
         repeats=variant.warmup.reads,
     )
-    after = manager.cache_core.snapshot()
+    after = manager.snapshot()
     verify_primed(before, after, variant_name=variant.name)
 
     read_ids = sample_operation_ids(dataset, variant.sampling.reads, seed=variant.seed)
@@ -380,10 +380,7 @@ def wait_for_invalidations_to_settle(
     context: str,
 ) -> None:
     deadline = time.monotonic() + _STREAM_SETTLE_TIMEOUT_SECONDS
-    while (
-        manager.cache_core.stream_cost_snapshot(database_name).invalidations
-        < expected_count
-    ):
+    while manager.stream_cost_snapshot(database_name).invalidations < expected_count:
         if time.monotonic() >= deadline:
             message = (
                 f"stream invalidations did not settle for {context} "

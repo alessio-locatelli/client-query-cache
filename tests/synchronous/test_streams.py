@@ -19,12 +19,13 @@ from pymongo.errors import (
     ServerSelectionTimeoutError,
 )
 
-from client_query_cache import CacheConfig, CacheCore, StreamHealthStatus
+from client_query_cache import CacheConfig, StreamHealthStatus
 from client_query_cache._core import stream_activation
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.errors import StreamLifecycleError, StreamStartupError
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._core.stream_health import RetryBackoff, StreamHealth
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import (
     BsonDict,
     NonNegativeFloat,
@@ -881,10 +882,10 @@ def test_invalidation_survives_unencodable_logical_bytes(
     assert cache.stream_cost_snapshot("db").logical_event_bytes == 0
 
 
-def test_clearing_namespaces_resets_stream_cost_statistics() -> None:
+def test_clearing_namespaces_keeps_stream_counters_and_discards_lag() -> None:
     cache = CacheCore(CacheConfig(enable_telemetry=True))
     cache.record_stream_poll("db")
-    cache.record_invalidation_applied("db", 1.0, 1.0, 2.0)
+    cache.record_invalidation_applied("db", 1.0)
     database = ScriptedDatabase("db", [ScriptedStream([])])
     supervisor = DatabaseStreamSupervisor(
         as_database(database), cache, backoff=_FAST_BACKOFF
@@ -893,8 +894,9 @@ def test_clearing_namespaces_resets_stream_cost_statistics() -> None:
     supervisor._clear_namespaces_for_database()
 
     snapshot = cache.stream_cost_snapshot("db")
-    assert snapshot.stream_polls == 0
-    assert snapshot.invalidations == 0
+    assert snapshot.stream_polls == 1
+    assert snapshot.invalidations == 1
+    assert cache.invalidation_lag_samples("db") == ()
 
 
 def test_clears_the_cache_when_reconnecting_without_a_resume_token(

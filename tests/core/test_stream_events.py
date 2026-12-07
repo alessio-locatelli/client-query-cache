@@ -7,7 +7,7 @@ from unittest.mock import ANY, Mock, call
 import pytest
 from pymongo.errors import OperationFailure
 
-from client_query_cache import CacheConfig, CacheCore
+from client_query_cache import CacheConfig
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
@@ -21,6 +21,7 @@ from client_query_cache._core.stream_events import (
     is_unresumable_change_stream_error,
     route_change_event,
 )
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict
 
 if TYPE_CHECKING:
@@ -414,7 +415,7 @@ def test_database_wide_events_release_every_tracked_namespace_immediately(
         call.namespaces_for_database("db"),
         call.drop_namespace(first),
         call.drop_namespace(second),
-        call.record_invalidation_applied("db", ANY, ANY, ANY),
+        call.record_invalidation_applied("db", ANY),
     ]
 
 

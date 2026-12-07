@@ -12,6 +12,7 @@ from client_query_cache._core.errors import StreamLifecycleError
 from client_query_cache.synchronous.streams import (
     DatabaseStreamSupervisor,
 )
+from tests.lifecycle_helpers import is_closed
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -138,7 +139,7 @@ async def test_sync_close_callers_join_pending_startup_cleanup(
     await asyncio.sleep(0.01)
     assert not first.done()
     assert not second.done()
-    assert startup.cache.snapshot().lifecycle == "active"
+    assert not is_closed(startup.cache)
     startup.release.set()
     assert await asyncio.to_thread(startup.cleanup_entered.wait, 5)
     assert not first.done()
@@ -149,7 +150,7 @@ async def test_sync_close_callers_join_pending_startup_cleanup(
         await late_cleanup
     await startup.close()
     if isinstance(startup.owner, CacheManager):
-        assert startup.owner.snapshot().lifecycle == "closed"
+        assert is_closed(startup.owner._cache)
 
 
 @pytest.fixture

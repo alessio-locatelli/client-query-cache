@@ -51,7 +51,7 @@ async def evicted_unique(
     else:
         await stream_barrier.wait_async(raw.database)
 
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     namespace = view._namespace()
     query = {"email": target["email"]}
     expected = {"email": target["email"], "v": 1}
@@ -120,7 +120,7 @@ def alias_replacement(
 ) -> NonEmptyStr | None:
     if not request.param:
         return None
-    core = evicted_unique["view"].database.manager.cache_core
+    core = evicted_unique["view"].database.manager._cache
     identity = faker.uuid4()
     original = type(core).discard_stale_alias
     monkeypatch.setattr(
@@ -150,7 +150,7 @@ async def test_successful_namespace_fallback_retires_only_the_proven_stale_alias
     alias_replacement: NonEmptyStr | None,
 ) -> None:
     view = evicted_unique["view"]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     email = evicted_unique["target"]["email"]
     expected = {"email": email, "v": 2}
     assert await resolved(view.find_one({"email": email}, {"_id": 0})) == expected
@@ -204,7 +204,7 @@ async def test_limits_preserve_public_read_delivery_and_warm_hits(
     after = view.database.manager.snapshot()
     assert after.hits == before.hits + 1
     assert after.misses == before.misses
-    assert after.entry_count + after.alias_count <= 2
+    assert after.entry_count <= 2
     large: BsonDict = {"value": {"$in": [5, "x" * 16384]}}
     first_large = await read_operation(view, kind, large)
     before_large = view.database.manager.snapshot()
@@ -213,7 +213,7 @@ async def test_limits_preserve_public_read_delivery_and_warm_hits(
     assert after_large.hits == before_large.hits
     assert after_large.misses == before_large.misses + 1
     assert after_large.bypasses == before_large.bypasses
-    assert after_large.entry_count + after_large.alias_count <= 2
+    assert after_large.entry_count <= 2
 
 
 def invalidation_observed(
@@ -256,16 +256,14 @@ async def test_unique_queries_hit_and_observe_processed_writes(
     assert isinstance(original, dict)
     assert manager.snapshot().hits == before.hits + 1
     for identity in (1, 0):
-        invalidations = manager.cache_core.stream_cost_snapshot(
-            view.database.name
-        ).invalidations
+        invalidations = manager.stream_cost_snapshot(view.database.name).invalidations
         await resolved(
             view.raw.update_one({"_id": identity}, {"$set": {"payload": "changed"}})
         )
         await wait_until_async(
             partial(
                 invalidation_observed,
-                manager.cache_core,
+                manager._cache,
                 view.database.name,
                 invalidations,
             )
@@ -276,7 +274,7 @@ async def test_unique_queries_hit_and_observe_processed_writes(
         )
     snapshot = manager.snapshot()
     assert snapshot.max_entries is not None
-    assert snapshot.entry_count + snapshot.alias_count <= snapshot.max_entries
+    assert snapshot.entry_count <= snapshot.max_entries
 
 
 @pytest.fixture

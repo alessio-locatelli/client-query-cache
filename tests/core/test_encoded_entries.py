@@ -8,10 +8,10 @@ import pytest
 from bson.codec_options import CodecOptions, TypeEncoder, TypeRegistry
 from bson.decimal128 import Decimal128
 
-from client_query_cache import CacheCore
 from client_query_cache._core.codec import encode_value
 from client_query_cache._core.entries import AdmissionOutcome, LookupResult
 from client_query_cache._core.find_reads import find_read_shape
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from tests.codec_helpers import decode_only_decimal_options
 from tests.core.conftest import evict_by_pressure
 

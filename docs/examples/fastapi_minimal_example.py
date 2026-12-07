@@ -320,7 +320,8 @@ def main() -> None:
             closed = owned.manager.snapshot()
             require(
                 condition=closed.entry_count == closed.used_bytes == 0
-                and closed.lifecycle == "closed",
+                and owned.manager.stream_health_snapshot(DATABASE_NAME).status
+                is StreamHealthStatus.CLOSED,
                 message="manager did not release cache resources on shutdown",
             )
             print("shutdown: manager closed and cache released before client closure")

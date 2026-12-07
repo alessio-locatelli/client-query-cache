@@ -6,7 +6,12 @@ import pytest
 import client_query_cache
 import client_query_cache.asynchronous
 import client_query_cache.synchronous
-from client_query_cache import CachedCollection, CachedDatabase, CacheManager
+from client_query_cache import (
+    CachedCollection,
+    CachedDatabase,
+    CacheManager,
+    SharedCacheManager,
+)
 from client_query_cache.asynchronous import (
     CachedCollection as AsyncCachedCollection,
 )
@@ -16,12 +21,14 @@ from client_query_cache.asynchronous import (
 from client_query_cache.asynchronous import (
     CacheManager as AsyncCacheManager,
 )
+from client_query_cache.asynchronous import (
+    SharedCacheManager as AsyncSharedCacheManager,
+)
 
 pytestmark = pytest.mark.unit
 
 MANAGER_MEMBERS = {
     "client",
-    "cache_core",
     "enable_telemetry",
     "get_cached_collection",
     "snapshot",
@@ -29,6 +36,14 @@ MANAGER_MEMBERS = {
     "stream_cost_snapshot",
     "active_stream_cost_databases",
     "close",
+}
+SHARED_MANAGER_MEMBERS = {
+    "client",
+    "close",
+    "enable_telemetry",
+    "get_cached_collection",
+    "owner_snapshot",
+    "snapshot",
 }
 DATABASE_MEMBERS = {"manager", "name", "raw"}
 COLLECTION_MEMBERS = {
@@ -53,6 +68,14 @@ def public_members(cls: type) -> set[str]:
     [
         pytest.param(CacheManager, MANAGER_MEMBERS, id="sync-manager"),
         pytest.param(AsyncCacheManager, MANAGER_MEMBERS, id="async-manager"),
+        pytest.param(
+            SharedCacheManager, SHARED_MANAGER_MEMBERS, id="sync-shared-manager"
+        ),
+        pytest.param(
+            AsyncSharedCacheManager,
+            SHARED_MANAGER_MEMBERS | {"attach"},
+            id="async-shared-manager",
+        ),
         pytest.param(CachedDatabase, DATABASE_MEMBERS, id="sync-database"),
         pytest.param(AsyncCachedDatabase, DATABASE_MEMBERS, id="async-database"),
         pytest.param(CachedCollection, COLLECTION_MEMBERS, id="sync-collection"),

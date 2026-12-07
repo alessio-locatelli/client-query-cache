@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from client_query_cache._shared.adapters import (
         AsyncSharedCacheManager,
+        LocalObservation,
         SharedCacheManager,
     )
     from client_query_cache._shared_index import ReaderIndex
@@ -26,6 +27,14 @@ if TYPE_CHECKING:
         Payload,
         WorkerSpec,
     )
+
+
+def observation(
+    manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
+) -> LocalObservation:
+    recorded = manager._observation
+    assert recorded is not None
+    return recorded
 
 
 def selection(
@@ -62,7 +71,7 @@ class LocalSelection:
         spec: WorkerSpec,
     ) -> LocalSelection | None:
         namespace = NamespaceId(spec.database, spec.collection)
-        local = manager.local
+        local = manager._local
         assignment = manager._slots.find(namespace)
         metadata = manager._metadata.find(namespace)
         if local is None or assignment is None or metadata is None:
@@ -73,7 +82,7 @@ class LocalSelection:
             database_slot,
             slot,
             metadata.checked_epoch,
-            manager.keys.encode(
+            manager._keys.encode(
                 manager[spec.database][spec.collection]._find_one_default_shape
             ),
             tuple(local_key(key) for key in spec.keys),
@@ -122,7 +131,7 @@ def local_snapshot(
     manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
     spec: WorkerSpec,
 ) -> Payload:
-    local = manager.local
+    local = manager._local
     selection = LocalSelection.prepare(manager, spec)
     return {
         "kind": "probe",
@@ -189,24 +198,24 @@ def snapshot(
     exhaustive: bool,
     evidence: ReadEvidence,
 ) -> Payload:
-    local = manager.local
+    local = manager._local
     return {
         "kind": "probe",
         "index": spec.index,
         "model": spec.model,
         "eligible": eligible,
-        "hit": manager.observation.hits > hits_before,
+        "hit": observation(manager).hits > hits_before,
         "hit_at": evidence.first_hit,
         "last_hit_at": evidence.last_hit,
         "unsafe_hit": evidence.unsafe_hit,
-        "all_hits": manager.observation.hits - hits_before == reads,
+        "all_hits": observation(manager).hits - hits_before == reads,
         "resident_keys": local_snapshot(manager, spec)["resident_keys"]
         if exhaustive
         else None,
-        "bypass": sum(manager.observation.bypasses.values()) > bypasses_before,
+        "bypass": sum(observation(manager).bypasses.values()) > bypasses_before,
         "detached": local is not None and local.reader.detached,
-        "incarnation": manager.endpoint.incarnation,
-        "late_replies": manager.endpoint.counters.late_replies,
+        "incarnation": manager._endpoint.incarnation,
+        "late_replies": manager._endpoint.counters.late_replies,
         "monotonic": time.monotonic(),
     }
 
@@ -254,7 +263,7 @@ def stress_reads(
     assert metadata is not None
     database_slot, slot, _incarnation = assignment
     epoch = metadata.checked_epoch
-    local = manager.local
+    local = manager._local
     assert local is not None
     observed: dict[NonNegativeInt, set[bytes]] = {key: set() for key in spec.keys}
     reads = 0
@@ -302,10 +311,10 @@ def sync_fault_worker(
                 break
             continue
         if operation == "capture":
-            connection.send(manager.endpoint.request(selection(manager, spec)))
+            connection.send(manager._endpoint.request(selection(manager, spec)))
             continue
         if operation == "admit":
-            manager.endpoint.send(
+            manager._endpoint.send(
                 {
                     "op": "admit",
                     "handle": request["handle"],
@@ -314,16 +323,16 @@ def sync_fault_worker(
             )
             connection.send({"kind": "sent"})
             continue
-        hits = manager.observation.hits
-        bypasses = sum(manager.observation.bypasses.values())
+        hits = observation(manager).hits
+        bypasses = sum(observation(manager).bypasses.values())
         evidence = ReadEvidence()
         eligible = False
         keys = probe_keys(spec, request)
         for key in keys:
-            before = manager.observation.hits
+            before = observation(manager).hits
             verify_document(collection.find_one({"_id": key}), request["revision"])
             eligible = worker_eligible(manager, namespace)
-            evidence.observe(before, manager.observation.hits, eligible=eligible)
+            evidence.observe(before, observation(manager).hits, eligible=eligible)
         connection.send(
             snapshot(
                 manager,
@@ -368,9 +377,9 @@ async def async_fault_worker(
                 break
             continue
         if operation == "cancel":
-            before = manager.endpoint.counters.late_replies
+            before = manager._endpoint.counters.late_replies
             pending = asyncio.create_task(
-                manager.endpoint.request(selection(manager, spec))
+                manager._endpoint.request(selection(manager, spec))
             )
             await asyncio.sleep(0.05)
             pending.cancel()
@@ -380,18 +389,18 @@ async def async_fault_worker(
                 pass
             connection.send({"cancelled": True, "late_replies_before": before})
             continue
-        hits = manager.observation.hits
-        bypasses = sum(manager.observation.bypasses.values())
+        hits = observation(manager).hits
+        bypasses = sum(observation(manager).bypasses.values())
         evidence = ReadEvidence()
         eligible = False
         keys = probe_keys(spec, request)
         for key in keys:
-            before = manager.observation.hits
+            before = observation(manager).hits
             verify_document(
                 await collection.find_one({"_id": key}), request["revision"]
             )
             eligible = worker_eligible(manager, namespace)
-            evidence.observe(before, manager.observation.hits, eligible=eligible)
+            evidence.observe(before, observation(manager).hits, eligible=eligible)
         connection.send(
             snapshot(
                 manager,

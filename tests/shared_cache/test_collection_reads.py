@@ -36,6 +36,7 @@ from client_query_cache.asynchronous import (
 from development.benchmarks.stream_cost.multiprocess_run import reclaim_workers
 from tests.cursor_helpers import advance, close_cursor, materialize, resolve_cursor
 from tests.polling import wait_until_async
+from tests.shared_cache.conftest import local_observation
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -197,7 +198,7 @@ async def _worker_reads(
             for method in _METHODS
         ]
         # The request is ordered behind this worker's one-way admissions.
-        observation = view._shared.endpoint.request({"op": "observe"})
+        observation = view._shared._endpoint.request({"op": "observe"})
         if isinstance(observation, Awaitable):
             observation = await observation
         assert observation is not None
@@ -400,7 +401,7 @@ async def test_cursor_hit_snapshot_survives_eviction_write_and_manager_close(
     first["payload"] = "caller-mutated"
     for offset in range(1, 9):
         await materialize(view.find({"_id": {"$gte": offset}}).sort("_id", 1).limit(8))
-    observed = view._shared.endpoint.request({"op": "observe"})
+    observed = view._shared._endpoint.request({"op": "observe"})
     if isinstance(observed, Awaitable):
         observed = await observed
     assert observed is not None
@@ -426,7 +427,7 @@ async def test_oversized_results_are_delivered_without_admission(
     for _ in range(2):
         assert await _execute(oversized_view, method, {}) == expected
     assert oversized_view._shared.snapshot().misses == before.misses + 2
-    assert oversized_view._shared.observation.oversized == 2
+    assert local_observation(oversized_view._shared).oversized == 2
 
 
 @pytest.mark.parametrize("method", ["find", "aggregate"])
@@ -632,7 +633,7 @@ async def test_old_cursor_cannot_admit_into_a_reused_handle_after_restart(
     await advance(fresh)
     await materialize(old)
     await close_cursor(fresh)
-    flushed = view._shared.endpoint.request({"op": "observe"})
+    flushed = view._shared._endpoint.request({"op": "observe"})
     if isinstance(flushed, Awaitable):
         await flushed
     documents = await materialize(
@@ -690,7 +691,7 @@ async def test_later_batch_error_discards_shared_capture(
 ) -> None:
     with pytest.raises(ConnectionFailure, match="injected getMore"):
         await materialize(batched_cursor)
-    observed = view._shared.endpoint.request({"op": "observe"})
+    observed = view._shared._endpoint.request({"op": "observe"})
     if isinstance(observed, Awaitable):
         observed = await observed
     assert observed is not None
@@ -725,7 +726,7 @@ async def test_cancelled_getmore_discards_shared_capture(
         await consuming
     manager = view._shared
     assert isinstance(manager, AsyncSharedCacheManager)
-    observed = await manager.endpoint.request({"op": "observe"})
+    observed = await manager._endpoint.request({"op": "observe"})
     assert observed is not None
     assert observed["captures"] == 0
 
@@ -736,7 +737,7 @@ async def test_failed_scalar_or_initial_command_releases_shared_capture(
 ) -> None:
     with pytest.raises(OperationFailure):
         await _failed_read(view, method)
-    observed = view._shared.endpoint.request({"op": "observe"})
+    observed = view._shared._endpoint.request({"op": "observe"})
     if isinstance(observed, Awaitable):
         observed = await observed
     assert observed is not None
@@ -779,7 +780,7 @@ async def test_partial_oversized_cursor_releases_capture(
     cursor = await resolve_cursor(_plain_cursor(oversized_view, method))
     await advance(cursor)
     await close_cursor(cursor)
-    observed = oversized_view._shared.endpoint.request({"op": "observe"})
+    observed = oversized_view._shared._endpoint.request({"op": "observe"})
     if isinstance(observed, Awaitable):
         observed = await observed
     assert observed is not None

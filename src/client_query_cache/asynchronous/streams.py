@@ -358,8 +358,7 @@ class DatabaseStreamSupervisor:
             self._metadata_cache.remove_database(self._database.name)
         for namespace in self._cache.namespaces_for_database(self._database.name):
             self._cache.clear_namespace(namespace)
-        if self._cache.enable_telemetry:
-            self._cache.reset_stream_cost_statistics(self._database.name)
+        self._cache.discard_lag_samples(self._database.name)
 
 
 class ChangeStreamCoordinator:

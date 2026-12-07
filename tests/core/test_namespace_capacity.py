@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import CacheConfig, CacheConfigurationError, CacheCore
+from client_query_cache import CacheConfig, CacheConfigurationError
 from client_query_cache._core.collection_metadata import (
     CollectionMetadata,
     CollectionMetadataCache,
@@ -22,6 +22,7 @@ from client_query_cache._core.unique_keys import (
     UniqueKeyMetadata,
     UniqueKeyMetadataCache,
 )
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._shared_index import SharedOwnerCore
 from client_query_cache._types import NonNegativeInt, PositiveFloat, PositiveInt
 

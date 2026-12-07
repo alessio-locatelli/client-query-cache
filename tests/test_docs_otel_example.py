@@ -52,7 +52,7 @@ def test_documented_otel_usage_snippet_runs_against_a_real_meter_provider(
     provider = MeterProvider(metric_readers=[reader])
     meter = provider.get_meter("your-application")
     register_cache_metrics(meter, documented_manager)
-    documented_manager.cache_core.lookup_identity(
+    documented_manager._cache.lookup_identity(
         NamespaceId(faker.word(), faker.word()), faker.uuid4(), faker.word()
     )
 

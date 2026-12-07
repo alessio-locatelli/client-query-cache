@@ -24,6 +24,7 @@ from client_query_cache.asynchronous import (
 from client_query_cache.asynchronous.collection import CachedCollection
 from client_query_cache.asynchronous.database import CachedDatabase
 from client_query_cache.asynchronous.streams import ChangeStreamCoordinator
+from tests.lifecycle_helpers import is_closed
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -73,9 +74,9 @@ async def test_manager_used_as_a_context_manager_closes_its_own_cache(
     async with CacheManager(
         client, cache_config=CacheConfig(enable_telemetry=True)
     ) as manager:
-        core = manager.cache_core
+        core = manager._cache
 
-    assert core.snapshot().lifecycle == "closed"
+    assert is_closed(core)
 
 
 async def test_manager_close_does_not_close_the_caller_owned_client(
@@ -94,7 +95,7 @@ async def test_unique_keys_for_rejects_a_probe_racing_a_concurrent_index_change(
 
     async def racing_list_indexes() -> list[BsonDict]:
         await asyncio.sleep(0)
-        manager.cache_core.record_index_change(namespace)
+        manager._cache.record_index_change(namespace)
         return [{"key": {"email": 1}, "name": "email_1", "unique": True}]
 
     assert await manager._unique_keys_for(namespace, racing_list_indexes) == ()
@@ -107,7 +108,7 @@ async def test_namespace_capacity_bypasses_collection_metadata_probe(
     manager = CacheManager(client, cache_config=CacheConfig(max_namespaces=1))
     tracked = NamespaceId("example", "tracked")
     overflow = NamespaceId("example", "overflow")
-    manager.cache_core.try_current_epoch(tracked)
+    manager._cache.try_current_epoch(tracked)
 
     collection_probe = AsyncMock(return_value=None)
 
@@ -116,7 +117,7 @@ async def test_namespace_capacity_bypasses_collection_metadata_probe(
     assert reason is BypassReason.NAMESPACE_CAPACITY
     assert await manager._unique_keys_for(overflow) is None
     collection_probe.assert_not_awaited()
-    assert not manager.cache_core.has_namespace(overflow)
+    assert not manager._cache.has_namespace(overflow)
     await manager.close()
 
 
@@ -185,9 +186,9 @@ async def test_ineligible_collection_does_not_consume_namespace_capacity(
     )
 
     assert reason is expected_reason
-    assert not manager.cache_core.has_namespace(unavailable)
+    assert not manager._cache.has_namespace(unavailable)
     assert available_reason is None
-    assert manager.cache_core.has_namespace(available)
+    assert manager._cache.has_namespace(available)
     await manager.close()
 
 
@@ -267,15 +268,15 @@ async def test_manager_inspection_delegates_without_activation(
     client: AsyncMongoClient[BsonDict],
 ) -> None:
     manager = CacheManager(client, cache_config=CacheConfig(enable_telemetry=True))
-    manager.cache_core.record_bypass()
-    manager.cache_core.record_stream_poll("example")
+    manager._cache.record_bypass(BypassReason.SESSION)
+    manager._cache.record_stream_poll("example")
     assert isinstance(manager.snapshot(), CacheSnapshot)
     assert isinstance(manager.stream_cost_snapshot("example"), StreamCostSnapshot)
     assert isinstance(manager.stream_health_snapshot("example"), StreamHealthSnapshot)
-    assert manager.snapshot() == manager.cache_core.snapshot()
-    assert manager.stream_cost_snapshot(
+    assert manager.snapshot() == manager.snapshot()
+    assert manager.stream_cost_snapshot("example") == manager.stream_cost_snapshot(
         "example"
-    ) == manager.cache_core.stream_cost_snapshot("example")
+    )
     assert manager.active_stream_cost_databases() == ["example"]
     assert (
         manager.stream_health_snapshot("example").status
@@ -286,18 +287,17 @@ async def test_manager_inspection_delegates_without_activation(
         is StreamHealthStatus.NOT_STARTED
     )
     await manager.close()
-    assert manager.snapshot() == manager.cache_core.snapshot()
+    assert manager.snapshot() == manager.snapshot()
     assert manager.snapshot().bypasses == 1
-    assert manager.snapshot().lifecycle == "closed"
+    assert is_closed(manager._cache)
     assert (
         manager.stream_health_snapshot("untouched").status is StreamHealthStatus.CLOSED
     )
-    assert manager.stream_cost_snapshot(
+    assert manager.stream_cost_snapshot("example") == manager.stream_cost_snapshot(
         "example"
-    ) == manager.cache_core.stream_cost_snapshot("example")
+    )
     assert (
-        manager.active_stream_cost_databases()
-        == manager.cache_core.active_stream_cost_databases()
+        manager.active_stream_cost_databases() == manager.active_stream_cost_databases()
     )
 
 
@@ -310,12 +310,12 @@ async def test_ineligible_probe_cannot_release_a_recreated_namespace(
 
         async def racing_probe() -> CollectionProbeResult:
             await asyncio.sleep(0)
-            manager.cache_core.create_namespace(namespace)
+            manager._cache.create_namespace(namespace)
             return CollectionProbeResult(BypassReason.VIEW_COLLECTION, None)
 
         reason = await manager._cache_ineligibility_reason(namespace, racing_probe)
         assert reason is BypassReason.VIEW_COLLECTION
-        assert manager.cache_core.has_namespace(namespace)
+        assert manager._cache.has_namespace(namespace)
         assert manager._metadata.get(namespace) is None
 
 

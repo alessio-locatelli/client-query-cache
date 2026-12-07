@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from client_query_cache.synchronous.manager import CacheManager
+    from development.benchmarks.stream_cost.lag_capture import InvalidationLagCapture
     from development.benchmarks.stream_cost.proxy import DirectPathByteProxy
     from development.benchmarks.stream_cost.topology import IsolatedReplicaSet
 
@@ -143,14 +144,24 @@ def scalar_latency_distribution(
     }
 
 
+INVALIDATION_LAG_CLOCK_SKEW_LIMITATION = (
+    "raw invalidation-delivery-lag values include unmeasured clock offset between "
+    "the mongod that originated the event and the observing host; they are not a "
+    "substitute for a same-clock, single-host latency measurement"
+)
+RESIDENT_BYTES_SCOPE = (
+    "manager-wide resident bytes across the shared LRU budget; not scoped to a "
+    "single namespace, collection, or stream"
+)
+
+
 def snapshot_logical_metrics(
-    manager: CacheManager[BsonDict],
+    manager: CacheManager[BsonDict], capture: InvalidationLagCapture
 ) -> JsonDict:
-    cache = manager.cache_core.snapshot()
+    cache = manager.snapshot()
     streams: list[JsonDict] = []
-    for database in manager.cache_core.active_stream_cost_databases():
-        stream = manager.cache_core.stream_cost_snapshot(database)
-        lag_limitation = stream.invalidation_lag_clock_skew_limitation
+    for database in manager.active_stream_cost_databases():
+        stream = manager.stream_cost_snapshot(database)
         streams.append(
             {
                 "database": stream.database,
@@ -159,11 +170,13 @@ def snapshot_logical_metrics(
                 "invalidations": stream.invalidations,
                 "invalidation_lag_windows": [
                     list(window)  # pytriage: TR6 - jsonschema needs a list.
-                    for window in stream.invalidation_lag_windows
+                    for window in capture.snapshot(database).lag_windows
                 ],
-                "invalidation_lag_clock_skew_limitation": lag_limitation,
-                "resident_bytes": stream.resident_bytes,
-                "resident_bytes_scope": stream.resident_bytes_scope,
+                "invalidation_lag_clock_skew_limitation": (
+                    INVALIDATION_LAG_CLOCK_SKEW_LIMITATION
+                ),
+                "resident_bytes": cache.used_bytes,
+                "resident_bytes_scope": RESIDENT_BYTES_SCOPE,
             }
         )
     return {

@@ -28,7 +28,6 @@ from pymongo.monitoring import CommandListener
 from pymongo.synchronous.change_stream import DatabaseChangeStream
 
 from client_query_cache import CacheConfig
-from client_query_cache._core.stream_cost import LagCaptureWindowConfig
 from client_query_cache._core.stream_events import (
     _wall_time_seconds,
     build_change_stream_pipeline,
@@ -53,6 +52,10 @@ from development.benchmarks.stream_cost.client import (
     WireCompressor,
 )
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
+from development.benchmarks.stream_cost.lag_capture import (
+    InvalidationLagCapture,
+    LagCaptureWindowConfig,
+)
 from development.benchmarks.stream_cost.measurement import scalar_latency_distribution
 from development.benchmarks.stream_cost.proxy import (
     DirectPathByteProxy,
@@ -390,7 +393,7 @@ async def worker_window(
     worker: NonNegativeInt,
     protocol: Protocol,
 ) -> None:
-    with proxy_for_uri(uri) as proxy:
+    with proxy_for_uri(uri) as proxy, ExitStack() as captures:
         proxied = f"mongodb://127.0.0.1:{proxy.local_port}"
         listener = WireCommands(tuple(protocol.registration["collections"]))
         client_type = MongoClient if cell.model == "sync" else AsyncMongoClient
@@ -400,20 +403,14 @@ async def worker_window(
             event_listeners=[listener],
         )
         manager: Manager | None = None
+        capture: InvalidationLagCapture | None = None
         stream: Stream | None = None
         receiver: asyncio.Task[None] | None = None
         observed: list[NonNegativeFloat] = []  # Stream-only event timestamps.
         try:
             await invoke(client.admin.command, "ping")
             if cell.path == "native":
-                cache_config = CacheConfig(
-                    lag_capture_window_config=LagCaptureWindowConfig(
-                        protocol.registration["lag_capture"]["windows"],
-                        protocol.registration["lag_capture"]["events"],
-                        protocol.registration["lag_capture"]["separation"],
-                    ),
-                    enable_telemetry=True,
-                )
+                cache_config = CacheConfig(enable_telemetry=True)
                 if isinstance(client, MongoClient):
                     manager = CacheManager(
                         client,
@@ -469,7 +466,16 @@ async def worker_window(
                     raise BenchmarkSetupError("native manager stream startup failed")
                 if manager.snapshot().entry_count != protocol.documents:
                     raise BenchmarkSetupError("working set was not fully admitted")
-                manager.cache_core.reset_stream_cost_statistics(_DATABASE)
+                capture = captures.enter_context(
+                    InvalidationLagCapture(
+                        manager._cache,
+                        LagCaptureWindowConfig(
+                            protocol.registration["lag_capture"]["windows"],
+                            protocol.registration["lag_capture"]["events"],
+                            protocol.registration["lag_capture"]["separation"],
+                        ),
+                    )
+                )
             connection.send(
                 {
                     "kind": "ready",
@@ -529,8 +535,8 @@ async def worker_window(
                         receiver.result()
                         raise BenchmarkSetupError("stream receiver stopped")
                     count = (
-                        manager.stream_cost_snapshot(_DATABASE).invalidations
-                        if manager is not None
+                        capture.snapshot(_DATABASE).invalidations
+                        if capture is not None
                         else len(observed)
                     )
                     if count >= expected:
@@ -538,16 +544,16 @@ async def worker_window(
                     await asyncio.sleep(0.005)
             drained = process_reading()  # pytriage: TR11 (metric boundary)
             cache_after = manager.snapshot() if manager is not None else None
-            if manager is not None:
-                telemetry = manager.stream_cost_snapshot(_DATABASE)
-                windows = telemetry.invalidation_lag_windows
+            if manager is not None and capture is not None:
+                telemetry = capture.snapshot(_DATABASE)
+                windows = telemetry.lag_windows
                 count = telemetry.invalidations
                 validate_capture(count, windows, expected)
                 if expected == capture_ordinals()[-1][-1]:
                     captured_times = tuple(
                         reading.wall_seconds - lag
                         for reading, lag in zip(
-                            telemetry.invalidation_apply_readings,
+                            telemetry.apply_readings,
                             (lag for window in windows for lag in window),
                             strict=True,
                         )

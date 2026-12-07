@@ -284,7 +284,7 @@ def verify_unrelated_write_minimum(
 def verify_single_consolidated_stream(
     manager: CacheManager[BsonDict], *, database: str
 ) -> None:
-    active = manager.cache_core.active_stream_cost_databases()
+    active = manager.active_stream_cost_databases()
     if active != [database]:
         message = (
             f"expected exactly one consolidated stream serving database "

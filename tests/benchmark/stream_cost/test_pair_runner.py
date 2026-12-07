@@ -29,6 +29,9 @@ from development.benchmarks.stream_cost.errors import (
     BenchmarkConfigurationError,
     BenchmarkSetupError,
 )
+from development.benchmarks.stream_cost.lag_capture import (
+    DEFAULT_LAG_CAPTURE_WINDOW_CONFIG,
+)
 from development.benchmarks.stream_cost.pair_runner import (
     PairResult,
     RunResult,
@@ -90,9 +93,10 @@ def _point(**kwargs: object) -> CalibrationPoint:
 
 
 class _StubManager:
-    __slots__ = ("closed",)
+    __slots__ = ("_cache", "closed")
 
     def __init__(self) -> None:
+        self._cache = object()
         self.closed = False
 
     def close(self) -> None:
@@ -647,6 +651,7 @@ def test_run_single_closes_the_manager_when_execute_run_fails(
             schedule=(0.0,),
             variant=PairVariant.CONTROL,
             cache_config=None,
+            lag_capture_config=DEFAULT_LAG_CAPTURE_WINDOW_CONFIG,
         )
 
     assert manager.closed is True

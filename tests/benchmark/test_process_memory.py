@@ -102,10 +102,10 @@ async def test_retention_harness_observes_actual_cache_and_origin_paths(
     assert cold["origins"] - observations["baseline"]["origins"] == 2
     assert warm["origins"] - cold["origins"] == int(scenario == "large-keys")
     assert warm["hits"] - cold["hits"] == int(scenario == "small-entries")
-    assert warm["entries"] == int(scenario == "small-entries")
+    assert warm["values_and_aliases"] == int(scenario == "small-entries")
     assert warm["operations"] == 1
     assert warm["p50_ns"] > 0
-    assert observations["close"]["entries"] == observations["close"]["aliases"] == 0
+    assert observations["close"]["values_and_aliases"] == 0
 
 
 @pytest.fixture
@@ -151,11 +151,11 @@ async def test_the_memory_child_applies_retention_limits_and_counts_origin_queri
     observations = {frame["phase"]: frame for frame in frames}
     baseline, cold, warm = (observations[name] for name in ("baseline", "cold", "warm"))
     assert cold["origins"] - baseline["origins"] == 4
-    assert cold["entries"] == warm["entries"] == 2
+    assert cold["values_and_aliases"] == warm["values_and_aliases"] == 2
     assert cold["evictions"] == 2
     assert warm["origins"] - cold["origins"] == 4
     assert warm["hits"] == cold["hits"]
-    assert observations["close"]["entries"] == 0
+    assert observations["close"]["values_and_aliases"] == 0
 
 
 @pytest.mark.unit

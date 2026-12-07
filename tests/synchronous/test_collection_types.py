@@ -114,7 +114,7 @@ def test_timeseries_reads_bypass_with_healthy_stream(
     method: ReadMethod,
     independent_writer: MongoClient[BsonDict],
 ) -> None:
-    cache = collection.database.manager.cache_core
+    cache = collection.database.manager._cache
     before = cache.snapshot()
     first = read(collection, method, measurement["_id"])
     assert cache.is_database_available(collection.database.name)
@@ -212,7 +212,7 @@ def test_collection_metadata_probe_counts(
             collection.find_one({"_id": measurement["_id"]})
     kind = request.node.callspec.params["collection"]
     assert probe.call_count == (3 if kind == "absent" else 1)
-    snapshot = collection.database.manager.cache_core.snapshot()
+    snapshot = collection.database.manager.snapshot()
     assert snapshot.hits == (2 if kind == "collection" else 0)
     expected_reason = {
         "collection": None,
@@ -244,7 +244,7 @@ def test_collection_type_is_rechecked_after_absence(
     request: pytest.FixtureRequest,
     stream_barrier: StreamBarrier,
 ) -> None:
-    cache = collection.database.manager.cache_core
+    cache = collection.database.manager._cache
     if request.node.callspec.params["collection"] == "collection":
         collection.raw.insert_one(measurement)
         assert collection.find_one({"_id": measurement["_id"]}) == measurement
@@ -286,7 +286,7 @@ def test_timeseries_replacement_resumes_caching(
     creation: Literal["explicit", "implicit", "rename"],
     stream_barrier: StreamBarrier,
 ) -> None:
-    cache = collection.database.manager.cache_core
+    cache = collection.database.manager._cache
     query = {"_id": measurement["_id"]}
     assert collection.find_one(query) is None
     assert any(
@@ -318,7 +318,7 @@ def test_replacing_cached_collection_with_timeseries_bypasses(
     measurement: BsonDict,
     stream_barrier: StreamBarrier,
 ) -> None:
-    cache = collection.database.manager.cache_core
+    cache = collection.database.manager._cache
     original = {"_id": measurement["_id"]}
     collection.raw.insert_one(original)
     assert collection.find_one(original) == original

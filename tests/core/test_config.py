@@ -11,7 +11,7 @@ from client_query_cache import CacheConfig, CacheConfigurationError
 from client_query_cache._types import NonEmptyStr, NonNegativeInt, PositiveInt
 
 if TYPE_CHECKING:
-    from client_query_cache import CacheCore
+    from client_query_cache._shared_index import LocalCacheCore as CacheCore
 
 pytestmark = pytest.mark.unit
 

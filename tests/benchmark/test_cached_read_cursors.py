@@ -117,9 +117,9 @@ async def test_cursor_measurements(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     view = cursors["view"]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     documents = cursors["documents"]
-    limit = core.snapshot().max_entry_bytes
+    limit = core.max_entry_bytes
     can_admit = (
         sum(len(encode_value(document)) for document in documents) <= limit
         and len(encode_value(documents)) <= limit
@@ -299,7 +299,7 @@ async def measure_find_limit_phase(
     descending: bool = False,
 ) -> None:
     view = cursors["view"]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     namespace = view._namespace()
     source_limits = tuple(range(240 - family_size + 1, 241)) if family_size else (0,)
     if descending:
@@ -512,7 +512,7 @@ async def discriminator_documents(
     updated = view.raw.update_many({}, {"$set": {"code": "C0000001", "state": "a"}})
     if isinstance(updated, Awaitable):
         await updated
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     if isinstance(view.raw.database.client, AsyncMongoClient):
         await stream_barrier.wait_async(view.raw.database)
     else:
@@ -545,7 +545,7 @@ async def test_discriminator_measurements(
     method: Literal["find", "aggregate"],
 ) -> None:
     view = cursors["view"]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     namespace = view._namespace()
     assert not tracemalloc.is_tracing()
     for phase in (

@@ -63,10 +63,7 @@ def test_verify_single_consolidated_stream_passes_for_two_cached_collections(
     second.find_one({"_id": "doc-1"})
 
     _wait_until(
-        lambda: (
-            cache_manager.cache_core.active_stream_cost_databases()
-            == [cached_database_name]
-        )
+        lambda: cache_manager.active_stream_cost_databases() == [cached_database_name]
     )
     verify_single_consolidated_stream(cache_manager, database=cached_database_name)
 
@@ -83,13 +80,13 @@ def test_reset_run_state_drops_the_database_and_returns_an_empty_cache(
     collection.raw.insert_one({"_id": "doc-1", "v": 1})
     collection.find_one({"_id": "doc-1"})
     collection.find_one({"_id": "doc-1"})
-    assert cache_manager.cache_core.snapshot().entry_count > 0
+    assert cache_manager.snapshot().entry_count > 0
 
     with closing(
         reset_run_state(raw_mongo_client, cache_manager, database=cached_database_name)
     ) as new_manager:
-        assert new_manager.cache_core.snapshot().entry_count == 0
-        assert new_manager.cache_core.active_stream_cost_databases() == []
+        assert new_manager.snapshot().entry_count == 0
+        assert new_manager.active_stream_cost_databases() == []
         remaining_collections = raw_mongo_client[
             cached_database_name
         ].list_collection_names()
