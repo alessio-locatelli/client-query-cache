@@ -32,7 +32,11 @@ from .synchronous import (
 )
 
 if TYPE_CHECKING:
-    from .synchronous import SharedCachedCollection, SharedCacheManager
+    from .synchronous import (
+        SharedCachedCollection,
+        SharedCachedDatabase,
+        SharedCacheManager,
+    )
 
 __all__ = [
     "BypassReason",
@@ -54,6 +58,7 @@ __all__ = [
     "SharedCacheServer",
     "SharedCacheStatistics",
     "SharedCachedCollection",
+    "SharedCachedDatabase",
     "SharedCapacityUsage",
     "SharedDatabaseHealth",
     "SharedOwnerSnapshot",
@@ -65,12 +70,17 @@ __all__ = [
 
 
 def __getattr__(name: str) -> object:
-    if name in {"SharedCacheManager", "SharedCachedCollection"}:
+    if name in {
+        "SharedCacheManager",
+        "SharedCachedCollection",
+        "SharedCachedDatabase",
+    }:
         from . import synchronous  # noqa: PLC0415 - The owner does not use worker adapters.
 
         globals().update(
             SharedCacheManager=synchronous.SharedCacheManager,
             SharedCachedCollection=synchronous.SharedCachedCollection,
+            SharedCachedDatabase=synchronous.SharedCachedDatabase,
         )
         return globals()[name]
     raise AttributeError(name)

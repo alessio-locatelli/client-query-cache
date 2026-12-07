@@ -15,7 +15,7 @@ from collections import UserDict
 from dataclasses import FrozenInstanceError, dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, override
+from typing import TYPE_CHECKING, TypedDict, assert_type, override
 from unittest.mock import AsyncMock, Mock
 
 import psutil
@@ -51,8 +51,16 @@ from client_query_cache._types import BsonDict, NonEmptyStr, NonNegativeInt, Pos
 from client_query_cache.asynchronous import (
     SharedCachedCollection as AsyncSharedCachedCollection,
 )
+from client_query_cache.asynchronous import SharedCachedCollection as AsyncView
+from client_query_cache.asynchronous import (
+    SharedCachedDatabase as AsyncDatabaseView,
+)
 from client_query_cache.asynchronous import (
     SharedCacheManager as AsyncSharedCacheManager,
+)
+from client_query_cache.synchronous import SharedCachedCollection as SyncView
+from client_query_cache.synchronous import (
+    SharedCachedDatabase as SyncDatabaseView,
 )
 from tests.polling import wait_until, wait_until_async, wait_until_value_async
 from tests.shared_cache.conftest import local_observation, reason_totals, wait_for
@@ -67,8 +75,6 @@ if TYPE_CHECKING:
     from client_query_cache import SharedOwnerSnapshot
     from client_query_cache._core.find_one_reads import CollationInput
     from client_query_cache._server import SharedCacheConnection
-    from client_query_cache.asynchronous import SharedCachedCollection as AsyncView
-    from client_query_cache.synchronous import SharedCachedCollection as SyncView
     from tests.conftest import DatabaseName, MongoDbUri
 
 pytestmark = pytest.mark.integration
@@ -560,6 +566,21 @@ async def test_default_identity_reads_with_a_hint_use_the_driver(
     assert (
         reason_totals(manager.snapshot())[SharedBypassReason.UNSUPPORTED_OPTIONS] == 1
     )
+
+
+@pytest.mark.parametrize(
+    "server_telemetry", [False], indirect=True, ids=["telemetry-disabled"]
+)
+async def test_bypassed_identity_reads_use_the_driver_without_telemetry(
+    manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
+    seeded_database: DatabaseName,
+) -> None:
+    view = manager[seeded_database]["catalogue"]
+    document = await _read(view, {"_id": 0}, hint="_id_")
+    assert document is not None
+    assert document["_id"] == 0
+    with pytest.raises(CacheConfigurationError, match="enable_telemetry=True"):
+        manager.snapshot()
 
 
 @pytest.fixture
@@ -1560,3 +1581,28 @@ async def test_shared_policy_survives_restart_without_diagnostic_requests(
     await _wait_for_reattachment(manager, view, query, expected, incarnation)
     assert manager.enable_telemetry is server_telemetry
     assert manager._endpoint.config.enable_telemetry is server_telemetry
+
+
+async def test_shared_views_navigate_to_their_shared_manager(
+    manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
+    seeded_database: DatabaseName,
+) -> None:
+    database = assert_type(
+        manager[seeded_database],
+        SyncDatabaseView[BsonDict] | AsyncDatabaseView[BsonDict],
+    )
+    view = assert_type(database["catalogue"], SyncView[BsonDict] | AsyncView[BsonDict])
+    attribute_view = assert_type(
+        database.catalogue, SyncView[BsonDict] | AsyncView[BsonDict]
+    )
+    assert (
+        assert_type(
+            view.database.manager,
+            SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
+        )
+        is manager
+    )
+    assert database.manager is manager
+    assert attribute_view.database is database
+    assert view.database.name == seeded_database
+    assert await _read(view.database["catalogue"], {"_id": 0}) is not None

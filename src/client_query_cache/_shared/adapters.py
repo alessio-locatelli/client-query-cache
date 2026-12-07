@@ -6,7 +6,7 @@ import time
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, override
+from typing import TYPE_CHECKING, Any, Self, override
 
 from pymongo.collation import Collation
 
@@ -18,7 +18,6 @@ from client_query_cache._core.cursor_capture import CursorCapture
 from client_query_cache._core.errors import (
     CacheClosedError,
     require_telemetry,
-    telemetry_disabled,
 )
 from client_query_cache._core.find_one_reads import (
     CollationInput,
@@ -77,11 +76,9 @@ if TYPE_CHECKING:
     from pymongo.asynchronous.client_session import AsyncClientSession
     from pymongo.asynchronous.collection import AsyncCollection
     from pymongo.asynchronous.command_cursor import AsyncCommandCursor
-    from pymongo.asynchronous.database import AsyncDatabase
     from pymongo.client_session import ClientSession
     from pymongo.synchronous.collection import Collection
     from pymongo.synchronous.command_cursor import CommandCursor
-    from pymongo.synchronous.database import Database
 
     from client_query_cache._core.canonical import Canonical
     from client_query_cache._core.collection_metadata import CollectionProbeResult
@@ -96,7 +93,7 @@ if TYPE_CHECKING:
 
     type Shared = SharedCacheManager[Any] | AsyncSharedCacheManager[Any]
     type Cursor = SharedCachedCursor[Any] | AsyncSharedCachedCursor[Any]
-    type View = SharedCachedCollection[Any] | AsyncSharedCachedCollection[Any]
+    type View = SharedCachedCollection[Any, Any] | AsyncSharedCachedCollection[Any, Any]
 
 _STALE = CollectionMetadata(checked_epoch=0, bypass_reason=None, default_collation=None)
 UNPORTABLE_KEY = SharedBypassReason.UNPORTABLE_KEY
@@ -111,8 +108,6 @@ _NEGATIVE_METADATA_TTL_SECONDS: PositiveFloat = 1.0
 
 @dataclass(slots=True)
 class LocalObservation:
-    enable_telemetry: ClassVar[bool] = True
-    max_entries: ClassVar[None] = None
     hits: NonNegativeInt = 0
     misses: NonNegativeInt = 0
     oversized: NonNegativeInt = 0
@@ -140,25 +135,6 @@ class LocalObservation:
             self.oversized,
             reason_counts(recorded),
         )
-
-
-class _DisabledObservation:
-    __slots__ = ()
-    enable_telemetry: ClassVar[bool] = False
-    max_entries: ClassVar[None] = None
-
-    @staticmethod
-    def snapshot() -> SharedCacheStatistics:
-        telemetry_disabled()
-
-    def record_bypass(self, reason: str) -> None:
-        pass
-
-    def record_oversized_bypass(self) -> None:
-        pass
-
-
-_DISABLED_OBSERVATION = _DisabledObservation()
 
 
 class _RemoteCaptureCore:
@@ -292,11 +268,6 @@ def _metadata_probe_token(reply: Message) -> NonNegativeInt:
     if type(token) is not int or token < 0:
         raise ProtocolError("metadata probe token is invalid")
     return token
-
-
-_ELIGIBLE = CollectionMetadata(
-    checked_epoch=0, bypass_reason=None, default_collation=None
-)
 
 
 def _cached_metadata(
@@ -738,13 +709,11 @@ def _default_identity_request(
 
 
 class SharedCachedCursor[DocumentType: Mapping[str, Any]](
-    sync_cursors.CachedCursor[DocumentType]
+    sync_cursors.CursorView[DocumentType, "SharedCachedCollection[DocumentType, Any]"]
 ):
-    _view: SharedCachedCollection[DocumentType]
-
     def __init__(
         self,
-        view: SharedCachedCollection[DocumentType],
+        view: SharedCachedCollection[DocumentType, Any],
         *args: object,
         **kwargs: object,
     ) -> None:
@@ -770,23 +739,15 @@ class SharedCachedCursor[DocumentType: Mapping[str, Any]](
             return
         _apply_find_reply(self, self._shared._endpoint.request(message), shape)
 
-    @override
-    def _clone_base(self, session: Any) -> SharedCachedCursor[DocumentType]:
-        view = self._view
-        assert isinstance(view, SharedCachedCollection)
-        clone = SharedCachedCursor(view, session=session)
-        clone._unsupported = self._unsupported
-        return clone
-
 
 class AsyncSharedCachedCursor[DocumentType: Mapping[str, Any]](
-    async_cursors.CachedCursor[DocumentType]
+    async_cursors.CursorView[
+        DocumentType, "AsyncSharedCachedCollection[DocumentType, Any]"
+    ]
 ):
-    _view: AsyncSharedCachedCollection[DocumentType]
-
     def __init__(
         self,
-        view: AsyncSharedCachedCollection[DocumentType],
+        view: AsyncSharedCachedCollection[DocumentType, Any],
         *args: object,
         **kwargs: object,
     ) -> None:
@@ -812,28 +773,26 @@ class AsyncSharedCachedCursor[DocumentType: Mapping[str, Any]](
             return
         _apply_find_reply(self, await self._shared._endpoint.request(message), shape)
 
-    @override
-    def _clone_base(self, session: Any) -> AsyncSharedCachedCursor[DocumentType]:
-        view = self._view
-        assert isinstance(view, AsyncSharedCachedCollection)
-        clone = AsyncSharedCachedCursor(view, session=session)
-        clone._unsupported = self._unsupported
-        return clone
 
-
-class SharedCachedCollection[DocumentType: Mapping[str, Any]](
-    sync_collection.CachedCollection[DocumentType]
-):
+class SharedCachedCollection[
+    DocumentType: Mapping[str, Any],
+    Parent: SharedCachedDatabase[Any, Any],
+](sync_collection.CollectionView[DocumentType, Parent]):
     __slots__ = ("_default_shape_key", "_shared")
 
     def __init__(
         self,
-        database: SharedCachedDatabase[DocumentType],
+        database: Parent,
         collection: Collection[DocumentType],
     ) -> None:
         super().__init__(database, collection)
-        self._shared: SharedCacheManager[DocumentType] = database.shared
+        self._shared: SharedCacheManager[DocumentType] = database.manager
         self._default_shape_key = _default_shape_key(self)
+
+    def _cache_ineligibility_reason(self) -> BypassReason | str | None:
+        return self._shared._cache_ineligibility_reason(
+            self._namespace(), self._probe_collection
+        )
 
     def _read_namespace[Value](
         self,
@@ -871,20 +830,13 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         _publish_scalar(self, handle, value)
         return value
 
-    @override
-    def __getitem__(self, name: str) -> SharedCachedCollection[DocumentType]:
-        database = self._database
-        assert isinstance(database, SharedCachedDatabase)
-        return type(self)(database, self._collection[name])
-
-    @override
     def find_one(
         self,
         filter: object = None,
         projection: Mapping[str, Any] | Sequence[str] | None = None,
         *,
         collation: CollationInput | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> DocumentType | None:
         self._shared._check_open()
         prepared = _default_identity_request(
@@ -907,11 +859,38 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
                 anchor is not NO_IDENTITY
                 and _shared_collation_reason(collation) is None
             ):
-                return super().find_one(
-                    filter, projection, collation=collation, **kwargs
-                )
+                return self._find_one_anchored(filter, projection, collation, kwargs)
             return self._generic_find_one(filter, projection, collation, kwargs)
         return self.raw.find_one(filter, projection, collation=collation, **kwargs)
+
+    def _find_one_anchored(
+        self,
+        filter_query: object,
+        projection: Mapping[str, Any] | Sequence[str] | None,
+        collation: CollationInput | None,
+        kwargs: Mapping[str, Any],
+    ) -> DocumentType | None:
+        options = dict(kwargs)
+        session = options.pop("session", None)
+        sort = options.pop("sort", None)
+        reason, query, _key, identity, _remainder, read_shape = self._classify_find_one(
+            filter_query,
+            projection,
+            sort,
+            collation,
+            session=session,
+            has_unsupported_options=bool(options),
+        )
+        bypass = reason if reason is not None else self._cache_ineligibility_reason()
+        if bypass is None:
+            return self._find_one_by_id(
+                identity, query, projection, read_shape, sort=sort, collation=collation
+            )
+        if self._shared._observation is not None:
+            self._shared._observation.record_bypass(bypass)
+        return self.raw.find_one(
+            filter_query, projection, collation=collation, **kwargs
+        )
 
     def _generic_find_one(
         self,
@@ -946,12 +925,10 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
             ),
         )
 
-    @override
     def find(self, *args: object, **kwargs: object) -> SharedCachedCursor[DocumentType]:
         self._shared._check_open()
         return SharedCachedCursor(self, *args, **kwargs)
 
-    @override
     def _find_one_by_id(
         self,
         identity: object,
@@ -960,7 +937,7 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         read_shape: object,
         *,
         sort: Sequence[tuple[str, int]] | None,
-        collation: Any,
+        collation: CollationInput | None,
     ) -> DocumentType | None:
         keys = _identity_keys(self, identity, read_shape)
         document = _local_select(self, keys)
@@ -1009,7 +986,6 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
                 )
         return document
 
-    @override
     def aggregate(
         self,
         pipeline: Sequence[Mapping[str, Any]],
@@ -1077,7 +1053,6 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
             self.raw, {"id": 0, "firstBatch": snapshot, "ns": self.raw.full_name}, None
         )
 
-    @override
     def count_documents(
         self,
         filter: Mapping[str, Any],
@@ -1100,7 +1075,6 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
             ),
         )
 
-    @override
     def estimated_document_count(self, **kwargs: object) -> NonNegativeInt:
         reason = self._request_bypass_reason(
             session=None, has_unsupported_options=bool(kwargs)
@@ -1116,7 +1090,6 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
             lambda collection: collection.estimated_document_count(**kwargs),
         )
 
-    @override
     def distinct(
         self,
         key: str,
@@ -1142,19 +1115,25 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         )
 
 
-class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
-    async_collection.CachedCollection[DocumentType]
-):
+class AsyncSharedCachedCollection[
+    DocumentType: Mapping[str, Any],
+    Parent: AsyncSharedCachedDatabase[Any, Any],
+](async_collection.CollectionView[DocumentType, Parent]):
     __slots__ = ("_default_shape_key", "_shared")
 
     def __init__(
         self,
-        database: AsyncSharedCachedDatabase[DocumentType],
+        database: Parent,
         collection: AsyncCollection[DocumentType],
     ) -> None:
         super().__init__(database, collection)
-        self._shared: AsyncSharedCacheManager[DocumentType] = database.shared
+        self._shared: AsyncSharedCacheManager[DocumentType] = database.manager
         self._default_shape_key = _default_shape_key(self)
+
+    async def _cache_ineligibility_reason(self) -> BypassReason | str | None:
+        return await self._shared._cache_ineligibility_reason(
+            self._namespace(), self._probe_collection
+        )
 
     async def _read_namespace[Value](
         self,
@@ -1192,20 +1171,13 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         _publish_scalar(self, handle, value)
         return value
 
-    @override
-    def __getitem__(self, name: str) -> AsyncSharedCachedCollection[DocumentType]:
-        database = self._database
-        assert isinstance(database, AsyncSharedCachedDatabase)
-        return type(self)(database, self._collection[name])
-
-    @override
     async def find_one(
         self,
         filter: object = None,
         projection: Mapping[str, Any] | Sequence[str] | None = None,
         *,
         collation: CollationInput | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> DocumentType | None:
         self._shared._check_open()
         prepared = _default_identity_request(
@@ -1228,12 +1200,43 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
                 anchor is not NO_IDENTITY
                 and _shared_collation_reason(collation) is None
             ):
-                return await super().find_one(
-                    filter, projection, collation=collation, **kwargs
+                return await self._find_one_anchored(
+                    filter, projection, collation, kwargs
                 )
             return await self._generic_find_one(filter, projection, collation, kwargs)
         return await self.raw.find_one(
             filter, projection, collation=collation, **kwargs
+        )
+
+    async def _find_one_anchored(
+        self,
+        filter_query: object,
+        projection: Mapping[str, Any] | Sequence[str] | None,
+        collation: CollationInput | None,
+        kwargs: Mapping[str, Any],
+    ) -> DocumentType | None:
+        options = dict(kwargs)
+        session = options.pop("session", None)
+        sort = options.pop("sort", None)
+        reason, query, _key, identity, _remainder, read_shape = self._classify_find_one(
+            filter_query,
+            projection,
+            sort,
+            collation,
+            session=session,
+            has_unsupported_options=bool(options),
+        )
+        bypass = (
+            reason if reason is not None else await self._cache_ineligibility_reason()
+        )
+        if bypass is None:
+            return await self._find_one_by_id(
+                identity, query, projection, read_shape, sort=sort, collation=collation
+            )
+        if self._shared._observation is not None:
+            self._shared._observation.record_bypass(bypass)
+        return await self.raw.find_one(
+            filter_query, projection, collation=collation, **kwargs
         )
 
     async def _generic_find_one(
@@ -1269,14 +1272,12 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
             ),
         )
 
-    @override
     def find(
         self, *args: object, **kwargs: object
     ) -> AsyncSharedCachedCursor[DocumentType]:
         self._shared._check_open()
         return AsyncSharedCachedCursor(self, *args, **kwargs)
 
-    @override
     async def _find_one_by_id(
         self,
         identity: object,
@@ -1285,7 +1286,7 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         read_shape: object,
         *,
         sort: Sequence[tuple[str, int]] | None,
-        collation: Any,
+        collation: CollationInput | None,
     ) -> DocumentType | None:
         keys = _identity_keys(self, identity, read_shape)
         document = _local_select(self, keys)
@@ -1336,7 +1337,6 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
                 )
         return document
 
-    @override
     async def aggregate(
         self,
         pipeline: Sequence[Mapping[str, Any]],
@@ -1406,7 +1406,6 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
             self.raw, {"id": 0, "firstBatch": snapshot, "ns": self.raw.full_name}, None
         )
 
-    @override
     async def count_documents(
         self,
         filter: Mapping[str, Any],
@@ -1429,7 +1428,6 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
             ),
         )
 
-    @override
     async def estimated_document_count(self, **kwargs: object) -> NonNegativeInt:
         reason = self._request_bypass_reason(
             session=None, has_unsupported_options=bool(kwargs)
@@ -1445,7 +1443,6 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
             lambda collection: collection.estimated_document_count(**kwargs),
         )
 
-    @override
     async def distinct(
         self,
         key: str,
@@ -1471,44 +1468,27 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         )
 
 
-class SharedCachedDatabase[DocumentType: Mapping[str, Any]](
-    sync_database.CachedDatabase[DocumentType]
-):
-    __slots__ = ("shared",)
+class SharedCachedDatabase[
+    DocumentType: Mapping[str, Any],
+    Manager: SharedCacheManager[Any],
+](sync_database.DatabaseView[DocumentType, Manager]):
+    __slots__ = ()
 
-    def __init__(
-        self,
-        manager: SharedCacheManager[DocumentType],
-        database: Database[DocumentType],
-    ) -> None:
-        super().__init__(manager, database)  # type: ignore[arg-type]
-        self.shared = manager
-
-    @override
-    def __getitem__(self, name: str) -> SharedCachedCollection[DocumentType]:
-        return self.shared.get_cached_collection(self._database[name])
+    def __getitem__(self, name: str) -> SharedCachedCollection[DocumentType, Self]:
+        return SharedCachedCollection(self, self._database[name])
 
 
-class AsyncSharedCachedDatabase[DocumentType: Mapping[str, Any]](
-    async_database.CachedDatabase[DocumentType]
-):
-    __slots__ = ("shared",)
+class AsyncSharedCachedDatabase[
+    DocumentType: Mapping[str, Any],
+    Manager: AsyncSharedCacheManager[Any],
+](async_database.DatabaseView[DocumentType, Manager]):
+    __slots__ = ()
 
-    def __init__(
-        self,
-        manager: AsyncSharedCacheManager[DocumentType],
-        database: AsyncDatabase[DocumentType],
-    ) -> None:
-        super().__init__(manager, database)  # type: ignore[arg-type]
-        self.shared = manager
-
-    @override
-    def __getitem__(self, name: str) -> AsyncSharedCachedCollection[DocumentType]:
-        return self.shared.get_cached_collection(self._database[name])
+    def __getitem__(self, name: str) -> AsyncSharedCachedCollection[DocumentType, Self]:
+        return AsyncSharedCachedCollection(self, self._database[name])
 
 
 class SharedCacheManager[DocumentType: Mapping[str, Any]]:
-    _invalidation: ClassVar[None] = None
     __slots__ = (
         "_client",
         "_closed",
@@ -1573,10 +1553,6 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
     def client(self) -> MongoClient[DocumentType]:
         return self._client
 
-    @property
-    def _cache(self) -> LocalObservation | _DisabledObservation:
-        return _DISABLED_OBSERVATION if self._observation is None else self._observation
-
     def _reattach_local(self, local: LocalIndex | None) -> None:
         if not self._reattaching.acquire(blocking=False):
             return
@@ -1596,14 +1572,6 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
             self._reattaching.release()
         if local is not None:
             local.close()
-
-    def _cache_eligibility(
-        self,
-        namespace: NamespaceId,
-        probe: Callable[[], CollectionProbeResult | None],
-    ) -> BypassReason | str | CollectionMetadata:
-        reason = self._cache_ineligibility_reason(namespace, probe)
-        return _ELIGIBLE if reason is None else reason
 
     def _cache_ineligibility_reason(
         self,
@@ -1700,12 +1668,12 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
         metadata = _cached_metadata(self._metadata, namespace)
         return None if metadata is None else metadata.default_collation
 
-    def __getitem__(self, name: str) -> SharedCachedDatabase[DocumentType]:
+    def __getitem__(self, name: str) -> SharedCachedDatabase[DocumentType, Self]:
         return SharedCachedDatabase(self, self._client[name])
 
     def get_cached_collection(
         self, collection: Collection[DocumentType]
-    ) -> SharedCachedCollection[DocumentType]:
+    ) -> SharedCachedCollection[DocumentType, SharedCachedDatabase[DocumentType, Self]]:
         if collection.database.client is not self._client:
             message = "collection belongs to a different client"
             raise ValueError(message)
@@ -1724,7 +1692,6 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
 
 
 class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
-    _invalidation: ClassVar[None] = None
     __slots__ = (
         "_client",
         "_closed",
@@ -1789,10 +1756,6 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
     def client(self) -> AsyncMongoClient[DocumentType]:
         return self._client
 
-    @property
-    def _cache(self) -> LocalObservation | _DisabledObservation:
-        return _DISABLED_OBSERVATION if self._observation is None else self._observation
-
     async def _reattach_local(self, local: AsyncLocalIndex | None) -> None:
         if self._reattaching.locked():
             return
@@ -1810,14 +1773,6 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
             _reattached(self)
         if local is not None:
             await local.close()
-
-    async def _cache_eligibility(
-        self,
-        namespace: NamespaceId,
-        probe: Callable[[], Awaitable[CollectionProbeResult | None]],
-    ) -> BypassReason | str | CollectionMetadata:
-        reason = await self._cache_ineligibility_reason(namespace, probe)
-        return _ELIGIBLE if reason is None else reason
 
     async def _cache_ineligibility_reason(
         self,
@@ -1914,12 +1869,14 @@ class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
         metadata = _cached_metadata(self._metadata, namespace)
         return None if metadata is None else metadata.default_collation
 
-    def __getitem__(self, name: str) -> AsyncSharedCachedDatabase[DocumentType]:
+    def __getitem__(self, name: str) -> AsyncSharedCachedDatabase[DocumentType, Self]:
         return AsyncSharedCachedDatabase(self, self._client[name])
 
     def get_cached_collection(
         self, collection: AsyncCollection[DocumentType]
-    ) -> AsyncSharedCachedCollection[DocumentType]:
+    ) -> AsyncSharedCachedCollection[
+        DocumentType, AsyncSharedCachedDatabase[DocumentType, Self]
+    ]:
         if collection.database.client is not self._client:
             message = "collection belongs to a different client"
             raise ValueError(message)

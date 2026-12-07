@@ -508,23 +508,6 @@ def test_disabled_registration_creates_no_instruments(disabled_source: Source) -
     assert meter.mock_calls == []
 
 
-@pytest.mark.parametrize(
-    "disabled_source", ["shared-sync", "shared-async"], indirect=True
-)
-def test_disabled_shared_advanced_recording_preserves_the_core_interface(
-    disabled_source: Source,
-) -> None:
-    assert isinstance(disabled_source, (SharedCacheManager, AsyncSharedCacheManager))
-    core = disabled_source._cache
-    assert core.max_entries is None
-    assert core.enable_telemetry is False
-    core.record_bypass(SharedBypassReason.SESSION)
-    core.record_oversized_bypass()
-    assert disabled_source._observation is None
-    with pytest.raises(CacheConfigurationError, match="enable_telemetry=True"):
-        core.snapshot()
-
-
 @pytest.fixture(params=[False, True], ids=["open", "closed"])
 async def inspected_shared_source(
     disabled_source: Source, request: pytest.FixtureRequest

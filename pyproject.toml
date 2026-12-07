@@ -259,6 +259,7 @@ ignore = [
 
 # Collection adapters preserve PyMongo's filter keyword.
 "src/client_query_cache/*/_collection.py" = ["builtin-argument-shadowing"]
+"src/client_query_cache/_shared/adapters.py" = ["builtin-argument-shadowing"]
 # Research programs are standalone scripts rather than importable packages.
 "development/research/*" = ["implicit-namespace-package"]
 # The default is enabled by ALL. We override it because these experiments

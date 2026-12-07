@@ -5,7 +5,7 @@ import multiprocessing
 import time
 from collections.abc import Awaitable
 from contextlib import AsyncExitStack, asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from bson.codec_options import CodecOptions, TypeRegistry
@@ -53,7 +53,7 @@ _LIMIT = 8
 async def _attached_view(
     uri: str, attachment: AttachmentConfig, database: str, model: str
 ) -> AsyncGenerator[
-    SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict]
+    SharedCachedCollection[BsonDict, Any] | AsyncSharedCachedCollection[BsonDict, Any]
 ]:
     async with AsyncExitStack() as stack:
         if model == "sync":
@@ -90,7 +90,9 @@ async def sorted_view(
     mongodb_uri: MongoDbUri,
 ) -> AsyncIterator[
     tuple[
-        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict], Owner
+        SharedCachedCollection[BsonDict, Any]
+        | AsyncSharedCachedCollection[BsonDict, Any],
+        Owner,
     ]
 ]:
     owner = start_owner(shared_index=_INDEX)
@@ -184,7 +186,9 @@ def spawn_sorted_reader(
 @pytest.mark.parametrize("reader_model", ["sync", "async"])
 async def test_a_separate_worker_reads_a_published_sorted_result_without_rpc(
     sorted_view: tuple[
-        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict], Owner
+        SharedCachedCollection[BsonDict, Any]
+        | AsyncSharedCachedCollection[BsonDict, Any],
+        Owner,
     ],
     spawn_sorted_reader: Callable[[Owner, str, str], Connection],
     reader_model: str,
@@ -207,7 +211,9 @@ async def test_a_separate_worker_reads_a_published_sorted_result_without_rpc(
 )
 async def test_sorted_hits_are_local_isolated_and_invalidated(
     sorted_view: tuple[
-        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict], Owner
+        SharedCachedCollection[BsonDict, Any]
+        | AsyncSharedCachedCollection[BsonDict, Any],
+        Owner,
     ],
     query: BsonDict,
     writer: MongoClient[BsonDict],
@@ -245,7 +251,9 @@ async def test_sorted_hits_are_local_isolated_and_invalidated(
 )
 async def test_interrupted_sorted_capture_is_never_published(
     sorted_view: tuple[
-        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict], Owner
+        SharedCachedCollection[BsonDict, Any]
+        | AsyncSharedCachedCollection[BsonDict, Any],
+        Owner,
     ],
     writer: MongoClient[BsonDict],
     interruption: str,
@@ -270,7 +278,9 @@ async def test_interrupted_sorted_capture_is_never_published(
 @pytest.mark.integration
 async def test_unportable_bounded_find_preserves_native_results(
     sorted_view: tuple[
-        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict], Owner
+        SharedCachedCollection[BsonDict, Any]
+        | AsyncSharedCachedCollection[BsonDict, Any],
+        Owner,
     ],
 ) -> None:
     view, owner = sorted_view
@@ -278,7 +288,8 @@ async def test_unportable_bounded_find_preserves_native_results(
         type_registry=TypeRegistry([Decimal128ToDecimalDecoder()])
     )
     custom_view: (
-        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict]
+        SharedCachedCollection[BsonDict, Any]
+        | AsyncSharedCachedCollection[BsonDict, Any]
     )
     if isinstance(view, SharedCachedCollection):
         custom_view = view._shared.get_cached_collection(

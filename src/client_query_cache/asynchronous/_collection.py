@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 from pymongo import ReadPreference
 from pymongo.asynchronous.collection import AsyncCollection
@@ -77,7 +77,7 @@ if TYPE_CHECKING:
     from client_query_cache._core.collection_metadata import CollectionProbeResult
     from client_query_cache._core.keys import AliasKey
     from client_query_cache._core.unique_keys import UniqueKeyDefinition
-    from client_query_cache.asynchronous._database import CachedDatabase
+    from client_query_cache.asynchronous._database import CachedDatabase, DatabaseView
 
 _FORCED_READ_CONCERN = ReadConcern("majority")
 _COLLECTION_ATTRIBUTE_NAMES = declared_attribute_names(AsyncCollection)
@@ -87,34 +87,26 @@ logger = logging.getLogger("client_query_cache.asynchronous.collection")
 type _CollationIn = Collation | Mapping[str, Any]
 
 
-class CachedCollection[DocumentType: Mapping[str, Any]]:
+class CollectionView[
+    DocumentType: Mapping[str, Any],
+    Parent: DatabaseView[Any, Any],
+]:
     __slots__ = (
-        "_cache",
         "_codec_identity",
         "_collection",
-        "_count_limit_enabled",
         "_database",
         "_find_one_default_shape",
         "_forced_collection",
         "_forced_database",
         "_namespace_id",
-        "_selective_policy",
     )
 
     def __init__(
-        self,
-        database: CachedDatabase[DocumentType],
-        collection: AsyncCollection[DocumentType],
+        self, database: Parent, collection: AsyncCollection[DocumentType]
     ) -> None:
         self._database = database
-        self._cache = database.manager._cache  # noqa: SLF001 - Manager owns the cache core.
-        self._count_limit_enabled = self._cache.max_entries is not None
         self._collection = collection
         self._namespace_id = NamespaceId(database.name, collection.name)
-        self._selective_policy = collection_policy(
-            database.manager._invalidation,  # noqa: SLF001 - Manager owns immutable policies.
-            self._namespace_id,
-        )
         self._codec_identity = codec_identity_key(collection.codec_options)
         default_shape = find_one_read_shape(None, None, None, self._codec_identity)
         try:
@@ -125,7 +117,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
         self._forced_database: AsyncDatabase[DocumentType] | None = None
 
     @property
-    def database(self) -> CachedDatabase[DocumentType]:
+    def database(self) -> Parent:
         return self._database
 
     @property
@@ -136,29 +128,54 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
     def raw(self) -> AsyncCollection[DocumentType]:
         return self._collection
 
-    def __getitem__(self, name: str) -> CachedCollection[DocumentType]:
-        return CachedCollection(self._database, self._collection[name])
+    def __getitem__(self, name: str) -> Self:
+        return type(self)(self._database, self._collection[name])
 
-    def __getattr__(self, name: str) -> CachedCollection[DocumentType]:
+    def __getattr__(self, name: str) -> Self:
         ensure_subcollection_name(self, name, _COLLECTION_ATTRIBUTE_NAMES)
         return self[name]
 
-    async def find_one(
+    def _namespace(self) -> NamespaceId:
+        return self._namespace_id
+
+    def _request_bypass_reason(
+        self, *, session: AsyncClientSession | None, has_unsupported_options: bool
+    ) -> BypassReason | None:
+        return request_bypass_reason(
+            session,
+            self._collection.read_preference,
+            self._collection.read_concern.level,
+            has_unsupported_options=has_unsupported_options,
+            bound_session=getattr(
+                self._collection.database.client, "_get_bound_session", None
+            ),
+        )
+
+    def _classify_find_one(
         self,
-        filter: object = None,
-        projection: Mapping[str, Any] | Sequence[str] | None = None,
+        filter: object,
+        projection: Mapping[str, Any] | Sequence[str] | None,
+        sort: Sequence[tuple[str, int]] | None,
+        collation: _CollationIn | None,
         *,
-        sort: Sequence[tuple[str, int]] | None = None,
-        collation: _CollationIn | None = None,
-        session: AsyncClientSession | None = None,
-        **kwargs: object,
-    ) -> DocumentType | None:
+        session: AsyncClientSession | None,
+        has_unsupported_options: bool,
+    ) -> tuple[
+        BypassReason | None,
+        Mapping[str, Any],
+        object,
+        object,
+        Mapping[str, Any],
+        object,
+    ]:
         filter_query = normalize_find_one_filter(filter)
         reason = self._request_bypass_reason(
-            session=session, has_unsupported_options=bool(kwargs)
+            session=session, has_unsupported_options=has_unsupported_options
         ) or find_one_bypass_reason(filter_query, projection, sort, collation)
-        codec_options = self._collection.codec_options
         filter_key: object = filter_query
+        identity: object = NO_IDENTITY
+        remainder: Mapping[str, Any] = filter_query
+        read_shape: object = None
         if reason is None:
             identity, remainder = extract_id_anchor(filter)
             explicit_collation = effective_find_one_collation(collation, None)
@@ -183,6 +200,80 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
                     reason = BypassReason.UNCANONICALIZABLE_KEY
             except UnsupportedCacheRequestError:
                 reason = BypassReason.UNCANONICALIZABLE_KEY
+        return reason, filter_query, filter_key, identity, remainder, read_shape
+
+    def _forced_collection_handle(self) -> AsyncCollection[DocumentType]:
+        if self._forced_collection is None:
+            self._forced_collection = self._collection.with_options(
+                read_preference=ReadPreference.PRIMARY,
+                read_concern=_FORCED_READ_CONCERN,
+            )
+        return self._forced_collection
+
+    def _forced_database_handle(self) -> AsyncDatabase[DocumentType]:
+        if self._forced_database is None:
+            self._forced_database = self._database.raw.with_options(
+                read_preference=ReadPreference.PRIMARY,
+                read_concern=_FORCED_READ_CONCERN,
+            )
+        return self._forced_database
+
+    async def _probe_collection(self) -> CollectionProbeResult | None:
+        try:
+            cursor = await self._forced_database_handle().list_collections(
+                filter={"name": self.name}
+            )
+            entries = await cursor.to_list(length=1)
+        except PyMongoError:
+            logger.warning(
+                "collection-type probe failed; this read bypasses the cache",
+                extra={"database": self._database.name, "collection": self.name},
+                exc_info=True,
+            )
+            return None
+        entry = entries[0] if entries else None
+        return interpret_list_collections_entry(entry)
+
+
+class CachedCollection[DocumentType: Mapping[str, Any]](
+    CollectionView[DocumentType, "CachedDatabase[DocumentType]"]
+):
+    __slots__ = ("_cache", "_count_limit_enabled", "_selective_policy")
+
+    def __init__(
+        self,
+        database: CachedDatabase[DocumentType],
+        collection: AsyncCollection[DocumentType],
+    ) -> None:
+        super().__init__(database, collection)
+        self._cache = database.manager._cache  # noqa: SLF001 - Manager owns the cache core.
+        self._count_limit_enabled = self._cache.max_entries is not None
+        self._selective_policy = collection_policy(
+            database.manager._invalidation,  # noqa: SLF001 - Manager owns immutable policies.
+            self._namespace_id,
+        )
+
+    async def find_one(
+        self,
+        filter: object = None,
+        projection: Mapping[str, Any] | Sequence[str] | None = None,
+        *,
+        sort: Sequence[tuple[str, int]] | None = None,
+        collation: _CollationIn | None = None,
+        session: AsyncClientSession | None = None,
+        **kwargs: object,
+    ) -> DocumentType | None:
+        reason, filter_query, filter_key, identity, remainder, read_shape = (
+            self._classify_find_one(
+                filter,
+                projection,
+                sort,
+                collation,
+                session=session,
+                has_unsupported_options=bool(kwargs),
+            )
+        )
+        codec_options = self._collection.codec_options
         eligibility = await self._cache_eligibility() if reason is None else reason
         if not isinstance(eligibility, CollectionMetadata):
             if self._database.manager.enable_telemetry:
@@ -703,40 +794,8 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
             cache.discard_namespace_entry(capture, discriminator)
         return document
 
-    def _namespace(self) -> NamespaceId:
-        return self._namespace_id
-
-    def _request_bypass_reason(
-        self, *, session: AsyncClientSession | None, has_unsupported_options: bool
-    ) -> BypassReason | None:
-        return request_bypass_reason(
-            session,
-            self._collection.read_preference,
-            self._collection.read_concern.level,
-            has_unsupported_options=has_unsupported_options,
-            bound_session=getattr(
-                self._collection.database.client, "_get_bound_session", None
-            ),
-        )
-
     def _record_bypass(self, reason: BypassReason) -> None:
         self._cache.record_bypass(reason)
-
-    def _forced_collection_handle(self) -> AsyncCollection[DocumentType]:
-        if self._forced_collection is None:
-            self._forced_collection = self._collection.with_options(
-                read_preference=ReadPreference.PRIMARY,
-                read_concern=_FORCED_READ_CONCERN,
-            )
-        return self._forced_collection
-
-    def _forced_database_handle(self) -> AsyncDatabase[DocumentType]:
-        if self._forced_database is None:
-            self._forced_database = self._database.raw.with_options(
-                read_preference=ReadPreference.PRIMARY,
-                read_concern=_FORCED_READ_CONCERN,
-            )
-        return self._forced_database
 
     async def _cache_eligibility(self) -> BypassReason | CollectionMetadata:
         return await self._database.manager._cache_eligibility(  # noqa: SLF001 - Manager owns namespace cache eligibility.
@@ -747,22 +806,6 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
         return await self._database.manager._cache_ineligibility_reason(  # noqa: SLF001 - Manager owns namespace cache eligibility.
             self._namespace(), self._probe_collection
         )
-
-    async def _probe_collection(self) -> CollectionProbeResult | None:
-        try:
-            cursor = await self._forced_database_handle().list_collections(
-                filter={"name": self.name}
-            )
-            entries = await cursor.to_list(length=1)
-        except PyMongoError:
-            logger.warning(
-                "collection-type probe failed; this read bypasses the cache",
-                extra={"database": self._database.name, "collection": self.name},
-                exc_info=True,
-            )
-            return None
-        entry = entries[0] if entries else None
-        return interpret_list_collections_entry(entry)
 
     async def _list_indexes_probe(self) -> Sequence[Mapping[str, Any]] | None:
         try:

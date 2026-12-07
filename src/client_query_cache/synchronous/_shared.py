@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 
 class SharedCachedCollection[DocumentType: Mapping[str, Any]](
-    _SharedCachedCollection[DocumentType]
+    _SharedCachedCollection[DocumentType, "SharedCachedDatabase[DocumentType]"]
 ):
     __slots__ = ()
 
@@ -84,11 +84,11 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]](
 
 
 class SharedCachedDatabase[DocumentType: Mapping[str, Any]](
-    _SharedCachedDatabase[DocumentType]
+    _SharedCachedDatabase[DocumentType, SharedCacheManager[DocumentType]]
 ):
     __slots__ = ()
 
     @override
     def __getitem__(self, name: str) -> SharedCachedCollection[DocumentType]:
-        assert isinstance(self.shared, SharedCacheManager)
-        return self.shared.get_cached_collection(self._database[name])
+        self._manager._check_open()
+        return SharedCachedCollection(self, self._database[name])
