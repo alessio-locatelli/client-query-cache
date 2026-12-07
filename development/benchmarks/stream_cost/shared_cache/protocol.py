@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-type PathKind = Literal["direct", "independent", "shared", "shared-index"]
+type PathKind = Literal["direct", "independent", "shared-index"]
 type Model = Literal["sync", "async", "mixed"]
 type Workload = Literal["hot", "active", "cold"]
 type Loop = Literal["open", "closed"]
@@ -49,8 +49,7 @@ FAULT_CASES = (
     "torn-read-stress",
     "reattachment-after-restart",
 )
-_V4_PATHS: tuple[PathKind, ...] = ("direct", "independent", "shared")
-_PATHS: frozenset[str] = frozenset((*_V4_PATHS, "shared-index"))
+_PATHS: frozenset[str] = frozenset(("direct", "independent", "shared-index"))
 _V4_MODELS: tuple[Model, ...] = ("sync", "async")
 _MODELS: frozenset[str] = frozenset(("sync", "async", "mixed"))
 _KEY_ASSIGNMENTS: frozenset[str] = frozenset(("partitioned", "shared"))
@@ -170,9 +169,15 @@ class Registration:
         if self.key_assignment not in _KEY_ASSIGNMENTS:
             message = "key_assignment must be partitioned or shared"
             raise BenchmarkConfigurationError(message)
+        if "paths" not in self.raw:
+            message = (
+                "registration lists no paths; protocol v4 compared the removed "
+                "socket-owner path"
+            )
+            raise BenchmarkConfigurationError(message)
         paths = self.paths
         if not paths or not set(paths) <= _PATHS:
-            message = "paths must list direct, independent, shared or shared-index"
+            message = "paths must list direct, independent or shared-index"
             raise BenchmarkConfigurationError(message)
         if len(set(paths)) != len(paths):
             message = "paths must not repeat a path"
@@ -202,11 +207,7 @@ class Registration:
 
     @property
     def paths(self) -> tuple[PathKind, ...]:
-        try:
-            paths = self.raw["paths"]
-        except KeyError:
-            return _V4_PATHS
-        return tuple(cast("list[PathKind]", paths))
+        return tuple(cast("list[PathKind]", self.raw["paths"]))
 
     @property
     def candidates(self) -> tuple[PathKind, ...]:
@@ -240,15 +241,8 @@ class Registration:
         return TransportLimits(**cast("dict[str, float]", self.section("transport")))  # type: ignore[arg-type]
 
     def shared_index(self) -> SharedIndexLimits:
-        parameters = dict(self.section("shared_index"))
-        local_miss_admission = parameters.pop("local_miss_admission", False)
-        assert isinstance(local_miss_admission, bool)
-        native_admission_queue = parameters.pop("native_admission_queue", False)
-        assert isinstance(native_admission_queue, bool)
         return SharedIndexLimits(
-            **cast("dict[str, PositiveInt]", parameters),
-            local_miss_admission=local_miss_admission,
-            native_admission_queue=native_admission_queue,
+            **cast("dict[str, PositiveInt]", self.section("shared_index"))
         )
 
     def rate(self, family: str) -> PositiveFloat:

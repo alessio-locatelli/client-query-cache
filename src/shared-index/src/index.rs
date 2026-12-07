@@ -6,7 +6,7 @@ use crate::memory::{WORD_BYTES, Words};
 use crate::sync::{AtomicU64, Ordering, fence};
 
 const MAGIC: u64 = u64::from_le_bytes(*b"cqcsidx3");
-const LAYOUT_VERSION: u64 = 4;
+const LAYOUT_VERSION: u64 = 5;
 
 const H_MAGIC: usize = 0;
 const H_VERSION: usize = 1;
@@ -16,8 +16,7 @@ const H_ARENA_WORDS: usize = 4;
 const H_DATABASES: usize = 5;
 const H_NAMESPACES: usize = 6;
 const H_EXPIRY_NS: usize = 7;
-const H_CAPTURE_ENABLED: usize = 8;
-const HEADER_WORDS: usize = 9;
+const HEADER_WORDS: usize = 8;
 
 const D_AVAILABLE: usize = 0;
 const D_PROGRESS_NS: usize = 1;
@@ -349,20 +348,12 @@ impl<M: Words> Index<M> {
             .is_some()
     }
 
-    pub(crate) fn enable_capture(&self, enabled: bool) {
-        self.word(H_CAPTURE_ENABLED)
-            .store(u64::from(enabled), Ordering::Release);
-    }
-
     pub(crate) fn capture(
         &self,
         incarnation: u64,
         query: &Query<'_>,
         now_ns: u64,
     ) -> Option<(u64, u64, u64)> {
-        if self.word(H_CAPTURE_ENABLED).load(Ordering::Acquire) == 0 {
-            return None;
-        }
         let mutation = self
             .namespace_word(query.namespace, N_MUTATION)?
             .load(Ordering::Acquire);
@@ -1147,7 +1138,6 @@ mod models {
         for availability in [false, true] {
             model(move || {
                 let (index, _) = fixture();
-                index.enable_capture(true);
                 let token = index.capture(1, &query(b"uncached"), 1).unwrap();
                 let changed = index.clone();
                 let writer = loom::thread::spawn(move || {
@@ -1173,7 +1163,6 @@ mod models {
         model(|| {
             let (index, _) = fixture();
             index.word(H_EXPIRY_NS).store(1, Ordering::Release);
-            index.enable_capture(true);
             let token = index.capture(1, &query(b"uncached"), 1).unwrap();
             let resumed = index.clone();
             let writer = loom::thread::spawn(move || {

@@ -27,11 +27,10 @@ class OwnerIndex:
     def reader_descriptor(self) -> int: ...
     def published(self) -> int: ...
     def set_progress(self, database: int, monotonic_ns: int) -> None: ...
-    def enable_capture(self, enabled: bool) -> None: ...
     def session_ring(
         self,
         tokens: PositiveInt,
-        admission_bytes: NonNegativeInt = 0,
+        admission_bytes: PositiveInt,
         enable_telemetry: bool = False,
     ) -> SessionRing: ...
 
@@ -56,8 +55,6 @@ class ReaderIndex:
     def incarnation(self) -> int: ...
     @property
     def detached(self) -> bool: ...
-    @property
-    def admissions_enabled(self) -> bool: ...
     def lookup(
         self, database: int, namespace: int, epoch: int, identity: bytes, shape: bytes
     ) -> bytes | None: ...
@@ -157,7 +154,7 @@ class SharedOwnerCore(LocalCacheCore):
     def __init__(
         self,
         config: CacheConfig,
-        index: OwnerIndex | None,
+        index: OwnerIndex,
         databases: list[str],
         namespaces: PositiveInt,
         probe_ttl_seconds: PositiveFloat,

@@ -14,7 +14,6 @@ from hypothesis.stateful import (
     run_state_machine_as_test,
 )
 
-from client_query_cache._shared.shared_index import SharedIndexLimits
 from client_query_cache._shared_index import OwnerIndex, ReaderIndex, SessionRing
 from client_query_cache._types import NonNegativeInt, PositiveInt
 
@@ -64,13 +63,7 @@ def producers() -> Iterator[ThreadPoolExecutor]:
         yield executor
 
 
-def test_native_queues_require_local_capture() -> None:
-    with pytest.raises(ValueError, match="require local miss capture"):
-        SharedIndexLimits(4, 4_096, 1, 4, native_admission_queue=True)
-
-
 def test_detached_readers_cannot_post_admissions(queue: Queue) -> None:
-    assert queue.reader.admissions_enabled
     assert queue.reader.enqueue_admission(b"before detachment")
     queue.reader.detach()
     assert not queue.reader.enqueue_admission(b"after detachment")

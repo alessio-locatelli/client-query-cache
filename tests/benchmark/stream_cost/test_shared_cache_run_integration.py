@@ -40,9 +40,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 _CONFIG = Path(
-    "development/benchmarks/stream_cost/shared_cache/fixtures/v4/config.json"
-)
-_V5_CONFIG = Path(
     "development/benchmarks/stream_cost/shared_cache/fixtures/v5/config.json"
 )
 _CONCURRENT_CONFIG = Path(
@@ -150,7 +147,7 @@ def _assert_smoke_window(record: JsonDict, cell: Cell) -> None:
     worker_streams = int(path == "independent")
     assert streams == cell.workers * worker_streams
     assert [worker["streams"] for worker in workers] == [worker_streams] * cell.workers
-    if path in {"shared", "shared-index"}:
+    if path == "shared-index":
         owner = cast("JsonDict", record["owner"])
         assert cast("NonNegativeFloat", owner["cpu_seconds"]) >= 0
         assert cast("NonNegativeFloat", memory["steady_owner_pss_bytes"]) > 0
@@ -256,7 +253,11 @@ class _Failure:
         ),
         pytest.param(
             _Failure(
-                "hot", "shared", "seed_catalogue", _delete_first_document, "disappeared"
+                "hot",
+                "shared-index",
+                "seed_catalogue",
+                _delete_first_document,
+                "disappeared",
             ),
             id="shared-worker-failure",
         ),
@@ -272,7 +273,11 @@ class _Failure:
         ),
         pytest.param(
             _Failure(
-                "active", "shared", "_workload", _more_invalidations, "drain incomplete"
+                "active",
+                "shared-index",
+                "_workload",
+                _more_invalidations,
+                "drain incomplete",
             ),
             id="shared-lag-capture",
         ),
@@ -283,7 +288,9 @@ class _Failure:
             id="independent-working-set",
         ),
         pytest.param(
-            _Failure("hot", "shared", "_workload", _more_entries, "not fully admitted"),
+            _Failure(
+                "hot", "shared-index", "_workload", _more_entries, "not fully admitted"
+            ),
             id="shared-working-set",
         ),
     ],
@@ -310,7 +317,7 @@ def test_an_undersized_shared_index_fails_the_window(
 ) -> None:
     registration = Registration.load(
         _smoke_config(
-            _V5_CONFIG,
+            _CONFIG,
             tmp_path / "undersized.json",
             shared_index={
                 "slots": 16,
@@ -399,21 +406,12 @@ def _shared_replica(replica: IsolatedReplicaSet) -> Generator[IsolatedReplicaSet
 
 
 @pytest.mark.timeout(300)
-@pytest.mark.parametrize(
-    ("source", "candidate"),
-    [
-        pytest.param(_CONFIG, "shared", id="v4"),
-        pytest.param(_V5_CONFIG, "shared-index", id="v5"),
-    ],
-)
 def test_smoke_command_records_every_cell(
     replica: IsolatedReplicaSet,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    source: Path,
-    candidate: str,
 ) -> None:
-    config = _smoke_config(source, tmp_path / "config.json")
+    config = _smoke_config(_CONFIG, tmp_path / "config.json")
     monkeypatch.setattr(
         run, "IsolatedReplicaSet", lambda _limits: _shared_replica(replica)
     )
@@ -438,7 +436,7 @@ def test_smoke_command_records_every_cell(
     assert {(record["workload"], record["path"]) for record in records} == {
         (workload, path)
         for workload in ("hot", "active", "cold")
-        for path in ("direct", "independent", candidate)
+        for path in ("direct", "independent", "shared-index")
     }
     for record, cell in zip(records, smoke_cells(registration), strict=True):
         _assert_smoke_window(record, cell)
@@ -597,7 +595,7 @@ def test_calibration_and_freeze_commands(
                 id=f"find16-{model}-{path}",
             )
             for model in ("sync", "async")
-            for path in ("direct", "independent", "shared")
+            for path in ("direct", "independent", "shared-index")
         ),
         pytest.param("cold", "direct", {"model": "sync"}, id="cold-sync"),
         *(

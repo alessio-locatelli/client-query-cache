@@ -13,6 +13,7 @@ from client_query_cache._server import SharedCacheConfig
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._shared_index import SharedOwnerCore
 from client_query_cache._types import NonEmptyStr
+from tests.shared_owner_helpers import shared_owner_core
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -63,7 +64,7 @@ def disabled_core(
     if request.param == "native":
         core: Core = CacheCore(config)
     else:
-        core = SharedOwnerCore(config, None, ["test_db"], 4, 30.0)
+        core = shared_owner_core(config, ["test_db"], 4)
     yield core
     core.close()
 
@@ -137,7 +138,7 @@ def test_default_reads_enforce_limits_and_invalidate_without_collectors(
 def unmeasured_owner_history(
     request: pytest.FixtureRequest,
 ) -> Iterator[SharedOwnerCore]:
-    core = SharedOwnerCore(CacheConfig(), None, ["db"], 1, 30.0)
+    core = shared_owner_core(CacheConfig(), ["db"], 1)
     if request.param:
         core.close()
     yield core

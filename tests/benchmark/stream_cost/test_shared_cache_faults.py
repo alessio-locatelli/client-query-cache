@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, Mock
@@ -45,7 +45,6 @@ from development.benchmarks.stream_cost.shared_cache.safety import (
 if TYPE_CHECKING:
     from client_query_cache._shared.coordinator import Message
     from client_query_cache._types import BsonDict
-    from development.benchmarks.stream_cost.shared_cache.protocol import PathKind
 
 pytestmark = pytest.mark.unit
 _CONFIG = Path(
@@ -91,12 +90,9 @@ def test_fault_plan(registration: Registration) -> None:
     assert all(cell.sync_workers() == 2 and cell.workers == 4 for cell in cells)
 
 
-@pytest.mark.parametrize("version", [4, 5], ids=["v4", "v5"])
-def test_frozen_fault_lists_require_metadata(version: PositiveInt) -> None:
+def test_frozen_fault_lists_require_metadata() -> None:
     registration = Registration.load(
-        Path(
-            f"development/benchmarks/stream_cost/shared_cache/fixtures/v{version}/config.json"
-        )
+        Path("development/benchmarks/stream_cost/shared_cache/fixtures/v5/config.json")
     )
     with pytest.raises(BenchmarkConfigurationError, match="applicability"):
         fault_cells(registration)
@@ -265,7 +261,6 @@ def test_detection_rejects_any_cached_selection(
         "resident_keys": resident,
         "hit": hit,
         "local_hit": False,
-        "bypass": True,
         "monotonic": 1.0,
     }
     safe = {**unsafe, "resident_keys": 0, "hit": False, "monotonic": 2.0}
@@ -293,14 +288,11 @@ def test_readiness_snapshot_skips_residency_scan(
     monkeypatch.setattr(fault_worker, "local_snapshot", local_snapshot)
     manager = Mock()
     manager._observation.hits = 0
-    manager._observation.bypasses = {}
     observation = fault_worker.snapshot(
         manager,
         Mock(),
         eligible=True,
         hits_before=0,
-        bypasses_before=0,
-        reads=1,
         exhaustive=False,
         evidence=Mock(first_hit=None, last_hit=None, unsafe_hit=False),
     )
@@ -551,25 +543,14 @@ def test_fault_cases_have_distinct_loader_keys(records: list[JsonDict]) -> None:
 
 
 @pytest.mark.parametrize(
-    (
-        "path",
-        "cache_delta",
-        "publication_delta",
-        "resident_delta",
-        "all_hits",
-        "complete",
-    ),
+    ("cache_delta", "publication_delta", "resident_delta", "complete"),
     [
-        ("shared", 0, 0, 0, True, True),
-        ("shared", 0, 0, 0, False, False),
-        ("shared-index", -1, 0, 0, True, False),
-        ("shared-index", 0, -1, 0, True, False),
-        ("shared-index", 0, 0, -1, True, False),
-        ("shared-index", 0, 0, 0, True, True),
+        (-1, 0, 0, False),
+        (0, -1, 0, False),
+        (0, 0, -1, False),
+        (0, 0, 0, True),
     ],
     ids=[
-        "rpc-resident",
-        "rpc-still-missing",
         "incomplete-hot-set",
         "not-published",
         "not-worker-visible",
@@ -580,20 +561,17 @@ def test_rewarming_requires_the_complete_servable_hot_set(
     trial: faults.FaultTrial,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    path: PathKind,
     cache_delta: int,
     publication_delta: int,
     resident_delta: int,
-    all_hits: bool,
     complete: bool,
 ) -> None:
     keys = trial.registration.hot_keys
     assert keys is not None
-    trial.cell = replace(trial.cell, path=path)
     monkeypatch.setattr(
         faults.FaultTrial,
         "workers",
-        lambda *_args: [{"resident_keys": keys + resident_delta, "all_hits": all_hits}],
+        lambda *_args: [{"resident_keys": keys + resident_delta}],
     )
     monkeypatch.setattr(
         faults.FaultTrial,
@@ -775,7 +753,7 @@ def test_owner_evidence_uses_snapshot_time_not_receipt_time(
 
 @pytest.fixture
 def progress() -> UpstreamProgress:
-    return UpstreamProgress(expiry_seconds=1.0, enable_telemetry=True)
+    return UpstreamProgress(Mock(), expiry_seconds=1.0, enable_telemetry=True)
 
 
 def test_progress_window_resets_only_after_expiry(

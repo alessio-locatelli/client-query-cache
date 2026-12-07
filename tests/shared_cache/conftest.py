@@ -13,21 +13,18 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from pymongo import AsyncMongoClient, MongoClient
 
+from client_query_cache._core.config import DEFAULT_MAX_NAMESPACES
 from client_query_cache._core.keys import NamespaceId
-from client_query_cache._shared.adapters import (
-    AsyncSharedCacheManager,
-    LocalObservation,
-    SharedCacheManager,
-)
-from client_query_cache._shared.attachment import (
-    AsyncEndpoint,
-    AsyncLocalIndex,
-    LocalIndex,
-    SyncEndpoint,
-)
+from client_query_cache._server import SharedCacheConnection
+from client_query_cache._shared.attachment import SyncEndpoint
 from client_query_cache._shared.coordinator import OwnerConfig, TransportLimits
+from client_query_cache._shared.shared_index import SharedIndexLimits
 from client_query_cache._shared.wire import encode_key
 from client_query_cache._types import BsonDict, NonNegativeInt
+from client_query_cache.asynchronous._shared import (
+    SharedCacheManager as AsyncSharedCacheManager,
+)
+from client_query_cache.synchronous._shared import SharedCacheManager
 from development.benchmarks.stream_cost.multiprocess_run import reclaim_workers
 from development.benchmarks.stream_cost.shared_cache.owner import owner_main
 from development.benchmarks.stream_cost.shared_cache.window import attachment_for
@@ -37,6 +34,7 @@ if TYPE_CHECKING:
     from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
 
+    from client_query_cache._shared.adapters import LocalObservation
     from client_query_cache._shared.attachment import (
         AttachmentConfig,
         Message,
@@ -45,7 +43,6 @@ if TYPE_CHECKING:
         SharedBypassReason,
         SharedCacheStatistics,
     )
-    from client_query_cache._shared.shared_index import SharedIndexLimits
     from tests.conftest import DatabaseName, MongoDbUri
 
 type Payload = dict[str, Any]
@@ -63,6 +60,12 @@ LIMITS = TransportLimits(
     captures=64,
     capture_seconds=30.0,
     frame_overhead_bytes=65_536,
+)
+SHARED_INDEX = SharedIndexLimits(
+    slots=256,
+    arena_bytes=4 * 1024 * 1024,
+    namespaces=DEFAULT_MAX_NAMESPACES,
+    ring_tokens=1024,
 )
 
 
@@ -86,6 +89,9 @@ class Owner:
 
     def attachment(self, **changes: object) -> AttachmentConfig:
         return replace(attachment_for(self.config), **changes)  # type: ignore[arg-type]
+
+    def connection(self, **changes: object) -> SharedCacheConnection:
+        return SharedCacheConnection(self.attachment(**changes))
 
     def stop(self) -> None:
         if self.process.is_alive():
@@ -188,18 +194,13 @@ def select_identity(
 
 @asynccontextmanager
 async def async_shared_manager(
-    owner: Owner, uri: str, *, local: bool = False
+    owner: Owner, uri: str
 ) -> AsyncGenerator[AsyncSharedCacheManager[BsonDict]]:
     client = AsyncMongoClient[BsonDict](uri)
-    manager = AsyncSharedCacheManager(
-        client,
-        await AsyncEndpoint.attach(owner.attachment()),
-        await AsyncLocalIndex.attach(owner.attachment()) if local else None,
-    )
     try:
-        yield manager
+        async with AsyncSharedCacheManager(client, owner.connection()) as manager:
+            yield manager
     finally:
-        await manager.close()
         await client.close()
 
 
@@ -208,14 +209,9 @@ def open_manager() -> Iterator[Callable[..., SharedCacheManager[BsonDict]]]:
     managers: list[SharedCacheManager[BsonDict]] = []
 
     def open_manager(
-        client: MongoClient[BsonDict], owner: Owner, *, local: bool = False
+        client: MongoClient[BsonDict], owner: Owner
     ) -> SharedCacheManager[BsonDict]:
-        attachment = owner.attachment()
-        manager = SharedCacheManager(
-            client,
-            SyncEndpoint(attachment),
-            LocalIndex.attach(attachment) if local else None,
-        )
+        manager = SharedCacheManager(client, owner.connection())
         managers.append(manager)
         return manager
 
@@ -278,7 +274,7 @@ def start_owner(
         *,
         max_entry_bytes: int = 1024 * 1024,
         budget_bytes: int = 8 * 1024 * 1024,
-        shared_index: SharedIndexLimits | None = None,
+        shared_index: SharedIndexLimits = SHARED_INDEX,
         **limits: object,
     ) -> Owner:
         config = OwnerConfig(

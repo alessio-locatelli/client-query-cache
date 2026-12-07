@@ -387,9 +387,7 @@ class _ControlChannel:
         if request != "close":
             # A startup sample must include all frames posted before workers
             # announced readiness, including the last unswept batch.
-            limits = self._owner.config.shared_index
-            if limits is not None and limits.native_admission_queue:
-                self._owner._drain_admissions(all_pending=True)
+            self._owner._drain_admissions(all_pending=True)
             self._connection.send(
                 _control(self._owner, self._proxy, self._lag, cast("Message", request))
             )

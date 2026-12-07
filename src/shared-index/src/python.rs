@@ -10,7 +10,7 @@ use crate::array::{AppendError, ArrayBuilder};
 use crate::clock::monotonic_ns;
 use crate::frames::Frames;
 use crate::index::{Index, Layout, Query, Writer};
-use crate::memory::{Mapping, ReadOnly, WORD_BYTES, Words, Writable, reopen_read_only, seal};
+use crate::memory::{Mapping, ReadOnly, WORD_BYTES, Writable, reopen_read_only, seal};
 use crate::ring::Ring;
 use crate::sync::Ordering;
 
@@ -90,11 +90,7 @@ impl OwnerIndex {
             .ok_or_else(|| out_of_range("database"))
     }
 
-    fn enable_capture(&self, enabled: bool) {
-        self.index.enable_capture(enabled);
-    }
-
-    #[pyo3(signature = (tokens, admission_bytes = 0, enable_telemetry = false))]
+    #[pyo3(signature = (tokens, admission_bytes, enable_telemetry = false))]
     fn session_ring(
         &self,
         tokens: usize,
@@ -103,26 +99,15 @@ impl OwnerIndex {
     ) -> PyResult<SessionRing> {
         let ring_words =
             Ring::<Shared>::words_for(tokens).ok_or_else(|| invalid("invalid ring capacity"))?;
-        let words = if admission_bytes == 0 {
-            ring_words
-        } else {
-            ring_words
-                .checked_add(
-                    Frames::<Shared>::words_for(admission_bytes)
-                        .ok_or_else(|| invalid("invalid admission capacity"))?,
-                )
-                .ok_or_else(|| invalid("invalid admission capacity"))?
-        };
+        let words = Frames::<Shared>::words_for(admission_bytes)
+            .and_then(|admission_words| ring_words.checked_add(admission_words))
+            .ok_or_else(|| invalid("invalid admission capacity"))?;
         let (mapping, descriptor) = Mapping::memfd(c"client-query-cache-ring", words)?;
         let memory = Arc::new(mapping);
-        let admissions = if admission_bytes == 0 {
-            None
-        } else {
-            Some(Mutex::new(
-                Frames::create(memory.clone(), ring_words, admission_bytes)
-                    .expect("admission mapping matches the validated capacity"),
-            ))
-        };
+        let admissions = Mutex::new(
+            Frames::create(memory.clone(), ring_words, admission_bytes)
+                .expect("admission mapping matches the validated capacity"),
+        );
         let ring = Ring::create(memory, tokens, enable_telemetry)
             .expect("ring mapping matches the validated capacity");
         Ok(SessionRing {
@@ -136,7 +121,7 @@ impl OwnerIndex {
 #[pyclass(frozen)]
 pub(crate) struct SessionRing {
     ring: Ring<Shared>,
-    admissions: Option<Mutex<Frames<Shared>>>,
+    admissions: Mutex<Frames<Shared>>,
     descriptor: Mutex<Option<OwnedFd>>,
 }
 
@@ -176,10 +161,8 @@ impl SessionRing {
         py: Python<'py>,
         max_frames: Option<usize>,
     ) -> PyResult<Vec<Bound<'py, PyBytes>>> {
-        let Some(queue) = &self.admissions else {
-            return Ok(Vec::new());
-        };
-        let frames = queue
+        let frames = self
+            .admissions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .drain(max_frames.unwrap_or(usize::MAX))
@@ -192,7 +175,7 @@ impl SessionRing {
 struct ReaderIndex {
     index: Index<Shared>,
     ring: Ring<Shared>,
-    admissions: Option<Mutex<Frames<Shared>>>,
+    admissions: Mutex<Frames<Shared>>,
     incarnation: u64,
     detached: AtomicBool,
 }
@@ -213,14 +196,10 @@ impl ReaderIndex {
         let memory = Arc::new(ring_mapping);
         let ring = Ring::attach(memory.clone(), enable_telemetry)
             .ok_or_else(|| invalid("the descriptor holds no ring"))?;
-        let ring_words = ring.words();
-        let admissions = if memory.words().len() == ring_words {
-            None
-        } else {
-            Some(Mutex::new(Frames::attach(memory, ring_words).ok_or_else(
-                || invalid("the descriptor holds no admission queue"),
-            )?))
-        };
+        let admissions = Mutex::new(
+            Frames::attach(memory, ring.words())
+                .ok_or_else(|| invalid("the descriptor holds no admission queue"))?,
+        );
         Ok(Self {
             incarnation: index.incarnation(),
             index,
@@ -238,11 +217,6 @@ impl ReaderIndex {
     #[getter]
     fn detached(&self) -> bool {
         self.detached.load(Ordering::Acquire)
-    }
-
-    #[getter]
-    fn admissions_enabled(&self) -> bool {
-        self.admissions.is_some()
     }
 
     fn lookup<'py>(
@@ -306,12 +280,10 @@ impl ReaderIndex {
         if self.detached.load(Ordering::Acquire) {
             return false;
         }
-        self.admissions.as_ref().is_some_and(|queue| {
-            queue
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(frame)
-        })
+        self.admissions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(frame)
     }
 }
 

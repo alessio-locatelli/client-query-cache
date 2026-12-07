@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import asyncio
-import threading
 import time
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Self, override
+from typing import TYPE_CHECKING, Any, override
 
 from pymongo.collation import Collation
 
@@ -15,10 +13,6 @@ from client_query_cache._core.codec import decode_value, encode_value
 from client_query_cache._core.collection_metadata import CollectionMetadata
 from client_query_cache._core.count_reads import count_read_options
 from client_query_cache._core.cursor_capture import CursorCapture
-from client_query_cache._core.errors import (
-    CacheClosedError,
-    require_telemetry,
-)
 from client_query_cache._core.find_one_reads import (
     CollationInput,
     find_one_options_cacheable,
@@ -30,7 +24,6 @@ from client_query_cache._core.identity_reads import (
     extract_id_anchor,
     normalize_identity_for_cache_key,
 )
-from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
 from client_query_cache._core.order_sensitive_keys import (
     canonical_order_sensitive_key,
     order_sensitive_discriminator_key,
@@ -42,37 +35,26 @@ from client_query_cache._core.read_classification import (
     prepare_query_key,
 )
 from client_query_cache._core.snapshots import BypassReason
-from client_query_cache._shared.attachment import (
-    AsyncLocalIndex,
-    LocalIndex,
-    attachment_unavailable,
-)
 from client_query_cache._shared.diagnostics import (
     REASONS_BY_VALUE,
     SharedBypassReason,
     SharedCacheStatistics,
-    SharedOwnerSnapshot,
-    owner_snapshot_from_wire,
     reason_counts,
 )
 from client_query_cache._shared.wire import (
-    KeyCache,
     ProtocolError,
     UnportableKeyError,
 )
 from client_query_cache._types import NonNegativeInt, PositiveFloat
 from client_query_cache.asynchronous import _collection as async_collection
 from client_query_cache.asynchronous import _cursors as async_cursors
-from client_query_cache.asynchronous import _database as async_database
 from client_query_cache.synchronous import _collection as sync_collection
 from client_query_cache.synchronous import _cursors as sync_cursors
-from client_query_cache.synchronous import _database as sync_database
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from bson.codec_options import CodecOptions
-    from pymongo import AsyncMongoClient, MongoClient
     from pymongo.asynchronous.client_session import AsyncClientSession
     from pymongo.asynchronous.collection import AsyncCollection
     from pymongo.asynchronous.command_cursor import AsyncCommandCursor
@@ -84,26 +66,37 @@ if TYPE_CHECKING:
     from client_query_cache._core.collection_metadata import CollectionProbeResult
     from client_query_cache._core.find_reads import FindSource
     from client_query_cache._core.keys import NamespaceId
+    from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
     from client_query_cache._shared.attachment import (
-        AsyncEndpoint,
         Message,
-        SyncEndpoint,
     )
     from client_query_cache._shared_index import ReaderIndex
+    from client_query_cache.asynchronous._shared import (
+        SharedCachedDatabase as AsyncSharedCachedDatabase,
+    )
+    from client_query_cache.asynchronous._shared import (
+        SharedCacheManager as AsyncSharedCacheManager,
+    )
+    from client_query_cache.synchronous._shared import (
+        SharedCachedDatabase,
+        SharedCacheManager,
+    )
 
     type Shared = SharedCacheManager[Any] | AsyncSharedCacheManager[Any]
     type Cursor = SharedCachedCursor[Any] | AsyncSharedCachedCursor[Any]
     type View = SharedCachedCollection[Any, Any] | AsyncSharedCachedCollection[Any, Any]
 
-_STALE = CollectionMetadata(checked_epoch=0, bypass_reason=None, default_collation=None)
+STALE_METADATA = CollectionMetadata(
+    checked_epoch=0, bypass_reason=None, default_collation=None
+)
 UNPORTABLE_KEY = SharedBypassReason.UNPORTABLE_KEY
 PROTOTYPE_SCOPE = SharedBypassReason.SHARED_SCOPE
 METADATA_REFRESH = SharedBypassReason.METADATA_REFRESH
 OWNER_UNAVAILABLE = SharedBypassReason.OWNER_UNAVAILABLE
 NO_LOCAL_HIT = object()
-_KEY_CACHE_ENTRIES = 8192
-_REATTACH_SECONDS = 0.1
-_NEGATIVE_METADATA_TTL_SECONDS: PositiveFloat = 1.0
+KEY_CACHE_ENTRIES = 8192
+REATTACH_SECONDS = 0.1
+NEGATIVE_METADATA_TTL_SECONDS: PositiveFloat = 1.0
 
 
 @dataclass(slots=True)
@@ -240,7 +233,7 @@ def _encoded_admission(
     return {"op": "admit", "handle": handle, "value": encoded}
 
 
-def _metadata(
+def metadata_from_reply(
     reply: Message | None, probe_result: CollectionProbeResult | None
 ) -> CollectionMetadata | BypassReason | str:
     if reply is None:
@@ -263,14 +256,14 @@ def _metadata(
     )
 
 
-def _metadata_probe_token(reply: Message) -> NonNegativeInt:
+def metadata_probe_token(reply: Message) -> NonNegativeInt:
     token = reply["probe_token"]
     if type(token) is not int or token < 0:
         raise ProtocolError("metadata probe token is invalid")
     return token
 
 
-def _cached_metadata(
+def cached_metadata(
     metadata_cache: NamespaceMetadataCache[CollectionMetadata], namespace: NamespaceId
 ) -> CollectionMetadata | None:
     metadata = metadata_cache.find(namespace)
@@ -287,7 +280,7 @@ def _cached_metadata(
 def _select(
     shared: Shared, operation: str, namespace: NamespaceId, **fields: object
 ) -> Message | str:
-    metadata = _cached_metadata(shared._metadata, namespace)
+    metadata = cached_metadata(shared._metadata, namespace)
     if metadata is None:
         return METADATA_REFRESH
     return {
@@ -356,7 +349,7 @@ def _local_select(view: View, keys: tuple[bytes, bytes] | str) -> object:
     if incarnation != local.incarnation:
         shared._reattach = True
         return NO_LOCAL_HIT
-    metadata = _cached_metadata(shared._metadata, namespace)
+    metadata = cached_metadata(shared._metadata, namespace)
     if metadata is None:
         return NO_LOCAL_HIT
     identity_key, shape_key = keys
@@ -368,8 +361,6 @@ def _local_select(view: View, keys: tuple[bytes, bytes] | str) -> object:
             shared._reattach = True
             return NO_LOCAL_HIT
         if identity_key == b"":
-            return NO_LOCAL_HIT
-        if not local.admissions_enabled and not shared._endpoint.connected:
             return NO_LOCAL_HIT
         token = local.reader.capture(database, slot, metadata.checked_epoch)
         if token is not None:
@@ -397,16 +388,13 @@ def _local_select(view: View, keys: tuple[bytes, bytes] | str) -> object:
     return decode_value(payload, view._collection.codec_options)
 
 
-def _remember_slot(shared: Shared, namespace: NamespaceId, reply: Message) -> None:
-    try:
-        slot = reply["slot"]
-    except KeyError:
-        return
+def remember_slot(shared: Shared, namespace: NamespaceId, reply: Message) -> None:
+    slot = reply["slot"]
     assert isinstance(slot, list)
     shared._slots.store(namespace, (slot[0], slot[1], shared._endpoint.incarnation))
 
 
-def _reattached(shared: Shared) -> None:
+def reattached(shared: Shared) -> None:
     shared._reattach = False
     shared._slots.clear()
     shared._metadata.clear()
@@ -492,7 +480,7 @@ def _outcome(shared: Shared, namespace: NamespaceId, reply: Message | None) -> s
         return "bypass"
     kind = str(reply["r"])
     if kind == "refresh":
-        shared._metadata.store(namespace, _STALE)
+        shared._metadata.store(namespace, STALE_METADATA)
         if shared._observation is not None:
             shared._observation.record_bypass(METADATA_REFRESH)
     elif kind == "bypass":
@@ -776,7 +764,7 @@ class AsyncSharedCachedCursor[DocumentType: Mapping[str, Any]](
 
 class SharedCachedCollection[
     DocumentType: Mapping[str, Any],
-    Parent: SharedCachedDatabase[Any, Any],
+    Parent: SharedCachedDatabase[Any],
 ](sync_collection.CollectionView[DocumentType, Parent]):
     __slots__ = ("_default_shape_key", "_shared")
 
@@ -1117,7 +1105,7 @@ class SharedCachedCollection[
 
 class AsyncSharedCachedCollection[
     DocumentType: Mapping[str, Any],
-    Parent: AsyncSharedCachedDatabase[Any, Any],
+    Parent: AsyncSharedCachedDatabase[Any],
 ](async_collection.CollectionView[DocumentType, Parent]):
     __slots__ = ("_default_shape_key", "_shared")
 
@@ -1466,427 +1454,3 @@ class AsyncSharedCachedCollection[
                 key, filter, collation=collation, session=session, **native_options
             ),
         )
-
-
-class SharedCachedDatabase[
-    DocumentType: Mapping[str, Any],
-    Manager: SharedCacheManager[Any],
-](sync_database.DatabaseView[DocumentType, Manager]):
-    __slots__ = ()
-
-    def __getitem__(self, name: str) -> SharedCachedCollection[DocumentType, Self]:
-        return SharedCachedCollection(self, self._database[name])
-
-
-class AsyncSharedCachedDatabase[
-    DocumentType: Mapping[str, Any],
-    Manager: AsyncSharedCacheManager[Any],
-](async_database.DatabaseView[DocumentType, Manager]):
-    __slots__ = ()
-
-    def __getitem__(self, name: str) -> AsyncSharedCachedCollection[DocumentType, Self]:
-        return AsyncSharedCachedCollection(self, self._database[name])
-
-
-class SharedCacheManager[DocumentType: Mapping[str, Any]]:
-    __slots__ = (
-        "_client",
-        "_closed",
-        "_endpoint",
-        "_keys",
-        "_local",
-        "_max_entry_bytes",
-        "_metadata",
-        "_observation",
-        "_reattach",
-        "_reattach_after",
-        "_reattaching",
-        "_slots",
-    )
-
-    def __init__(
-        self,
-        client: MongoClient[DocumentType],
-        endpoint: SyncEndpoint,
-        local: LocalIndex | None = None,
-    ) -> None:
-        self._client = client
-        self._closed = False
-        self._endpoint = endpoint
-        self._local = local
-        self._max_entry_bytes = endpoint.config.max_entry_bytes
-        self._observation = (
-            LocalObservation() if endpoint.config.enable_telemetry else None
-        )
-        self._keys = KeyCache(_KEY_CACHE_ENTRIES)
-        self._metadata = NamespaceMetadataCache[CollectionMetadata](
-            endpoint.config.max_namespaces
-        )
-        self._slots = NamespaceMetadataCache[
-            tuple[NonNegativeInt, NonNegativeInt, object]
-        ](endpoint.config.max_namespaces)
-        self._reattach = False
-        self._reattach_after = 0.0
-        self._reattaching = threading.Lock()
-
-    def _check_open(self) -> None:
-        self._endpoint._check_owner()
-        if self._closed:
-            raise CacheClosedError("the shared cache manager is closed")
-
-    @property
-    def enable_telemetry(self) -> bool:
-        return self._endpoint.config.enable_telemetry
-
-    def snapshot(self) -> SharedCacheStatistics:
-        require_telemetry(enabled=self.enable_telemetry)
-        assert self._observation is not None
-        return self._observation.snapshot()
-
-    def owner_snapshot(self) -> SharedOwnerSnapshot | None:
-        require_telemetry(enabled=self.enable_telemetry)
-        self._check_open()
-        reply = self._endpoint.request({"op": "observe"})
-        return None if reply is None else owner_snapshot_from_wire(reply)
-
-    @property
-    def client(self) -> MongoClient[DocumentType]:
-        return self._client
-
-    def _reattach_local(self, local: LocalIndex | None) -> None:
-        if not self._reattaching.acquire(blocking=False):
-            return
-        try:
-            if self._local is not local:
-                return
-            try:
-                replacement = LocalIndex.attach(self._endpoint.config)
-            except OSError as error:
-                if not attachment_unavailable(error):
-                    raise
-                self._reattach_after = time.monotonic() + _REATTACH_SECONDS
-                return
-            self._local = replacement
-            _reattached(self)
-        finally:
-            self._reattaching.release()
-        if local is not None:
-            local.close()
-
-    def _cache_ineligibility_reason(
-        self,
-        namespace: NamespaceId,
-        probe: Callable[[], CollectionProbeResult | None],
-    ) -> BypassReason | str | None:
-        if (
-            self._reattach
-            and (self._local is not None or self._endpoint.connected)
-            and time.monotonic() >= self._reattach_after
-        ):
-            self._reattach_local(self._local)
-        cached = _cached_metadata(self._metadata, namespace)
-        if cached is not None and cached is not _STALE:
-            return cached.bypass_reason or (
-                PROTOTYPE_SCOPE if cached.default_collation is not None else None
-            )
-        metadata_version = self._metadata.version
-        capacity = self._endpoint.request(
-            {
-                "op": "metadata-probe",
-                "ns": [namespace.database, namespace.collection],
-            }
-        )
-        if capacity is None:
-            return OWNER_UNAVAILABLE
-        if capacity["r"] == "bypass":
-            if capacity["reason"] == "namespace_capacity":
-                self._metadata.put_if_version(
-                    namespace,
-                    CollectionMetadata(
-                        checked_epoch=0,
-                        bypass_reason=BypassReason.NAMESPACE_CAPACITY,
-                        default_collation=None,
-                        epoch_bound=False,
-                        expires_at=(time.monotonic() + _NEGATIVE_METADATA_TTL_SECONDS),
-                    ),
-                    metadata_version,
-                )
-            return str(capacity["reason"])
-        assert capacity["r"] == "probe"
-        probe_token = _metadata_probe_token(capacity)
-        metadata_requested = False
-        try:
-            probe_result = probe()
-            if probe_result is None:
-                return BypassReason.METADATA_UNAVAILABLE
-            probe_reason = probe_result.bypass_reason
-            if probe_reason is BypassReason.MISSING_COLLECTION:
-                return probe_reason
-            if probe_reason is not None:
-                self._metadata.put_if_version(
-                    namespace,
-                    CollectionMetadata(
-                        checked_epoch=0,
-                        bypass_reason=probe_reason,
-                        default_collation=probe_result.default_collation,
-                        epoch_bound=False,
-                        expires_at=(time.monotonic() + _NEGATIVE_METADATA_TTL_SECONDS),
-                    ),
-                    metadata_version,
-                )
-                return probe_reason
-            metadata_requested = True
-            reply = self._endpoint.request(
-                {
-                    "op": "metadata",
-                    "ns": [namespace.database, namespace.collection],
-                    "probe_token": probe_token,
-                }
-            )
-            metadata = _metadata(reply, probe_result)
-            if not isinstance(metadata, CollectionMetadata):
-                return metadata
-            assert reply is not None
-            _remember_slot(self, namespace, reply)
-            self._metadata.store(namespace, metadata)
-            return metadata.bypass_reason or (
-                PROTOTYPE_SCOPE if metadata.default_collation is not None else None
-            )
-        finally:
-            if not metadata_requested:
-                self._endpoint.request(
-                    {
-                        "op": "metadata-cancel",
-                        "ns": [namespace.database, namespace.collection],
-                        "probe_token": probe_token,
-                    }
-                )
-
-    def _default_collation_for(
-        self, namespace: NamespaceId
-    ) -> Mapping[str, Any] | None:
-        metadata = _cached_metadata(self._metadata, namespace)
-        return None if metadata is None else metadata.default_collation
-
-    def __getitem__(self, name: str) -> SharedCachedDatabase[DocumentType, Self]:
-        return SharedCachedDatabase(self, self._client[name])
-
-    def get_cached_collection(
-        self, collection: Collection[DocumentType]
-    ) -> SharedCachedCollection[DocumentType, SharedCachedDatabase[DocumentType, Self]]:
-        if collection.database.client is not self._client:
-            message = "collection belongs to a different client"
-            raise ValueError(message)
-        return SharedCachedCollection(
-            SharedCachedDatabase(self, collection.database), collection
-        )
-
-    def close(self) -> None:
-        self._endpoint._check_owner()
-        if self._closed:
-            return
-        self._closed = True
-        if self._local is not None:
-            self._local.close()
-        self._endpoint.close()
-
-
-class AsyncSharedCacheManager[DocumentType: Mapping[str, Any]]:
-    __slots__ = (
-        "_client",
-        "_closed",
-        "_endpoint",
-        "_keys",
-        "_local",
-        "_max_entry_bytes",
-        "_metadata",
-        "_observation",
-        "_reattach",
-        "_reattach_after",
-        "_reattaching",
-        "_slots",
-    )
-
-    def __init__(
-        self,
-        client: AsyncMongoClient[DocumentType],
-        endpoint: AsyncEndpoint,
-        local: AsyncLocalIndex | None = None,
-    ) -> None:
-        self._client = client
-        self._closed = False
-        self._endpoint = endpoint
-        self._local = local
-        self._max_entry_bytes = endpoint.config.max_entry_bytes
-        self._observation = (
-            LocalObservation() if endpoint.config.enable_telemetry else None
-        )
-        self._keys = KeyCache(_KEY_CACHE_ENTRIES)
-        self._metadata = NamespaceMetadataCache[CollectionMetadata](
-            endpoint.config.max_namespaces
-        )
-        self._slots = NamespaceMetadataCache[
-            tuple[NonNegativeInt, NonNegativeInt, object]
-        ](endpoint.config.max_namespaces)
-        self._reattach = False
-        self._reattach_after = 0.0
-        self._reattaching = asyncio.Lock()
-
-    def _check_open(self) -> None:
-        self._endpoint._check_owner()
-        if self._closed:
-            raise CacheClosedError("the shared cache manager is closed")
-
-    @property
-    def enable_telemetry(self) -> bool:
-        return self._endpoint.config.enable_telemetry
-
-    def snapshot(self) -> SharedCacheStatistics:
-        require_telemetry(enabled=self.enable_telemetry)
-        assert self._observation is not None
-        return self._observation.snapshot()
-
-    async def owner_snapshot(self) -> SharedOwnerSnapshot | None:
-        require_telemetry(enabled=self.enable_telemetry)
-        self._check_open()
-        reply = await self._endpoint.request({"op": "observe"})
-        return None if reply is None else owner_snapshot_from_wire(reply)
-
-    @property
-    def client(self) -> AsyncMongoClient[DocumentType]:
-        return self._client
-
-    async def _reattach_local(self, local: AsyncLocalIndex | None) -> None:
-        if self._reattaching.locked():
-            return
-        async with self._reattaching:
-            if self._local is not local:
-                return
-            try:
-                replacement = await AsyncLocalIndex.attach(self._endpoint.config)
-            except OSError as error:
-                if not attachment_unavailable(error):
-                    raise
-                self._reattach_after = time.monotonic() + _REATTACH_SECONDS
-                return
-            self._local = replacement
-            _reattached(self)
-        if local is not None:
-            await local.close()
-
-    async def _cache_ineligibility_reason(
-        self,
-        namespace: NamespaceId,
-        probe: Callable[[], Awaitable[CollectionProbeResult | None]],
-    ) -> BypassReason | str | None:
-        if (
-            self._reattach
-            and (self._local is not None or self._endpoint.connected)
-            and time.monotonic() >= self._reattach_after
-        ):
-            await self._reattach_local(self._local)
-        cached = _cached_metadata(self._metadata, namespace)
-        if cached is not None and cached is not _STALE:
-            return cached.bypass_reason or (
-                PROTOTYPE_SCOPE if cached.default_collation is not None else None
-            )
-        metadata_version = self._metadata.version
-        capacity = await self._endpoint.request(
-            {
-                "op": "metadata-probe",
-                "ns": [namespace.database, namespace.collection],
-            }
-        )
-        if capacity is None:
-            return OWNER_UNAVAILABLE
-        if capacity["r"] == "bypass":
-            if capacity["reason"] == "namespace_capacity":
-                self._metadata.put_if_version(
-                    namespace,
-                    CollectionMetadata(
-                        checked_epoch=0,
-                        bypass_reason=BypassReason.NAMESPACE_CAPACITY,
-                        default_collation=None,
-                        epoch_bound=False,
-                        expires_at=(time.monotonic() + _NEGATIVE_METADATA_TTL_SECONDS),
-                    ),
-                    metadata_version,
-                )
-            return str(capacity["reason"])
-        assert capacity["r"] == "probe"
-        probe_token = _metadata_probe_token(capacity)
-        metadata_requested = False
-        try:
-            probe_result = await probe()
-            if probe_result is None:
-                return BypassReason.METADATA_UNAVAILABLE
-            probe_reason = probe_result.bypass_reason
-            if probe_reason is BypassReason.MISSING_COLLECTION:
-                return probe_reason
-            if probe_reason is not None:
-                self._metadata.put_if_version(
-                    namespace,
-                    CollectionMetadata(
-                        checked_epoch=0,
-                        bypass_reason=probe_reason,
-                        default_collation=probe_result.default_collation,
-                        epoch_bound=False,
-                        expires_at=(time.monotonic() + _NEGATIVE_METADATA_TTL_SECONDS),
-                    ),
-                    metadata_version,
-                )
-                return probe_reason
-            metadata_requested = True
-            reply = await self._endpoint.request(
-                {
-                    "op": "metadata",
-                    "ns": [namespace.database, namespace.collection],
-                    "probe_token": probe_token,
-                }
-            )
-            metadata = _metadata(reply, probe_result)
-            if not isinstance(metadata, CollectionMetadata):
-                return metadata
-            assert reply is not None
-            _remember_slot(self, namespace, reply)
-            self._metadata.store(namespace, metadata)
-            return metadata.bypass_reason or (
-                PROTOTYPE_SCOPE if metadata.default_collation is not None else None
-            )
-        finally:
-            if not metadata_requested:
-                await self._endpoint.request(
-                    {
-                        "op": "metadata-cancel",
-                        "ns": [namespace.database, namespace.collection],
-                        "probe_token": probe_token,
-                    }
-                )
-
-    def _default_collation_for(
-        self, namespace: NamespaceId
-    ) -> Mapping[str, Any] | None:
-        metadata = _cached_metadata(self._metadata, namespace)
-        return None if metadata is None else metadata.default_collation
-
-    def __getitem__(self, name: str) -> AsyncSharedCachedDatabase[DocumentType, Self]:
-        return AsyncSharedCachedDatabase(self, self._client[name])
-
-    def get_cached_collection(
-        self, collection: AsyncCollection[DocumentType]
-    ) -> AsyncSharedCachedCollection[
-        DocumentType, AsyncSharedCachedDatabase[DocumentType, Self]
-    ]:
-        if collection.database.client is not self._client:
-            message = "collection belongs to a different client"
-            raise ValueError(message)
-        return AsyncSharedCachedCollection(
-            AsyncSharedCachedDatabase(self, collection.database), collection
-        )
-
-    async def close(self) -> None:
-        self._endpoint._check_owner()
-        self._closed = True
-        if self._local is not None:
-            await self._local.close()
-        await self._endpoint.close()

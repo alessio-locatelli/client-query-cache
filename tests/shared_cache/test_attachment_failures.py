@@ -91,7 +91,6 @@ def endpoint(tmp_path: Path, request: pytest.FixtureRequest) -> AsyncEndpoint:
         "mongodb://localhost",
         str(tmp_path),
         b"test-capability",
-        "shared-index",
     )
     return AsyncEndpoint(
         replace(attachment_for(config), enable_telemetry=request.param)
@@ -354,7 +353,6 @@ async def test_async_admissions_bound_socket_buffer(
 ) -> None:
     reader = Mock(spec=ReaderIndex) if native_overflow else None
     if reader is not None:
-        reader.admissions_enabled = True
         reader.enqueue_admission.return_value = False
     message: Message = {"op": "admit", "payload": b"x" * (256 * 1024)}
     writer = blocked_endpoint._writer

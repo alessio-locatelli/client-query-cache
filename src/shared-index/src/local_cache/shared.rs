@@ -304,7 +304,7 @@ impl Residency {
 
 pub(super) struct SharedState {
     pub(super) probes: Probes,
-    pub(super) residency: Option<Residency>,
+    pub(super) residency: Residency,
 }
 
 #[pyclass(frozen, extends = LocalOwner, name = "SharedOwnerCore")]
@@ -319,9 +319,17 @@ fn shared_state(state: &mut State) -> &mut SharedState {
     state.shared.as_deref_mut().expect("shared owner state")
 }
 
+fn residency(state: &State) -> &Residency {
+    &state
+        .shared
+        .as_deref()
+        .expect("shared owner state")
+        .residency
+}
+
 fn assigned(state: &State, key: &Names) -> Option<(usize, usize)> {
     let id = state.namespace(&key.0, &key.1)?;
-    let residency = state.residency()?;
+    let residency = residency(state);
     residency.database(&key.0).zip(residency.slot(id))
 }
 
@@ -331,7 +339,7 @@ impl SharedOwner {
     fn new(
         py: Python<'_>,
         config: &Bound<'_, PyAny>,
-        index: Option<Py<OwnerIndex>>,
+        index: Py<OwnerIndex>,
         databases: Vec<String>,
         namespaces: usize,
         probe_ttl_seconds: f64,
@@ -339,8 +347,7 @@ impl SharedOwner {
         let enable_telemetry = config.getattr("enable_telemetry")?.extract::<bool>()?;
         let shared = SharedState {
             probes: Probes::new((probe_ttl_seconds * 1e9) as u64),
-            residency: index
-                .map(|index| Residency::new(index, databases, namespaces, enable_telemetry)),
+            residency: Residency::new(index, databases, namespaces, enable_telemetry),
         };
         Ok(
             PyClassInitializer::from(LocalOwner::create(py, Some(config), Some(shared))?)
@@ -433,10 +440,8 @@ impl SharedOwner {
         let metadata = registered.map(|id| {
             let current = &state.namespaces[&id];
             let (epoch, index_generation) = (current.epoch, current.index_generation);
-            let slot = state.residency_mut().and_then(|residency| {
-                let database = residency.database(&key.0)?;
-                residency.assign(id, epoch).map(|slot| (database, slot))
-            });
+            let residency = &mut shared_state(&mut state).residency;
+            let slot = residency.database(&key.0).zip(residency.assign(id, epoch));
             (epoch, index_generation, slot)
         });
         shared_state(&mut state)
@@ -537,14 +542,14 @@ impl SharedOwner {
         }
         let capture = owner.begin_identity_admission(py, namespace, identity)?;
         let _release = ReleaseCapture(&capture);
-        let valid = owner
-            .state
-            .lock()
-            .expect("local owner mutex")
-            .residency()
-            .is_some_and(|residency| {
-                residency.validate_capture(incarnation, slot.0, slot.1, epoch, token, max_age_ns)
-            });
+        let valid = residency(&owner.state.lock().expect("local owner mutex")).validate_capture(
+            incarnation,
+            slot.0,
+            slot.1,
+            epoch,
+            token,
+            max_age_ns,
+        );
         if !valid {
             return Ok(None);
         }
@@ -570,9 +575,7 @@ impl SharedOwner {
             .lock()
             .expect("local owner mutex");
         for token in tokens {
-            if let Some(handle) = state
-                .residency()
-                .and_then(|residency| residency.touched(token))
+            if let Some(handle) = residency(&state).touched(token)
                 && state.resident(handle)
             {
                 state.touch(handle.slot);
@@ -581,24 +584,25 @@ impl SharedOwner {
     }
 
     fn published(slf: &Bound<'_, Self>) -> usize {
-        slf.as_super()
-            .get()
-            .state
-            .lock()
-            .expect("local owner mutex")
-            .residency()
-            .map_or(0, Residency::published_count)
+        residency(
+            &slf.as_super()
+                .get()
+                .state
+                .lock()
+                .expect("local owner mutex"),
+        )
+        .published_count()
     }
 
     fn available_since(slf: &Bound<'_, Self>, database: &str) -> PyResult<Option<f64>> {
         slf.as_super().get().require_telemetry(slf.py())?;
-        Ok(slf
-            .as_super()
-            .get()
-            .state
-            .lock()
-            .expect("local owner mutex")
-            .residency()
-            .and_then(|residency| residency.available_since(database)))
+        Ok(residency(
+            &slf.as_super()
+                .get()
+                .state
+                .lock()
+                .expect("local owner mutex"),
+        )
+        .available_since(database))
     }
 }

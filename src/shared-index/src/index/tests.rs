@@ -97,11 +97,9 @@ fn payloads_cross_word_and_page_boundaries() {
 }
 
 #[test]
-fn local_captures_require_opt_in_and_current_validity() {
+fn local_captures_require_current_validity() {
     let (index, _) = fixture();
     let q = query(b"uncached");
-    assert_eq!(index.capture(INCARNATION, &q, NOW_NS), None);
-    index.enable_capture(true);
     let token = index.capture(INCARNATION, &q, NOW_NS).unwrap();
     assert!(index.validate_capture(INCARNATION, &q, token, NOW_NS + 1, EXPIRY_NS));
     assert!(!index.validate_capture(INCARNATION + 1, &q, token, NOW_NS + 1, EXPIRY_NS));
@@ -118,7 +116,6 @@ fn local_captures_require_opt_in_and_current_validity() {
 #[test]
 fn recovery_never_revives_obsolete_captures() {
     let (index, _) = fixture();
-    index.enable_capture(true);
     let q = query(b"uncached");
     let token = index.capture(INCARNATION, &q, NOW_NS).unwrap();
     index.set_available(q.database, false);
@@ -144,7 +141,6 @@ fn recovery_never_revives_obsolete_captures() {
 #[test]
 fn exhausted_capture_serials_fail_closed() {
     let (index, _) = fixture();
-    index.enable_capture(true);
     for word in [
         index.namespace_word(1, N_MUTATION).unwrap(),
         index.database_word(0, D_FENCE).unwrap(),

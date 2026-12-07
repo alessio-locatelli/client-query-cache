@@ -16,7 +16,6 @@ import psutil
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from client_query_cache._core.config import DEFAULT_MAX_NAMESPACES
 from client_query_cache._shared.attachment import AttachmentConfig
 from client_query_cache._shared.coordinator import OwnerConfig
 from client_query_cache._types import (
@@ -67,7 +66,6 @@ if TYPE_CHECKING:
 
     from development.benchmarks.stream_cost.shared_cache.protocol import (
         Cell,
-        PathKind,
         Registration,
     )
     from development.benchmarks.stream_cost.topology import IsolatedReplicaSet
@@ -211,7 +209,6 @@ def owner_config(
     uri: str,
     directory: str,
     capability: bytes,
-    path: PathKind,
 ) -> OwnerConfig:
     return OwnerConfig(
         enable_telemetry=True,
@@ -224,7 +221,7 @@ def owner_config(
         max_entry_bytes=cast("int", registration.raw["max_entry_bytes"]),
         max_await_time_ms=cast("int", registration.raw["max_await_time_ms"]),
         limits=registration.limits(),
-        shared_index=registration.shared_index() if path == "shared-index" else None,
+        shared_index=registration.shared_index(),
     )
 
 
@@ -238,11 +235,7 @@ def attachment_for(config: OwnerConfig) -> AttachmentConfig:
         config.limits.rpc_deadline_seconds,
         config.frame_limit,
         enable_telemetry=config.enable_telemetry,
-        max_namespaces=(
-            DEFAULT_MAX_NAMESPACES
-            if config.shared_index is None
-            else config.shared_index.namespaces
-        ),
+        max_namespaces=config.shared_index.namespaces,
     )
 
 
@@ -275,7 +268,6 @@ class ProcessGroup:
         registration: Registration,
         uri: str,
         deadline: NonNegativeFloat,
-        path: PathKind,
     ) -> AttachmentConfig:
         if self._directory is None:
             self._directory = tempfile.mkdtemp(prefix="shared-cache-")
@@ -286,7 +278,6 @@ class ProcessGroup:
             secrets.token_bytes(32)
             if self._owner_config is None
             else self._owner_config.capability,
-            path,
         )
         self._owner_config = config
         parent, child = self._context.Pipe()
@@ -578,7 +569,7 @@ def run_window(
         )
         startup_deadline = time.monotonic() + registration.number("startup_seconds")
         attachment = (
-            group.start_owner(registration, replica.uri, startup_deadline, cell.path)
+            group.start_owner(registration, replica.uri, startup_deadline)
             if cell.path not in BASELINES
             else None
         )

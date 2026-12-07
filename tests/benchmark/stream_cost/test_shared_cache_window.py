@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 _CONFIG = Path(
-    "development/benchmarks/stream_cost/shared_cache/fixtures/v4/config.json"
+    "development/benchmarks/stream_cost/shared_cache/fixtures/v5/config.json"
 )
 
 

@@ -17,13 +17,13 @@ except ImportError as error:
 from client_query_cache._core.errors import (
     CacheConfigurationError as _CacheConfigurationError,
 )
-from client_query_cache._shared.adapters import (
-    AsyncSharedCacheManager as _AsyncSharedCacheManager,
+from client_query_cache._types import Probability as _Probability
+from client_query_cache.asynchronous._shared import (
+    SharedCacheManager as _AsyncSharedCacheManager,
 )
-from client_query_cache._shared.adapters import (
+from client_query_cache.synchronous._shared import (
     SharedCacheManager as _SharedCacheManager,
 )
-from client_query_cache._types import Probability as _Probability
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable

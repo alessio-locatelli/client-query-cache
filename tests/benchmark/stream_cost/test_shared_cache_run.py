@@ -62,9 +62,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 _CONFIG = Path(
-    "development/benchmarks/stream_cost/shared_cache/fixtures/v4/config.json"
-)
-_V5_CONFIG = Path(
     "development/benchmarks/stream_cost/shared_cache/fixtures/v5/config.json"
 )
 _V5_PATHS = {"direct", "independent", "shared-index"}
@@ -113,19 +110,6 @@ def _restated(
     raw["status"] = status
     raw["frozen"] = frozen
     return replace(registration, raw=raw)
-
-
-@pytest.fixture
-def v5_frozen() -> Registration:
-    return _restated(
-        Registration.load(_V5_CONFIG),
-        "frozen",
-        {
-            "rates": _FROZEN_RATES,
-            "window_seconds": _FROZEN_WINDOWS,
-            "calibration_summary": {},
-        },
-    )
 
 
 @pytest.fixture
@@ -929,7 +913,8 @@ def test_paired_blocks_rejects_an_unhealthy_window_and_its_rerun(
 
 def test_a_missing_block_fails_its_comparisons(frozen: Registration) -> None:
     records = _comparison_records(frozen, shared_pss=50.0, blocks=6)
-    next(record for record in records if record["path"] == "shared")["healthy"] = False
+    candidate = next(record for record in records if record["path"] == "shared-index")
+    candidate["healthy"] = False
 
     comparisons = analysis.compare(
         analysis.paired_blocks(records), _settings(frozen, 6, inference=False)
@@ -941,7 +926,7 @@ def test_a_missing_block_fails_its_comparisons(frozen: Registration) -> None:
 def test_unstable_bounds_are_inconclusive(frozen: Registration) -> None:
     records = _comparison_records(frozen, shared_pss=75.0, blocks=12)
     for index, record in enumerate(
-        item for item in records if item["path"] == "shared"
+        item for item in records if item["path"] == "shared-index"
     ):
         cast("JsonDict", record["memory"])["steady_group_pss_bytes"] = (
             60.0 if index % 2 else 85.0
@@ -960,7 +945,7 @@ def test_screening_stops_on_an_observed_failed_condition(frozen: Registration) -
 
     decision = analysis.decide(records, frozen, phase="screening", blocks=6)
 
-    assert decision["verdicts"] == {"shared": "stop"}
+    assert decision["verdicts"] == {"shared-index": "stop"}
     assert "group-memory" in {
         item["criterion"] for item in cast("list[JsonDict]", decision["failed"])
     }
@@ -968,7 +953,7 @@ def test_screening_stops_on_an_observed_failed_condition(frozen: Registration) -
 
 def test_hit_latency_requires_every_cached_request_to_hit(frozen: Registration) -> None:
     cell = comparison_cells(frozen, "confirmation")[0]
-    record = _record(replace(cell, path="shared"), hits=10)
+    record = _record(replace(cell, path="shared-index"), hits=10)
 
     assert "hit_p95" not in analysis.block_statistics(record)
 
@@ -1052,12 +1037,12 @@ def test_analysis_command_describes_and_decides(
     )
     description = json.loads(capsys.readouterr().out)
 
-    assert decision["verdicts"] == {"shared": "stop"}
+    assert decision["verdicts"] == {"shared-index": "stop"}
     assert any(row["blocks"] == 0 for row in description["descriptive"])
 
 
 def _without_shared(records: list[JsonDict]) -> list[JsonDict]:
-    return [record for record in records if record["path"] != "shared"]
+    return [record for record in records if record["path"] != "shared-index"]
 
 
 def _first_block(records: list[JsonDict]) -> list[JsonDict]:
@@ -1065,7 +1050,7 @@ def _first_block(records: list[JsonDict]) -> list[JsonDict]:
 
 
 def _without_hits(records: list[JsonDict]) -> list[JsonDict]:
-    shared = next(record for record in records if record["path"] == "shared")
+    shared = next(record for record in records if record["path"] == "shared-index")
     cast("list[JsonDict]", shared["workers_measured"])[0]["outcomes"] = {
         "hits": 0,
         "misses": 0,
@@ -1113,7 +1098,7 @@ def test_confirmation_decisions_require_every_bound(
 
     decision = analysis.decide(records, small, phase="confirmation", blocks=4)
 
-    assert decision["verdicts"] == {"shared": verdict}
+    assert decision["verdicts"] == {"shared-index": verdict}
 
 
 def test_a_registered_cell_without_records_blocks_promotion(
@@ -1129,7 +1114,7 @@ def test_a_registered_cell_without_records_blocks_promotion(
 
     decision = analysis.decide(records, frozen, phase="screening", blocks=6)
 
-    assert decision["verdicts"] == {"shared": "stop"}
+    assert decision["verdicts"] == {"shared-index": "stop"}
     missing = {
         cast("tuple[object, ...]", item["cell"])
         for item in cast("list[JsonDict]", decision["failed"])
@@ -1173,7 +1158,7 @@ def _capacity_outcomes(decision: JsonDict) -> dict[str, str]:
     ],
 )
 def test_capacity_holds_in_every_window_of_each_point(
-    v5_frozen: Registration,
+    frozen: Registration,
     candidate_reads: list[int],
     outcomes: dict[str, str],
     verdict: str,
@@ -1187,25 +1172,25 @@ def test_capacity_holds_in_every_window_of_each_point(
             == _CAPACITY_POINT
             else reads[cell.path],
         )
-        for cell in capacity_cells(v5_frozen)
+        for cell in capacity_cells(frozen)
         if cell.workers in {4, 8}
     ]
 
-    decision = analysis.decide(records, v5_frozen, phase="capacity", blocks=3)
+    decision = analysis.decide(records, frozen, phase="capacity", blocks=3)
 
     assert _capacity_outcomes(decision) == outcomes
     assert decision["verdicts"] == {"shared-index": verdict}
 
 
-def test_capacity_without_a_window_is_missing(v5_frozen: Registration) -> None:
+def test_capacity_without_a_window_is_missing(frozen: Registration) -> None:
     records = [
         _record(cell, completed=600 if cell.path == "direct" else 1_000)
-        for cell in capacity_cells(v5_frozen)
+        for cell in capacity_cells(frozen)
         if cell.workers in {4, 8}
         and (cell.block < 2 or cell.path != "direct" or cell.concurrency != 4)
     ]
 
-    decision = analysis.decide(records, v5_frozen, phase="capacity", blocks=3)
+    decision = analysis.decide(records, frozen, phase="capacity", blocks=3)
 
     assert _capacity_outcomes(decision) == {
         "capacity-independent": "pass",
@@ -1400,96 +1385,7 @@ def test_reused_probes_keep_only_healthy_probe_windows(
         run.reused_probes(report, registration)
 
 
-def _checksum(value: object) -> int:
-    return zlib.crc32(json.dumps(value, default=list, sort_keys=True).encode())
-
-
-def _v4_validation(family: str) -> Callable[[Registration], tuple[Cell, ...]]:
-    def plan(v4: Registration) -> tuple[Cell, ...]:
-        rate = v4.rate(family)
-        return validation_cells(
-            v4, family, rate, run.family_durations(v4, family, rate)
-        )
-
-    return plan
-
-
-def _v4_phase(phase: str) -> Callable[[Registration], tuple[Cell, ...]]:
-    def plan(v4: Registration) -> tuple[Cell, ...]:
-        return run.planned(v4, phase, v4.paths)
-
-    return plan
-
-
-@pytest.mark.parametrize(
-    ("plan", "expected"),
-    [
-        pytest.param(
-            _v4_phase("screening"),
-            935_413_582,
-            id="screening",
-        ),
-        pytest.param(
-            _v4_phase("confirmation"),
-            899_046_424,
-            id="confirmation",
-        ),
-        pytest.param(
-            _v4_phase("capacity"),
-            3_320_248_846,
-            id="capacity",
-        ),
-        pytest.param(
-            _v4_phase("active"),
-            2_216_856_171,
-            id="active",
-        ),
-        pytest.param(
-            _v4_phase("cold"),
-            2_255_952_015,
-            id="cold",
-        ),
-        pytest.param(
-            _v4_phase("sensitivity"),
-            2_527_074_307,
-            id="sensitivity",
-        ),
-        pytest.param(
-            probe_cells,
-            2_502_144_019,
-            id="probe",
-        ),
-        pytest.param(
-            smoke_cells,
-            3_139_303_506,
-            id="smoke",
-        ),
-        pytest.param(
-            _v4_validation("primary"),
-            503_062_652,
-            id="validation-primary",
-        ),
-        pytest.param(
-            _v4_validation("cold"),
-            4_195_228_211,
-            id="validation-cold",
-        ),
-        pytest.param(
-            _v4_validation("sensitivity"),
-            1_434_493_908,
-            id="validation-sensitivity",
-        ),
-    ],
-)
-def test_v4_registration_plans_the_same_cells(
-    plan: Callable[[Registration], tuple[Cell, ...]], expected: int
-) -> None:
-    v4 = Registration.load(_CONFIG)
-
-    assert _checksum([asdict(cell) for cell in plan(v4)]) == expected
-
-
-def test_v4_freezing_keeps_its_frozen_block_layout(
+def test_freezing_keeps_the_registered_frozen_block_layout(
     tmp_path: Path, registration: Registration
 ) -> None:
     recorder = _FakeRecorder(
@@ -1513,16 +1409,16 @@ def test_v4_freezing_keeps_its_frozen_block_layout(
 
     run.freeze(config, report)
 
-    v4 = Registration.load(_CONFIG)
+    registered = Registration.load(_CONFIG)
     layout = {
         key: list(cast("JsonDict", value))
-        for key, value in v4.section("frozen").items()
+        for key, value in registered.section("frozen").items()
     }
     refrozen = Registration.load(config).section("frozen")
     assert {key: list(cast("JsonDict", value)) for key, value in refrozen.items()} == (
         layout
     )
-    frozen = v4.section("frozen")
+    frozen = registered.section("frozen")
     summary = cast("JsonDict", frozen["calibration_summary"])
     report.write_text(
         json.dumps(
@@ -1567,11 +1463,11 @@ def _phase_plan(registration: Registration, *, phase: str) -> tuple[Cell, ...]:
     ],
 )
 def test_v5_plans_every_candidate_path(
-    v5_frozen: Registration,
+    frozen: Registration,
     plan: Callable[[Registration], tuple[Cell, ...]],
     paths: set[str],
 ) -> None:
-    cells = plan(v5_frozen)
+    cells = plan(frozen)
 
     for block in {cell.block for cell in cells}:
         assert {cell.path for cell in cells if cell.block == block} == paths
@@ -1579,17 +1475,14 @@ def test_v5_plans_every_candidate_path(
 
 @pytest.mark.parametrize(
     ("candidates", "confidence"),
-    [
-        pytest.param(("shared-index",), 0.95, id="one-candidate"),
-        pytest.param(("shared", "shared-index"), 0.975, id="two-candidates"),
-    ],
+    [pytest.param(("shared-index",), 0.95, id="one-candidate")],
 )
 def test_gate_output_names_each_candidate(
-    v5_frozen: Registration, candidates: tuple[PathKind, ...], confidence: float
+    frozen: Registration, candidates: tuple[PathKind, ...], confidence: float
 ) -> None:
-    raw = copy.deepcopy(v5_frozen.raw)
+    raw = copy.deepcopy(frozen.raw)
     raw["paths"] = [*BASELINES, *candidates]
-    registration = replace(v5_frozen, raw=raw)
+    registration = replace(frozen, raw=raw)
     records = _comparison_records(
         registration, shared_pss=50.0, blocks=6, phase="screening", complete=True
     )
@@ -1910,6 +1803,14 @@ def test_unsupported_registration_settings_are_rejected(
         Registration(raw, concurrent.digest)
 
 
+def test_registrations_without_paths_are_rejected(concurrent: Registration) -> None:
+    raw = copy.deepcopy(concurrent.raw)
+    del raw["paths"]
+
+    with pytest.raises(BenchmarkConfigurationError, match="removed socket-owner path"):
+        Registration(raw, concurrent.digest)
+
+
 @given(
     workers=st.integers(min_value=1, max_value=8),
     hot_keys=st.integers(min_value=1, max_value=64),
@@ -2103,6 +2004,10 @@ def test_analysis_command_describes_an_ungated_registration(
     )
 
 
+def _checksum(value: object) -> int:
+    return zlib.crc32(json.dumps(value, default=list, sort_keys=True).encode())
+
+
 @pytest.mark.parametrize(
     ("phase", "blocks", "shared_pss", "expected"),
     [
@@ -2143,9 +2048,9 @@ def test_gated_decisions_are_unchanged(
     verdicts = cast("dict[str, str]", decision.pop("verdicts"))
     for key in ("comparisons", "failed"):
         for comparison in cast("list[JsonDict]", decision[key]):
-            assert comparison.pop("candidate") == "shared"
+            assert comparison.pop("candidate") == "shared-index"
 
-    assert _checksum({**decision, "verdict": verdicts.pop("shared")}) == expected
+    assert _checksum({**decision, "verdict": verdicts.pop("shared-index")}) == expected
     assert not verdicts
 
 
@@ -2212,7 +2117,9 @@ def test_cold_workers_on_one_owner_warm_a_key_that_no_worker_measures(
     one_free_key = 255
 
     specs = _cold_specs(
-        _with_assignment(concurrent_frozen, "partitioned"), one_free_key, "shared"
+        _with_assignment(concurrent_frozen, "partitioned"),
+        one_free_key,
+        "shared-index",
     )
 
     measured = frozenset().union(*map(_measured, specs))
@@ -2407,9 +2314,15 @@ def test_shared_key_assignment_allows_the_shared_path_without_cold_windows(
     concurrent: Registration,
 ) -> None:
     raw = copy.deepcopy(concurrent.raw)
-    raw["paths"] = ["direct", "independent", "shared"]
+    raw["paths"] = ["direct", "independent", "shared-index"]
+    raw["shared_index"] = {
+        "slots": 256,
+        "arena_bytes": 1_048_576,
+        "namespaces": 1,
+        "ring_tokens": 1024,
+    }
 
-    assert "shared" in Registration(raw, concurrent.digest).paths
+    assert "shared-index" in Registration(raw, concurrent.digest).paths
 
 
 def test_mixed_windows_describe_pooled_request_percentiles(
@@ -2452,7 +2365,7 @@ def test_descriptive_analysis_checks_the_shared_owner_stream(
     cell = next(
         cell
         for cell in comparison_cells(frozen, "confirmation")
-        if cell.path == "shared"
+        if cell.path == "shared-index"
     )
     record = _record(cell)
     cast("JsonDict", record["owner"]).update(owner)

@@ -692,10 +692,12 @@ impl State {
         }
     }
     fn residency(&self) -> Option<&shared::Residency> {
-        self.shared.as_deref()?.residency.as_ref()
+        self.shared.as_deref().map(|shared| &shared.residency)
     }
     fn residency_mut(&mut self) -> Option<&mut shared::Residency> {
-        self.shared.as_deref_mut()?.residency.as_mut()
+        self.shared
+            .as_deref_mut()
+            .map(|shared| &mut shared.residency)
     }
     fn payload(&self, py: Python<'_>, slot: u64, node: &Node) -> Option<Py<PyBytes>> {
         match node.payload() {
@@ -1352,12 +1354,8 @@ impl State {
             registry.clear_sources(id);
         }
         let heads: Vec<_> = namespace.identities.values().copied().collect();
-        if let Some(residency) = self
-            .shared
-            .as_deref()
-            .and_then(|shared| shared.residency.as_ref())
-        {
-            residency.epoch_changed(id, generation);
+        if let Some(shared) = self.shared.as_deref() {
+            shared.residency.epoch_changed(id, generation);
         }
         let mut identities = Vec::new();
         for first in heads {
@@ -1419,9 +1417,7 @@ impl State {
         }
         if let Some(shared) = self.shared.as_deref_mut() {
             shared.probes.clear();
-            if let Some(residency) = shared.residency.as_mut() {
-                residency.clear();
-            }
+            shared.residency.clear();
         }
         let storage = ClosedStorage {
             _rows: std::mem::take(&mut self.rows),

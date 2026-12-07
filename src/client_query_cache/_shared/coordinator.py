@@ -18,7 +18,7 @@ from bson.int64 import Int64
 from pymongo import MongoClient
 from pymongo.monitoring import CommandListener
 
-from client_query_cache._core.config import DEFAULT_MAX_NAMESPACES, CacheConfig
+from client_query_cache._core.config import CacheConfig
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.errors import (
     CacheConfigurationError,
@@ -104,7 +104,7 @@ class OwnerConfig:
     max_entry_bytes: PositiveInt
     max_await_time_ms: MaxAwaitTimeMs
     limits: TransportLimits
-    shared_index: SharedIndexLimits | None = None
+    shared_index: SharedIndexLimits
     enable_telemetry: bool = False
 
     @property
@@ -115,7 +115,7 @@ class OwnerConfig:
 class UpstreamProgress(CommandListener):
     def __init__(
         self,
-        publish: Callable[[str, NonNegativeInt], None] | None = None,
+        publish: Callable[[str, NonNegativeInt], None],
         *,
         expiry_seconds: PositiveFloat,
         enable_telemetry: bool = False,
@@ -162,8 +162,7 @@ class UpstreamProgress(CommandListener):
                         if now - previous > self._expiry_seconds:
                             self._fresh_since[event.database_name] = now
                 self.observed[event.database_name] = now
-                if self._publish is not None:
-                    self._publish(event.database_name, now_ns)
+                self._publish(event.database_name, now_ns)
 
     def fresh_since(self, database: str) -> NonNegativeFloat | None:
         require_telemetry(enabled=self._fresh_since is not None)
@@ -286,24 +285,21 @@ class SharedCacheOwner:
         self.config = config
         self._admission_poll_until: NonNegativeFloat = 0.0
         self.incarnation = Int64(secrets.randbits(63))
-        self._index: OwnerIndex | None = None
         self._rings: dict[NonNegativeInt, SessionRing] = {}
         self._database_slots = {
             database: slot for slot, database in enumerate(config.databases)
         }
         limits = config.shared_index
-        if limits is not None:
-            self._index = OwnerIndex(
-                limits.slots,
-                limits.arena_bytes,
-                len(config.databases),
-                limits.namespaces,
-                int(self.incarnation),
-                round(config.limits.progress_expiry_seconds * 1e9),
-            )
-            self._index.enable_capture(limits.local_miss_admission)
+        self._index = OwnerIndex(
+            limits.slots,
+            limits.arena_bytes,
+            len(config.databases),
+            limits.namespaces,
+            int(self.incarnation),
+            round(config.limits.progress_expiry_seconds * 1e9),
+        )
         self.progress = UpstreamProgress(
-            None if self._index is None else self._publish_progress,
+            self._publish_progress,
             expiry_seconds=config.limits.progress_expiry_seconds,
             enable_telemetry=config.enable_telemetry,
         )
@@ -312,17 +308,16 @@ class SharedCacheOwner:
             event_listeners=[self.progress],
             **config.client_options,  # type: ignore[arg-type]
         )
-        namespaces = DEFAULT_MAX_NAMESPACES if limits is None else limits.namespaces
         self.core = SharedOwnerCore(
             CacheConfig(
                 enable_telemetry=config.enable_telemetry,
                 budget_bytes=config.budget_bytes,
                 max_entry_bytes=config.max_entry_bytes,
-                max_namespaces=namespaces,
+                max_namespaces=limits.namespaces,
             ),
             self._index,
             list(config.databases),
-            namespaces,
+            limits.namespaces,
             _METADATA_PROBE_TTL_SECONDS,
         )
         self.streams = ChangeStreamCoordinator(
@@ -350,7 +345,6 @@ class SharedCacheOwner:
         return self._counters
 
     def _publish_progress(self, database: str, now_ns: NonNegativeInt) -> None:
-        assert self._index is not None
         self._index.set_progress(self._database_slots[database], now_ns)
 
     def bind(self) -> None:
@@ -489,16 +483,12 @@ class SharedCacheOwner:
             for connection in self._connections.values():
                 if connection.session == handle.session:
                     connection.handles.discard(handle_id)
-        if self._index is not None:
-            self._drain_rings()
+        self._drain_rings()
 
     def _drain_rings(self) -> None:
         for ring in self._rings.values():
             self.core.touch(ring)
-        limits = self.config.shared_index
-        assert limits is not None
-        if limits.native_admission_queue:
-            self._drain_admissions()
+        self._drain_admissions()
 
     def _drain_admissions(self, *, all_pending: bool = False) -> None:
         # Rejection detaches a control peer and mutates the connection table.
@@ -642,15 +632,13 @@ class SharedCacheOwner:
                         "reason": BypassReason.METADATA_UNAVAILABLE.value,
                     }
                 epoch, index_generation, slot = generations
-                metadata: Message = {
+                assert slot is not None
+                return {
                     "r": "ok",
                     "epoch": epoch,
                     "index_generation": index_generation,
+                    "slot": slot,
                 }
-                if self._index is not None:
-                    assert slot is not None
-                    metadata["slot"] = slot
-                return metadata
             case "select-identity":
                 refresh = self._epoch_reply(namespace, message["epoch"])
                 if refresh is not None:
@@ -727,9 +715,7 @@ class SharedCacheOwner:
                         now,
                         shape=shape.discriminator,
                         find_source=shape.source,
-                        shape_key=b""
-                        if self._index is None
-                        else self._keys.find(shape.family, limit)[1],
+                        shape_key=self._keys.find(shape.family, limit)[1],
                     ),
                 }
         raise ProtocolError("unknown operation")
@@ -755,20 +741,12 @@ class SharedCacheOwner:
             control = message["role"] == "control"
         except KeyError:
             control = False
-        if control and (self._index is None or self.config.shared_index is None):
-            if self._counters is not None:
-                self._counters.configuration_mismatches += 1
-            return {"r": "error", "reason": "shared-index-disabled"}
         connection.session = self._next_session
         self._next_session += 1
         if control:
-            assert self._index is not None
-            assert self.config.shared_index is not None
             ring = self._index.session_ring(
                 self.config.shared_index.ring_tokens,
-                self.config.limits.queued_bytes_per_connection
-                if self.config.shared_index.native_admission_queue
-                else 0,
+                self.config.limits.queued_bytes_per_connection,
                 enable_telemetry=self.config.enable_telemetry,
             )
             self._rings[connection.session] = ring
@@ -789,8 +767,6 @@ class SharedCacheOwner:
         value = message["value"]
         if not isinstance(value, bytes):
             raise ProtocolError("local admission value must be encoded bytes")
-        if self._index is None:
-            raise ProtocolError("local admission requires a shared index")
         slot = _capture_words(message["slot"], 2)
         with self.progress._lock:
             if self._gate(namespace.database, time.monotonic()) is not None:
@@ -897,14 +873,13 @@ class SharedCacheOwner:
         require_telemetry(enabled=self.config.enable_telemetry)
         assert self._counters is not None
         snapshot = self.core.snapshot()
-        shared_index = self.config.shared_index
         return {
             "scope": "group",
             "incarnation": self.incarnation,
             "observed_monotonic": now,
             "uptime_seconds": now - self._started,
             "limits": {
-                "index_entries": None if shared_index is None else shared_index.slots,
+                "index_entries": self.config.shared_index.slots,
                 "namespaces": self.core.max_namespaces,
                 "connections": self.config.limits.connections,
             },
@@ -926,9 +901,7 @@ class SharedCacheOwner:
                     "available": self.core.is_database_available(database),
                     "progress_fresh": self.lease_fresh(database, now),
                     "fresh_since": self.progress.fresh_since(database),
-                    "available_since": None
-                    if self._index is None
-                    else self.core.available_since(database),
+                    "available_since": self.core.available_since(database),
                     "status": self._stream_status(database, now).value,
                 }
                 for database in self.config.databases
@@ -937,9 +910,7 @@ class SharedCacheOwner:
             "connections": len(self._connections),
             "upstream_commands": self.progress.snapshot(),
             "counters": asdict(self._counters),
-            "shared_index": None
-            if self._index is None
-            else {
+            "shared_index": {
                 "published": self._index.published(),
                 "sessions": len(self._rings),
                 "dropped_touches": sum(ring.dropped() for ring in self._rings.values()),

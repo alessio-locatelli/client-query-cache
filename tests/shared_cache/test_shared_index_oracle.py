@@ -46,6 +46,7 @@ _EXPIRY_NS = 60 * 10**9
 _PROBE_TTL_SECONDS = 30.0
 _SLOTS = 64
 _ARENA_BYTES = 64 * 1024
+_ADMISSION_BYTES = 4_096
 _SINGLE_PUBLICATION_ARENA = 176
 _RING_TOKENS = 4_096
 _STALE_PROGRESS_NS = 1
@@ -112,7 +113,7 @@ def make_shared_index() -> Iterator[Callable[..., _SharedIndex]]:
     ) -> _SharedIndex:
         index = OwnerIndex(slots, arena_bytes, 1, 1, 1, _EXPIRY_NS)
         core = _shared_core(index, config or CacheConfig(max_namespaces=1), 1)
-        ring = index.session_ring(ring_tokens)
+        ring = index.session_ring(ring_tokens, _ADMISSION_BYTES)
         descriptor = index.reader_descriptor()
         reader = ReaderIndex(descriptor, ring.descriptor())
         ring.close_descriptor()
@@ -406,9 +407,8 @@ class _SharedIndexMachine(RuleBasedStateMachine):
         self.index = OwnerIndex(
             _SLOTS, _ARENA_BYTES, 1, len(_NAMESPACES), 1, _EXPIRY_NS
         )
-        self.index.enable_capture(enabled=True)
         self.core = _shared_core(self.index, _EVICTING_BUDGET, len(_NAMESPACES))
-        ring = self.index.session_ring(_RING_TOKENS)
+        ring = self.index.session_ring(_RING_TOKENS, _ADMISSION_BYTES)
         descriptor = self.index.reader_descriptor()
         self.reader = ReaderIndex(descriptor, ring.descriptor())
         ring.close_descriptor()

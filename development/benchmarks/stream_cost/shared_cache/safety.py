@@ -19,12 +19,12 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from collections.abc import Set as AbstractSet
 
-    from client_query_cache._shared.adapters import (
-        AsyncSharedCacheManager,
-        SharedCacheManager,
-    )
     from client_query_cache._shared.attachment import AttachmentConfig
     from client_query_cache._types import BsonDict
+    from client_query_cache.asynchronous._shared import (
+        SharedCacheManager as AsyncSharedCacheManager,
+    )
+    from client_query_cache.synchronous._shared import SharedCacheManager
 
 
 @lru_cache(maxsize=1024)
