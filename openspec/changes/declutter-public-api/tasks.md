@@ -2,7 +2,7 @@
 
 ## 1. Benchmark capture feasibility
 
-- [ ] 1.1 Prototype the harness capture from `design.md` D2 in `development/benchmarks/stream_cost/`: wrap the private invalidation path of one manager, record wall-clock and monotonic apply readings, and compare them with the current `invalidation_apply_readings` for one matched pair (`just pytest -- tests/benchmark/stream_cost -k pair_runner`). Record the outcome in `design.md` D2. If the fidelity is insufficient, stop and update the delta specs before continuing.
+- [x] 1.1 Prototype the harness capture from `design.md` D2 in `development/benchmarks/stream_cost/`: wrap the private invalidation path of one manager, record wall-clock and monotonic apply readings, and compare them with the current `invalidation_apply_readings` for one matched pair (`just pytest -- tests/benchmark/stream_cost -k pair_runner`). Record the outcome in `design.md` D2. If the fidelity is insufficient, stop and update the delta specs before continuing.
 
 ## 2. Public surface
 

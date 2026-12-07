@@ -71,7 +71,7 @@ The user chose this over keeping them as private hooks. The lag-window configura
 
 - Alternative: underscore-private hooks with a `production-library-scope` amendment. Pros: small benchmark changes. Cons: the installed package keeps benchmark-only code.
 - Alternative: keep a private counter reset for benchmarks. Cons: its only production caller, stream recovery, should not reset monotonic counters, which leaves benchmarks as the sole consumer.
-- Unknown: whether harness-side wrapping records apply timestamps with the fidelity the stream-cost lag requirements need. Task 1.1 settles it before the deletion. If it cannot, the change is updated to drop the affected benchmark evidence requirements, and the decision is recorded here.
+- Resolved by task 1.1: harness-side wrapping keeps the fidelity the stream-cost lag requirements need. The CacheCore is a native class whose methods cannot be wrapped per instance, so the harness replaces the private `stream_events._record_invalidation` function and filters by the manager's core. In one matched consolidated-stream pair (two runs of 100 and 130 relevant writes, 10 windows of 10 events, separations 0 and 3), the harness captured the same invalidation count, window count, window sizes, and number of apply readings as `invalidation_apply_readings`. Its wall-clock and monotonic readings preceded the library's by 5.5 to 63 µs (median 12 to 15 µs), and raw lag differed by the same amount, three orders of magnitude below the millisecond precision of the event `wallTime` and the 1-second clock-drift tolerance. No benchmark evidence requirement is dropped.
 
 ### D3: Snapshots report actionable retention
 
