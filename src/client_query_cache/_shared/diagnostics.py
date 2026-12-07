@@ -102,64 +102,36 @@ class SharedOwnerSnapshot:
     streams: tuple[SharedDatabaseHealth, ...]
 
 
-class _Limits(TypedDict):
-    index_entries: PositiveInt
-    namespaces: PositiveInt
-    connections: PositiveInt
-
-
-class _Cache(TypedDict):
-    used_bytes: NonNegativeInt
-    budget_bytes: PositiveInt
-    evictions: NonNegativeInt
-
-
-class _Database(TypedDict):
-    status: str
-
-
-class _Counters(TypedDict):
-    connections_rejected: NonNegativeInt
-
-
-class _SharedIndex(TypedDict):
-    published: NonNegativeInt
+class _Usage(TypedDict):
+    in_use: NonNegativeInt
+    limit: PositiveInt
 
 
 class _Observation(TypedDict):
     incarnation: int
     uptime_seconds: NonNegativeFloat
-    limits: _Limits
-    namespaces: NonNegativeInt
-    connections: NonNegativeInt
-    cache: _Cache
-    counters: _Counters
-    shared_index: _SharedIndex
-    databases: dict[str, _Database]
+    cache_bytes: _Usage
+    index_entries: _Usage
+    namespaces: _Usage
+    connections: _Usage
+    evictions: NonNegativeInt
+    rejected_connections: NonNegativeInt
+    streams: dict[str, str]
 
 
 def owner_snapshot_from_wire(reply: Message) -> SharedOwnerSnapshot:
-    return _snapshot(cast("_Observation", reply))
-
-
-def _snapshot(observation: _Observation) -> SharedOwnerSnapshot:
-    limits = observation["limits"]
-    cache = observation["cache"]
+    observation: _Observation = cast("_Observation", reply)
     return SharedOwnerSnapshot(
         incarnation=int(observation["incarnation"]),
         uptime_seconds=observation["uptime_seconds"],
-        cache_bytes=SharedCapacityUsage(cache["used_bytes"], cache["budget_bytes"]),
-        index_entries=SharedCapacityUsage(
-            observation["shared_index"]["published"], limits["index_entries"]
-        ),
-        namespaces=SharedCapacityUsage(observation["namespaces"], limits["namespaces"]),
-        connections=SharedCapacityUsage(
-            observation["connections"], limits["connections"]
-        ),
-        evictions=cache["evictions"],
-        rejected_connections=observation["counters"]["connections_rejected"],
+        cache_bytes=SharedCapacityUsage(**observation["cache_bytes"]),
+        index_entries=SharedCapacityUsage(**observation["index_entries"]),
+        namespaces=SharedCapacityUsage(**observation["namespaces"]),
+        connections=SharedCapacityUsage(**observation["connections"]),
+        evictions=observation["evictions"],
+        rejected_connections=observation["rejected_connections"],
         streams=tuple(
-            SharedDatabaseHealth(name, SharedStreamStatus(database["status"]))
-            for name, database in observation["databases"].items()
+            SharedDatabaseHealth(name, SharedStreamStatus(status))
+            for name, status in observation["streams"].items()
         ),
     )

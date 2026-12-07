@@ -14,7 +14,6 @@ from client_query_cache._core.async_cleanup import join_cleanup
 from client_query_cache._core.errors import (
     CacheClosedError,
     CacheConfigurationError,
-    require_telemetry,
 )
 from client_query_cache._shared.wire import (
     LENGTH_BYTES,
@@ -91,22 +90,6 @@ class AttachmentConfig:
 
 
 @dataclass(slots=True)
-class EndpointCounters:
-    requests: NonNegativeInt = 0
-    timeouts: NonNegativeInt = 0
-    failures: NonNegativeInt = 0
-    connects: NonNegativeInt = 0
-    late_replies: NonNegativeInt = 0
-    one_way: NonNegativeInt = 0
-    native_admissions: NonNegativeInt = 0
-    native_admission_drops: NonNegativeInt = 0
-    native_admission_recoveries: NonNegativeInt = 0
-    dropped_one_way: NonNegativeInt = 0
-    bytes_sent: NonNegativeInt = 0
-    bytes_received: NonNegativeInt = 0
-
-
-@dataclass(slots=True)
 class AdmissionRecovery:
     awaiting_capacity: bool = False
     fallback_until: NonNegativeFloat = 0.0
@@ -142,32 +125,21 @@ class AdmissionRecovery:
 def _one_way_frame(
     message: Message,
     config: AttachmentConfig,
-    counters: EndpointCounters | None,
     reader: ReaderIndex | None,
     recovery: AdmissionRecovery,
-) -> tuple[bytes, PositiveInt] | None:
+) -> bytes | None:
     message["v"] = PROTOCOL_VERSION
     message["id"] = 0
     frame = encode_frame(message)
-    frame_bytes = len(frame)
-    if frame_bytes - LENGTH_BYTES > config.frame_limit:
-        if counters is not None:
-            counters.dropped_one_way += 1
+    if len(frame) - LENGTH_BYTES > config.frame_limit:
         return None
     if reader is not None:
         generation = recovery.generation if recovery.awaiting_capacity else None
         if reader.enqueue_admission(frame):
-            if counters is not None:
-                counters.native_admissions += 1
             if generation is not None:
-                recovered = recovery.enqueued(generation)
-                if recovered and counters is not None:
-                    counters.native_admission_recoveries += 1
-            if counters is not None:
-                counters.one_way += 1
-                counters.bytes_sent += frame_bytes
+                recovery.enqueued(generation)
             return None
-    return frame, frame_bytes
+    return frame
 
 
 def _accepted(reply: Message) -> Message:
@@ -208,12 +180,10 @@ def _handshake_reply(
     return _accepted(decode_frame(bytes(inbox[LENGTH_BYTES:end])))
 
 
-def _reader(
-    received: list[int], reply: Message, *, enable_telemetry: bool
-) -> ReaderIndex:
+def _reader(received: list[int], reply: Message) -> ReaderIndex:
     if len(received) != _CONTROL_DESCRIPTORS:
         raise ProtocolError("the handshake carries exactly two descriptors")
-    reader = ReaderIndex(received[0], received[1], enable_telemetry)
+    reader = ReaderIndex(received[0], received[1])
     if reader.incarnation != reply["incarnation"]:
         raise ProtocolError("the index belongs to another owner incarnation")
     return reader
@@ -226,11 +196,7 @@ def control_handshake(config: AttachmentConfig) -> ControlAttachment:
         sock.settimeout(_ATTACH_DEADLINE_SECONDS)
         sock.connect(config.socket_path)
         sock.sendall(encode_frame(config.hello(role="control")))
-        reader = _reader(
-            received,
-            _handshake_reply(sock, config, received),
-            enable_telemetry=config.enable_telemetry,
-        )
+        reader = _reader(received, _handshake_reply(sock, config, received))
     except BaseException:
         sock.close()
         raise
@@ -387,12 +353,7 @@ class _SyncConnection:
         self.inbox = bytearray()
         self.next_id = 1
 
-    def receive(
-        self,
-        deadline: NonNegativeFloat,
-        limit: PositiveInt,
-        counters: EndpointCounters | None,
-    ) -> Message:
+    def receive(self, deadline: NonNegativeFloat, limit: PositiveInt) -> Message:
         while True:
             if len(self.inbox) >= LENGTH_BYTES:
                 end = LENGTH_BYTES + frame_length(
@@ -406,8 +367,6 @@ class _SyncConnection:
             chunk = self.sock.recv(_RECEIVE_BYTES)
             if not chunk:
                 raise ConnectionResetError("owner closed the attachment")
-            if counters is not None:
-                counters.bytes_received += len(chunk)
             self.inbox += chunk
 
 
@@ -427,7 +386,6 @@ class _Lease:
 class SyncEndpoint:
     __slots__ = (
         "_connections",
-        "_counters",
         "_local",
         "_lock",
         "_pid",
@@ -444,16 +402,9 @@ class SyncEndpoint:
         self._lock = threading.Lock()
         self._connections: set[_SyncConnection] | None = set()
         self._retry_after = 0.0
-        self._counters = EndpointCounters() if config.enable_telemetry else None
         self.admission_recovery = AdmissionRecovery()
         self.incarnation: object = None
         self._connect(time.monotonic() + config.rpc_deadline_seconds)
-
-    @property
-    def counters(self) -> EndpointCounters:
-        require_telemetry(enabled=self.config.enable_telemetry)
-        assert self._counters is not None
-        return self._counters
 
     def _check_owner(self) -> None:
         if os.getpid() != self._pid:
@@ -470,8 +421,6 @@ class SyncEndpoint:
             if not attachment_unavailable(error):
                 raise
             self._retry_after = time.monotonic() + _RETRY_SECONDS
-            if self._counters is not None:
-                self._counters.failures += 1
             return None
         except BaseException:
             sock.close()
@@ -486,8 +435,6 @@ class SyncEndpoint:
                 sock.close()
                 return None
             self._connections.add(connection)
-        if self._counters is not None:
-            self._counters.connects += 1
         self.incarnation = reply["incarnation"]
         self._local.lease = _Lease(connection, self._release)
         return connection
@@ -516,9 +463,7 @@ class SyncEndpoint:
         connection.sock.connect(self.config.socket_path)
         frame = encode_frame(self.config.hello())
         connection.sock.sendall(frame)
-        if self._counters is not None:
-            self._counters.bytes_sent += len(frame)
-        return connection.receive(deadline, self.config.frame_limit, self._counters)
+        return connection.receive(deadline, self.config.frame_limit)
 
     def _current(self, deadline: NonNegativeFloat) -> _SyncConnection | None:
         connection = self._leased()
@@ -538,8 +483,6 @@ class SyncEndpoint:
         connection = self._current(deadline)
         if connection is None:
             return None
-        if self._counters is not None:
-            self._counters.requests += 1
         message["v"] = PROTOCOL_VERSION
         message["id"] = connection.next_id
         connection.next_id += 1
@@ -547,58 +490,38 @@ class SyncEndpoint:
         try:
             connection.sock.settimeout(max(deadline - time.monotonic(), 0.000001))
             connection.sock.sendall(frame)
-            if self._counters is not None:
-                self._counters.bytes_sent += len(frame)
-            return connection.receive(deadline, self.config.frame_limit, self._counters)
-        except TimeoutError:
-            if self._counters is not None:
-                self._counters.timeouts += 1
+            return connection.receive(deadline, self.config.frame_limit)
         except OSError:
-            if self._counters is not None:
-                self._counters.failures += 1
-        self._drop()
-        return None
+            self._drop()
+            return None
 
     def send(self, message: Message, reader: ReaderIndex | None = None) -> None:
         self._check_owner()
         if self._connections is None:
-            if self._counters is not None:
-                self._counters.dropped_one_way += 1
             return
-        prepared = None
+        frame = None
         if reader is not None:
-            prepared = _one_way_frame(
-                message, self.config, self._counters, reader, self.admission_recovery
+            frame = _one_way_frame(
+                message, self.config, reader, self.admission_recovery
             )
-            if prepared is None:
+            if frame is None:
                 return
         connection = self._leased()
         if connection is None:
-            if self._counters is not None:
-                self._counters.dropped_one_way += 1
-            if prepared is not None:
-                if self._counters is not None:
-                    self._counters.native_admission_drops += 1
+            if frame is not None:
                 self.admission_recovery.dropped()
             return
-        if prepared is None:
-            prepared = _one_way_frame(
-                message, self.config, self._counters, reader, self.admission_recovery
+        if frame is None:
+            frame = _one_way_frame(
+                message, self.config, reader, self.admission_recovery
             )
-            if prepared is None:
+            if frame is None:
                 return
-        frame, frame_bytes = prepared
         try:
             connection.sock.settimeout(self.config.rpc_deadline_seconds)
             connection.sock.sendall(frame)
         except OSError:
-            if self._counters is not None:
-                self._counters.dropped_one_way += 1
             self._drop()
-            return
-        if self._counters is not None:
-            self._counters.one_way += 1
-            self._counters.bytes_sent += frame_bytes
 
     def close(self) -> None:
         with self._lock:
@@ -614,7 +537,6 @@ class AsyncEndpoint:
     __slots__ = (
         "_closed",
         "_connect_lock",
-        "_counters",
         "_pending",
         "_pid",
         "_reader_task",
@@ -637,7 +559,6 @@ class AsyncEndpoint:
         self._writer: asyncio.StreamWriter | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._retry_after = 0.0
-        self._counters = EndpointCounters() if config.enable_telemetry else None
         self.admission_recovery = AdmissionRecovery()
         self.incarnation: object = None
         self.next_id = 1
@@ -651,12 +572,6 @@ class AsyncEndpoint:
         except TimeoutError:
             endpoint._unreachable()
         return endpoint
-
-    @property
-    def counters(self) -> EndpointCounters:
-        require_telemetry(enabled=self.config.enable_telemetry)
-        assert self._counters is not None
-        return self._counters
 
     def _check_owner(self) -> None:
         if os.getpid() != self._pid:
@@ -679,8 +594,6 @@ class AsyncEndpoint:
                 return self._unreachable()
             frame = encode_frame(self.config.hello())
             writer.write(frame)
-            if self._counters is not None:
-                self._counters.bytes_sent += len(frame)
             try:
                 reply = _accepted(await self._read_frame(reader))
             except asyncio.IncompleteReadError:
@@ -698,8 +611,6 @@ class AsyncEndpoint:
 
     def _unreachable(self) -> bool:
         self._retry_after = time.monotonic() + _RETRY_SECONDS
-        if self._counters is not None:
-            self._counters.failures += 1
         return False
 
     def _install(
@@ -711,8 +622,6 @@ class AsyncEndpoint:
         if self._closed:
             writer.close()
             return False
-        if self._counters is not None:
-            self._counters.connects += 1
         self.incarnation = reply["incarnation"]
         self._writer = writer
         self._reader_task = asyncio.create_task(self._read_loop(reader, writer))
@@ -721,8 +630,6 @@ class AsyncEndpoint:
     async def _read_frame(self, reader: asyncio.StreamReader) -> Message:
         header = await reader.readexactly(LENGTH_BYTES)
         body = await reader.readexactly(frame_length(header, self.config.frame_limit))
-        if self._counters is not None:
-            self._counters.bytes_received += LENGTH_BYTES + len(body)
         return decode_frame(body)
 
     async def _read_loop(
@@ -751,8 +658,6 @@ class AsyncEndpoint:
             if not future.done():
                 future.set_result(message)
                 return
-        if self._counters is not None:
-            self._counters.late_replies += 1
         if message["r"] == "miss" and message["handle"] is not None:
             self.send({"op": "discard", "handle": message["handle"]})
 
@@ -784,8 +689,6 @@ class AsyncEndpoint:
             async with asyncio.timeout(self.config.rpc_deadline_seconds):
                 reply = await self._exchange(request_id, message, future)
         except TimeoutError:
-            if self._counters is not None:
-                self._counters.timeouts += 1
             self._retry_after = time.monotonic() + _RETRY_SECONDS
             if self._writer is not None:
                 self._abandon(self._writer)
@@ -795,11 +698,7 @@ class AsyncEndpoint:
                 del self._pending[request_id]
             except KeyError:
                 pass
-        if reply is _LOST:
-            if self._counters is not None:
-                self._counters.failures += 1
-            return None
-        return reply
+        return None if reply is _LOST else reply
 
     async def _exchange(
         self,
@@ -811,64 +710,45 @@ class AsyncEndpoint:
             return None
         writer = self._writer
         assert writer is not None
-        if self._counters is not None:
-            self._counters.requests += 1
         message["v"] = PROTOCOL_VERSION
         message["id"] = request_id
-        frame = encode_frame(message)
         self._pending[request_id] = (writer, future)
-        writer.write(frame)
-        if self._counters is not None:
-            self._counters.bytes_sent += len(frame)
+        writer.write(encode_frame(message))
         return await future
 
     def send(self, message: Message, reader: ReaderIndex | None = None) -> None:
         self._check_owner()
         if self._closed:
-            if self._counters is not None:
-                self._counters.dropped_one_way += 1
             return
-        prepared = None
+        frame = None
         if reader is not None:
-            prepared = _one_way_frame(
-                message, self.config, self._counters, reader, self.admission_recovery
+            frame = _one_way_frame(
+                message, self.config, reader, self.admission_recovery
             )
-            if prepared is None:
+            if frame is None:
                 return
         writer = self._writer
         if writer is None:
-            if self._counters is not None:
-                self._counters.dropped_one_way += 1
-            if prepared is not None:
-                if self._counters is not None:
-                    self._counters.native_admission_drops += 1
+            if frame is not None:
                 self.admission_recovery.dropped()
             return
-        if prepared is None:
-            prepared = _one_way_frame(
-                message, self.config, self._counters, reader, self.admission_recovery
+        if frame is None:
+            frame = _one_way_frame(
+                message, self.config, reader, self.admission_recovery
             )
-            if prepared is None:
+            if frame is None:
                 return
-        frame, frame_bytes = prepared
         if (
-            writer.transport.get_write_buffer_size() + frame_bytes
+            writer.transport.get_write_buffer_size() + len(frame)
             > self.config.frame_limit + LENGTH_BYTES
         ):
-            if self._counters is not None:
-                self._counters.dropped_one_way += 1
             if reader is not None:
-                if self._counters is not None:
-                    self._counters.native_admission_drops += 1
                 self.admission_recovery.dropped()
             if "handle" in message:
                 writer.transport.abort()
                 self._abandon(writer)
             return
         writer.write(frame)
-        if self._counters is not None:
-            self._counters.one_way += 1
-            self._counters.bytes_sent += frame_bytes
 
     async def close(self) -> None:
         self._closed = True

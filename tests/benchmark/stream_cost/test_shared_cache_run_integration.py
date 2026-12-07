@@ -16,7 +16,6 @@ from client_query_cache._types import (
     JsonDict,
     NonNegativeFloat,
     NonNegativeInt,
-    PositiveInt,
 )
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
 from development.benchmarks.stream_cost.shared_cache import run, window
@@ -156,16 +155,11 @@ def _assert_smoke_window(record: JsonDict, cell: Cell) -> None:
             cast("dict[str, NonNegativeInt]", owner["commands"])["stream:opened"] == 0
         )
         before = cast("JsonDict", owner["before"])
-        assert (
-            cast("dict[str, PositiveInt]", before["upstream_commands"])["stream:opened"]
-            == 1
-        )
+        assert list(cast("dict[str, str]", before["streams"]).values()) == ["healthy"]
     else:
         assert "owner" not in record
     if workload == "hot" and path == "shared-index":
-        assert [
-            cast("JsonDict", worker["endpoint"])["requests"] for worker in workers
-        ] == [0] * cell.workers
+        assert [worker["owner_requests"] for worker in workers] == [0] * cell.workers
     if workload == "active" and path != "direct":
         lag_owner = owner if path != "independent" else workers[0]["lag"]
         assert cast("JsonDict", lag_owner)["invalidations"] == 200
@@ -289,7 +283,11 @@ class _Failure:
         ),
         pytest.param(
             _Failure(
-                "hot", "shared-index", "_workload", _more_entries, "not fully admitted"
+                "hot",
+                "shared-index",
+                "_workload",
+                _more_entries,
+                "did not publish the working set",
             ),
             id="shared-working-set",
         ),

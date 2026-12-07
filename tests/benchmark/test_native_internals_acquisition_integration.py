@@ -115,10 +115,10 @@ def test_queued_identity_admissions_drain_before_follow_up_hits(
     assert config["slots"] == 16_384
     owner = window["owner_after"]
     assert isinstance(owner, dict)
-    assert config["budget_bytes"] == owner["cache"]["budget_bytes"]
+    assert config["budget_bytes"] == owner["cache_bytes"]["limit"]
     drain = window["admission_drain"]
     assert isinstance(drain, dict)
-    assert drain["processed"] == drain["admitted"] == _WORKERS * _READS
+    assert drain["admitted"] == _WORKERS * _READS
     assert drain["worker_submitted"] == drain["worker_queued"] == _WORKERS * _READS
     assert drain["entries"] == _KEYS + _WORKERS * _READS
     observations = window["worker_observations"]

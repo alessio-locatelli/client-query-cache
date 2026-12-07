@@ -411,6 +411,7 @@ def test_shared_managers_export_worker_counters_without_contacting_the_owner(
     meter: Meter,
     reader: InMemoryMetricReader,
     shared_manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     observation = shared_manager._observation
     assert observation is not None
@@ -420,7 +421,8 @@ def test_shared_managers_export_worker_counters_without_contacting_the_owner(
     observation.record_bypass(SharedBypassReason.OWNER_UNAVAILABLE)
     observation.record_bypass(SharedBypassReason.SESSION)
     observation.record_oversized_bypass()
-    attempts = shared_manager._endpoint.counters.failures
+    owner_request = Mock(side_effect=AssertionError("metrics contacted the owner"))
+    monkeypatch.setattr(type(shared_manager._endpoint), "request", owner_request)
     snapshot = shared_manager.snapshot()
 
     register_cache_metrics(meter, shared_manager)
@@ -447,7 +449,7 @@ def test_shared_managers_export_worker_counters_without_contacting_the_owner(
         _attributes(point)["cache.bypass.reason"]: point.value for point in points
     } == {record.reason.value: record.count for record in snapshot.bypass_reasons}
     assert len(points) == len(SharedBypassReason)
-    assert shared_manager._endpoint.counters.failures == attempts
+    owner_request.assert_not_called()
 
 
 type Source = (

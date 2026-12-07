@@ -30,21 +30,10 @@ pub(super) struct Residency {
     tokens: HashMap<u64, Handle>,
     queries: HashMap<u64, HashSet<u64>>,
     identities: HashMap<u64, HashSet<u64>>,
-    available_since: Option<HashMap<Arc<str>, Option<f64>>>,
-}
-
-fn now_seconds() -> f64 {
-    monotonic_ns() as f64 / 1e9
 }
 
 impl Residency {
-    pub(super) fn new(
-        index: Py<OwnerIndex>,
-        databases: Vec<String>,
-        capacity: usize,
-        enable_telemetry: bool,
-    ) -> Self {
-        let now = enable_telemetry.then(now_seconds);
+    pub(super) fn new(index: Py<OwnerIndex>, databases: Vec<String>, capacity: usize) -> Self {
         let databases: HashMap<Arc<str>, usize> = databases
             .into_iter()
             .enumerate()
@@ -54,12 +43,6 @@ impl Residency {
             index.get().index.set_available(*slot, true);
         }
         Self {
-            available_since: now.map(|now| {
-                databases
-                    .keys()
-                    .map(|name| (name.clone(), Some(now)))
-                    .collect()
-            }),
             index,
             databases,
             capacity,
@@ -117,22 +100,7 @@ impl Residency {
         let Some(slot) = self.database(database) else {
             return;
         };
-        if let Some(since) = self
-            .available_since
-            .as_mut()
-            .and_then(|history| history.get_mut(database))
-        {
-            *since = available.then(now_seconds);
-        }
         self.index.get().index.set_available(slot, available);
-    }
-
-    pub(super) fn available_since(&self, database: &str) -> Option<f64> {
-        self.available_since
-            .as_ref()
-            .and_then(|history| history.get(database))
-            .copied()
-            .flatten()
     }
 
     pub(super) fn store(&self, payload: &[u8]) -> Option<Block> {
@@ -287,10 +255,6 @@ impl Residency {
         )
     }
 
-    pub(super) fn published_count(&self) -> usize {
-        self.index.get().writer().published()
-    }
-
     pub(super) fn clear(&mut self) {
         for (_row, block) in self.blocks.drain() {
             self.index.get().writer().release(block);
@@ -336,6 +300,7 @@ fn assigned(state: &State, key: &Names) -> Option<(usize, usize)> {
 #[pymethods]
 impl SharedOwner {
     #[new]
+    #[pyo3(signature = (config, index, databases, namespaces, probe_ttl_seconds, *, count_evictions = false))]
     fn new(
         py: Python<'_>,
         config: &Bound<'_, PyAny>,
@@ -343,16 +308,19 @@ impl SharedOwner {
         databases: Vec<String>,
         namespaces: usize,
         probe_ttl_seconds: f64,
+        count_evictions: bool,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let enable_telemetry = config.getattr("enable_telemetry")?.extract::<bool>()?;
         let shared = SharedState {
             probes: Probes::new((probe_ttl_seconds * 1e9) as u64),
-            residency: Residency::new(index, databases, namespaces, enable_telemetry),
+            residency: Residency::new(index, databases, namespaces),
         };
-        Ok(
-            PyClassInitializer::from(LocalOwner::create(py, Some(config), Some(shared))?)
-                .add_subclass(Self),
-        )
+        Ok(PyClassInitializer::from(LocalOwner::create(
+            py,
+            Some(config),
+            Some(shared),
+            count_evictions,
+        )?)
+        .add_subclass(Self))
     }
 
     fn begin_namespace_metadata_probe(
@@ -583,26 +551,13 @@ impl SharedOwner {
         }
     }
 
-    fn published(slf: &Bound<'_, Self>) -> usize {
-        residency(
-            &slf.as_super()
-                .get()
-                .state
-                .lock()
-                .expect("local owner mutex"),
-        )
-        .published_count()
-    }
-
-    fn available_since(slf: &Bound<'_, Self>, database: &str) -> PyResult<Option<f64>> {
-        slf.as_super().get().require_telemetry(slf.py())?;
-        Ok(residency(
-            &slf.as_super()
-                .get()
-                .state
-                .lock()
-                .expect("local owner mutex"),
-        )
-        .available_since(database))
+    fn usage(slf: &Bound<'_, Self>) -> (usize, u64) {
+        let state = slf
+            .as_super()
+            .get()
+            .state
+            .lock()
+            .expect("local owner mutex");
+        (state.used, state.evictions.expect("counted evictions"))
     }
 }

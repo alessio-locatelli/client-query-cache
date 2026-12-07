@@ -366,15 +366,12 @@ def capture_array() -> Workload:
 
 def new_owner(index: native.OwnerIndex) -> native.SharedOwnerCore:
     core = native.SharedOwnerCore(
-        CacheConfig(
-            budget_bytes=4 * 1024 * 1024,
-            max_entry_bytes=1024 * 1024,
-            enable_telemetry=CORE_TELEMETRY_POLICY.get(),
-        ),
+        CacheConfig(budget_bytes=4 * 1024 * 1024, max_entry_bytes=1024 * 1024),
         index,
         [NAMESPACE.database],
         16,
         OWNER_LEASE_SECONDS,
+        count_evictions=CORE_TELEMETRY_POLICY.get(),
     )
     CLEANUP.callback(core.close)
     core.set_database_available(NAMESPACE.database, available=True)
@@ -511,6 +508,7 @@ def shared_touch() -> Workload:
     slot = shared.slot
     epoch = shared.epoch
     shape = shared.shape
+    require(condition=len(identities) <= RING_TOKENS, reason="touches would overflow")
 
     def run() -> None:
         for identity in identities:
@@ -518,7 +516,6 @@ def shared_touch() -> Workload:
         touch(ring)
 
     run()
-    require(condition=shared.reader.dropped() == 0, reason="touches were dropped")
     return run, len(identities)
 
 
@@ -547,7 +544,8 @@ def owner_admission() -> Workload:
     payload = encode_value(documents(SMALL_BYTES, 1)[0], OPTIONS)
     shape = read_shape()
     shape_key = encode_key(shape)
-    core = new_owner(new_index())
+    index = new_index()
+    core = new_owner(index)
     windows = key_windows()
     identity_keys = {
         key: encode_key(canonicalize(order_sensitive_key(key)))
@@ -566,7 +564,7 @@ def owner_admission() -> Workload:
 
     for _ in range(CHURN_WINDOWS):
         run()
-    require(condition=core.published() > 0, reason="owner never published")
+    require(condition=index.published() > 0, reason="owner never published")
     return run, RESIDENT_KEYS
 
 

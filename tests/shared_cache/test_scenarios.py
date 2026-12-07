@@ -60,6 +60,7 @@ from tests.shared_cache.conftest import (
     local_observation,
     ready,
     select_identity,
+    settle,
     wait_for,
 )
 
@@ -72,7 +73,7 @@ if TYPE_CHECKING:
         SharedCacheManager as AsyncSharedCacheManager,
     )
     from tests.conftest import MongoDbUri
-    from tests.shared_cache.conftest import Owner, Payload
+    from tests.shared_cache.conftest import Owner, OwnerRequests, Payload
 
 pytestmark = pytest.mark.integration
 
@@ -162,7 +163,7 @@ def test_sync_and_async_workers_reuse_one_admitted_payload_across_processes(
     ready(manager, seeded_database)
     for index in range(DOCUMENTS):
         manager[seeded_database][COLLECTION].find_one({"_id": index})
-    wait_for(lambda: owner.observation()["cache"]["entry_count"] == DOCUMENTS)
+    wait_for(lambda: owner.entries() == DOCUMENTS)
 
     async def read_async() -> tuple[int, int]:
         async with async_shared_manager(owner, mongodb_uri) as async_manager:
@@ -182,7 +183,7 @@ def test_sync_and_async_workers_reuse_one_admitted_payload_across_processes(
     assert asyncio.run(read_async()) == (DOCUMENTS, 0)
     assert child == {"documents": DOCUMENTS, "hits": DOCUMENTS, "misses": 0}
     assert process.exitcode == 0
-    assert owner.observation()["cache"]["entry_count"] == DOCUMENTS
+    assert owner.entries() == DOCUMENTS
     assert owner.request("sample")["commands"]["stream:opened"] == 1
 
 
@@ -243,7 +244,7 @@ def test_owner_restart_fences_old_sessions_and_handles(
     assert local is not None
     wait_for(lambda: local.reader.detached)
     document = manager[seeded_database][COLLECTION].find_one({"_id": 4})
-    replacement = start_owner()
+    replacement = start_owner()  # pytriage: TR11 (reads need the owner)
     time.sleep(0.2)
     wait_for(
         lambda: (
@@ -257,8 +258,8 @@ def test_owner_restart_fences_old_sessions_and_handles(
     assert document == {"_id": 4, "payload": "value-4", "revision": 0}
     assert local_observation(manager).bypasses[OWNER_UNAVAILABLE] >= 1
     assert manager._endpoint.incarnation != old_incarnation
-    wait_for(lambda: replacement.counters()["rejected_admissions"] == 1)
-    assert replacement.observation()["cache"]["entry_count"] == 0
+    settle(manager._endpoint)
+    assert replacement.entries() == 0
 
 
 def test_a_second_live_owner_cannot_take_the_endpoint(
@@ -291,7 +292,7 @@ def test_a_paused_owner_times_out_and_the_read_stays_native(
 
     assert count == DOCUMENTS
     assert document == {"_id": 5, "payload": "value-5", "revision": 0}
-    assert manager._endpoint.counters.timeouts == 1
+    assert local_observation(manager).bypasses[OWNER_UNAVAILABLE] == 1
 
 
 def test_a_stalled_watch_disables_selection_and_fences_captures(
@@ -329,10 +330,7 @@ def test_a_stalled_watch_disables_selection_and_fences_captures(
         )
     )
 
-    counters = owner.counters()
-    assert counters["lease_expiries"] >= 1
-    assert counters["rejected_admissions"] >= 1
-    assert owner.observation()["cache"]["entry_count"] == 0
+    assert owner.entries() == 0
 
 
 def _after_stream_reopen(
@@ -341,7 +339,7 @@ def _after_stream_reopen(
     collection = manager[database][COLLECTION]
     ready(manager, database)
     collection.find_one({"_id": 8})
-    assert owner.observation()["cache"]["entry_count"] == 1
+    assert owner.entries() == 1
     capture = select_identity(manager._endpoint, manager, database, 9)
     assert capture is not None
 
@@ -369,9 +367,8 @@ def test_a_resumed_stream_keeps_entries_and_captures_valid(
 
     _after_stream_reopen(manager, owner, seeded_database, "sever")
 
-    wait_for(lambda: owner.counters()["admitted"] == 2)
+    wait_for(lambda: owner.entries() == 2)
     assert manager[seeded_database][COLLECTION].find_one({"_id": 8}) is not None
-    assert owner.counters()["rejected_admissions"] == 0
 
 
 def test_lost_stream_history_clears_entries_and_fences_captures(
@@ -382,8 +379,8 @@ def test_lost_stream_history_clears_entries_and_fences_captures(
 
     _after_stream_reopen(manager, owner, seeded_database, "lose-history")
 
-    wait_for(lambda: owner.counters()["rejected_admissions"] >= 1)
-    assert owner.observation()["cache"]["entry_count"] == 0
+    settle(manager._endpoint)
+    assert owner.entries() == 0
 
 
 _LEASE_OUTLIVING_TEST_SECONDS = 60.0
@@ -401,7 +398,7 @@ def test_a_failed_stream_worker_fences_shared_reads_before_progress_expires(
     )
     manager = open_manager(client, owner)
     ready(manager, seeded_database)
-    _prime(manager, owner, seeded_database, 1)
+    _prime(manager, seeded_database, 1)
     socket_capture = select_identity(manager._endpoint, manager, seeded_database, 2)
     assert socket_capture is not None
     assert socket_capture["r"] == "miss"
@@ -413,7 +410,7 @@ def test_a_failed_stream_worker_fences_shared_reads_before_progress_expires(
     )
     wait_for(lambda: owner.request("sample")["health"] == "reconnecting")
 
-    assert owner.observation()["cache"]["entry_count"] == 1
+    assert owner.entries() == 1
     reply = select_identity(manager._endpoint, manager, seeded_database, 1)
     assert reply is not None
     assert reply["reason"] == SharedBypassReason.STREAM_UNAVAILABLE
@@ -428,9 +425,9 @@ def test_a_failed_stream_worker_fences_shared_reads_before_progress_expires(
         }
     )
     manager._endpoint.send(local_capture)
-    wait_for(lambda: owner.counters()["rejected_admissions"] == 2)
+    settle(manager._endpoint)
 
-    assert owner.observation()["cache"]["entry_count"] == 0
+    assert owner.entries() == 0
     assert _local_read(manager, seeded_database, 2) is None
     assert _local_read(manager, seeded_database, 3) is None
     collection = manager[seeded_database][COLLECTION]
@@ -449,13 +446,13 @@ def test_a_killed_worker_releases_its_captures(
     process, connection = _spawn_reader(owner, mongodb_uri, seeded_database, "capture")
     reply = cast("Payload", connection.recv())
     assert reply["r"] == "miss"
-    assert owner.observation()["captures"] == 1
+    assert owner.captures() == 1
 
     os.kill(cast("int", process.pid), signal.SIGKILL)
     process.join(10)
 
-    wait_for(lambda: owner.observation()["captures"] == 0)
-    assert owner.observation()["connections"] == 0
+    wait_for(lambda: owner.captures() == 0)
+    assert owner.connections() == 0
 
 
 def test_a_replacement_worker_reuses_group_entries(
@@ -488,7 +485,7 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
     request = encode_frame({"v": 1, "id": 1, "op": "observe"})
     slow.sendall(request * 64)
 
-    wait_for(lambda: owner.counters()["detached"] == 1)
+    assert _closed(slow)
     collection = manager[seeded_database][COLLECTION]
     assert collection.find_one({"_id": 11}) is not None
     wait_for(
@@ -501,42 +498,36 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
 
 
 @pytest.mark.parametrize(
-    ("frames", "authenticate", "counter"),
+    ("frames", "authenticate"),
     [
         pytest.param(
             lambda _database: [struct.pack("<I", 5) + b"\x05\x00\x00\x00\xff"],
             False,
-            "protocol_errors",
             id="invalid-bson",
         ),
         pytest.param(
             lambda _database: [struct.pack("<I", 10**8)],
             False,
-            "protocol_errors",
             id="oversized",
         ),
         pytest.param(
             lambda _database: [encode_frame({"v": 2, "id": 1, "op": "hello"})],
             False,
-            "protocol_errors",
             id="version",
         ),
         pytest.param(
             lambda _database: [encode_frame({"v": 1, "id": 1, "op": "observe"})],
             False,
-            "unauthorized",
             id="unauthenticated",
         ),
         pytest.param(
             lambda _database: [encode_frame({"v": 1, "id": 1, "op": "rename"})],
             True,
-            "protocol_errors",
             id="unknown-op",
         ),
         pytest.param(
             lambda _database: [encode_frame({"v": 1, "op": "observe"})],
             True,
-            "protocol_errors",
             id="missing-id",
         ),
         pytest.param(
@@ -544,7 +535,6 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
                 encode_frame({"v": 1, "id": 1, "op": "select-identity"})
             ],
             True,
-            "protocol_errors",
             id="missing-field",
         ),
         pytest.param(
@@ -552,7 +542,6 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
                 encode_frame({"v": 1, "id": 1, "op": "metadata", "ns": "db.collection"})
             ],
             True,
-            "protocol_errors",
             id="namespace",
         ),
         pytest.param(
@@ -562,7 +551,6 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
                 )
             ],
             True,
-            "protocol_errors",
             id="admission-value",
         ),
         pytest.param(
@@ -580,7 +568,6 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
                 )
             ],
             True,
-            "protocol_errors",
             id="canonical-tag",
         ),
         *(
@@ -599,7 +586,6 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
                     )
                 ],
                 True,
-                "protocol_errors",
                 id=name,
             )
             for name, identity in (("null-identity", None), ("nan-identity", math.nan))
@@ -611,7 +597,6 @@ def test_malformed_peers_are_rejected_while_others_continue(
     seeded_database: str,
     frames: Callable[[str], list[bytes]],
     authenticate: bool,
-    counter: str,
 ) -> None:
     manager, owner = sync_manager
     ready(manager, seeded_database)
@@ -621,7 +606,6 @@ def test_malformed_peers_are_rejected_while_others_continue(
         peer.sendall(frame)
 
     assert _closed(peer)
-    wait_for(lambda: owner.counters()[counter] == 1)
     assert manager[seeded_database][COLLECTION].find_one({"_id": 0}) is not None
     peer.close()
 
@@ -649,7 +633,7 @@ def test_the_connection_limit_rejects_extra_attachments(
     open_endpoint(owner)
 
     assert not open_endpoint(owner).connected
-    assert owner.counters()["connections_rejected"] == 1
+    assert owner.observation()["rejected_connections"] == 1
 
 
 def test_capture_limits_and_expiry_bound_owner_state(
@@ -661,11 +645,12 @@ def test_capture_limits_and_expiry_bound_owner_state(
     owner = start_owner(captures=1, capture_seconds=0.3)
     manager = open_manager(client, owner)
     ready(manager, seeded_database)
-    wait_for(lambda: owner.observation()["captures"] == 0)
+    wait_for(lambda: owner.captures() == 0)
 
     first = select_identity(manager._endpoint, manager, seeded_database, 12)
     second = select_identity(manager._endpoint, manager, seeded_database, 13)
-    wait_for(lambda: owner.counters()["expired_captures"] >= 1)
+    assert owner.captures() == 1
+    wait_for(lambda: owner.captures() == 0)
     manager._endpoint.send(
         {
             "op": "admit",
@@ -676,8 +661,8 @@ def test_capture_limits_and_expiry_bound_owner_state(
     manager._endpoint.send({"op": "discard", "handle": 99})
 
     assert cast("Payload", second)["handle"] is None
-    wait_for(lambda: owner.counters()["rejected_admissions"] == 1)
-    assert owner.counters()["capture_limit_misses"] >= 1
+    settle(manager._endpoint)
+    assert owner.entries() == 0
 
 
 def test_unauthorized_databases_bypass(
@@ -730,7 +715,7 @@ def test_cancelled_async_selection_releases_its_capture(
 ) -> None:
     owner = start_owner()
 
-    async def scenario() -> tuple[int, int]:
+    async def scenario() -> int:
         async with async_shared_manager(owner, mongodb_uri) as manager:
             collection = manager[seeded_database][COLLECTION]
             while (
@@ -766,13 +751,10 @@ def test_cancelled_async_selection_releases_its_capture(
             selection.cancel()
             await asyncio.sleep(0.6)
             ticker.cancel()
-        return ticks, manager._endpoint.counters.late_replies
+        return ticks
 
-    ticks, late = asyncio.run(scenario())
-
-    assert ticks >= 20
-    assert late == 1
-    wait_for(lambda: owner.observation()["captures"] == 0)
+    assert asyncio.run(scenario()) >= 20
+    wait_for(lambda: owner.captures() == 0)
 
 
 def test_async_reads_fall_back_when_the_owner_disappears(
@@ -796,8 +778,6 @@ def test_async_reads_fall_back_when_the_owner_disappears(
             gone = await collection.find_one({"_id": 18})
             await asyncio.sleep(0.2)
             retried = await collection.find_one({"_id": 18})
-            assert manager._endpoint.counters.timeouts == 1
-            assert manager._endpoint.counters.failures >= 1
         return [paused, gone, retried]
 
     documents = asyncio.run(scenario())
@@ -814,7 +794,7 @@ def test_a_replaced_connection_teardown_keeps_current_requests(
 ) -> None:
     owner = start_owner()
 
-    async def scenario() -> tuple[Message | None, int]:
+    async def scenario() -> Message | None:
         endpoint = await AsyncEndpoint.attach(owner.attachment())
         replaced = endpoint._writer
         assert replaced is not None
@@ -827,13 +807,12 @@ def test_a_replaced_connection_teardown_keeps_current_requests(
         endpoint._abandon(replaced)
         reply = await current
         await endpoint.close()
-        return reply, endpoint.counters.failures
+        return reply
 
-    reply, failures = asyncio.run(scenario())
+    reply = asyncio.run(scenario())
 
     assert reply is not None
     assert reply["r"] == "ok"
-    assert failures == 0
 
 
 def test_a_closed_async_endpoint_stays_detached(
@@ -841,16 +820,17 @@ def test_a_closed_async_endpoint_stays_detached(
 ) -> None:
     owner = start_owner()
 
-    async def scenario() -> tuple[Message | None, int]:
+    async def scenario() -> tuple[Message | None, AsyncEndpoint]:
         endpoint = await AsyncEndpoint.attach(owner.attachment())
         await endpoint.close()
         await asyncio.sleep(_PAST_RETRY_SECONDS)
-        return await endpoint.request({"op": "observe"}), endpoint.counters.connects
+        return await endpoint.request({"op": "observe"}), endpoint
 
-    reply, connects = asyncio.run(scenario())
+    reply, endpoint = asyncio.run(scenario())
 
     assert reply is None
-    assert connects == 1
+    assert not endpoint.connected
+    wait_for(lambda: owner.connections() == 0)
 
 
 def test_closing_during_a_reconnection_discards_the_new_connection(
@@ -873,7 +853,7 @@ def test_closing_during_a_reconnection_discards_the_new_connection(
 
     assert reply is None
     assert endpoint._writer is None
-    assert endpoint.counters.connects == 1
+    wait_for(lambda: owner.connections() == 0)
 
 
 def test_inherited_attachments_are_rejected_before_use(
@@ -960,9 +940,9 @@ def test_shared_find_cursors_admit_complete_results_only(
     partial = collection.find({"revision": 0}, sort=[("_id", 1)], limit=8)
     next(partial)
     partial.close()
-    wait_for(lambda: owner.observation()["captures"] == 0)
+    wait_for(lambda: owner.captures() == 0)
     complete = collection.find({"revision": 0}, sort=[("_id", 1)], limit=8).to_list()
-    wait_for(lambda: owner.counters()["admitted"] >= 1)
+    wait_for(lambda: owner.entries() >= 1)
     hit = collection.find({"revision": 0}, sort=[("_id", 1)], limit=4).to_list()
     clone = collection.find({"revision": 0}, sort=[("_id", 1)], limit=8).clone()
 
@@ -1056,12 +1036,9 @@ def _until(predicate: Callable[[], bool], timeout: float = 10.0) -> float:
     return time.monotonic() - started
 
 
-def _prime(
-    manager: SharedCacheManager[BsonDict], owner: Owner, database: str, key: int
-) -> bytes:
-    admitted = owner.counters()["admitted"]
+def _prime(manager: SharedCacheManager[BsonDict], database: str, key: int) -> bytes:
     manager[database][COLLECTION].find_one({"_id": key})
-    wait_for(lambda: owner.counters()["admitted"] > admitted)
+    wait_for(lambda: _local_read(manager, database, key) is not None)
     payload = _local_read(manager, database, key)
     assert payload is not None
     return payload
@@ -1084,7 +1061,7 @@ def test_a_killed_owner_stops_local_hits_within_the_detection_bound(
     shared_reads: tuple[SharedCacheManager[BsonDict], Owner], seeded_database: str
 ) -> None:
     manager, owner = shared_reads
-    _prime(manager, owner, seeded_database, 1)
+    _prime(manager, seeded_database, 1)
     assert manager._local is not None
     reader = manager._local.reader
 
@@ -1108,7 +1085,7 @@ def test_a_silent_owner_stops_local_hits_by_the_progress_expiry(
     fault: str,
 ) -> None:
     manager, owner = shared_reads
-    _prime(manager, owner, seeded_database, 1)
+    _prime(manager, seeded_database, 1)
     assert manager._local is not None
 
     if fault == "sigstop":
@@ -1137,7 +1114,7 @@ def test_a_replacement_owner_serves_only_its_own_index(
     first = start_owner(shared_index=_SHARED_INDEX)
     manager = open_manager(client, first)
     ready(manager, seeded_database)
-    _prime(manager, first, seeded_database, 1)
+    _prime(manager, seeded_database, 1)
     previous = manager._local
     assert previous is not None
 
@@ -1158,7 +1135,7 @@ def test_a_replacement_owner_serves_only_its_own_index(
     assert manager._local is not None
     assert manager._local.incarnation == replacement.observation()["incarnation"]
     assert manager._local.incarnation != previous.incarnation
-    assert replacement.counters()["admitted"] == 1
+    assert replacement.entries() == 1
 
 
 def _read_forever(  # pragma: no cover (killed before coverage is saved)
@@ -1200,13 +1177,14 @@ def test_a_worker_killed_mid_read_never_delays_reclamation(
     owner = start_owner(shared_index=_SMALL_ARENA)
     manager = open_manager(client, owner)
     ready(manager, seeded_database)
-    _prime(manager, owner, seeded_database, 1)
+    _prime(manager, seeded_database, 1)
+    connections = owner.connections()
     context = multiprocessing.get_context("spawn")
     reader = context.Process(
         target=_read_forever, args=(owner.attachment(), seeded_database, 1)
     )
     reader.start()
-    wait_for(lambda: owner.observation()["shared_index"]["sessions"] == 2)
+    wait_for(lambda: owner.connections() == connections + 2)
     time.sleep(_DETECTION_POLL_SECONDS)
 
     os.kill(cast("int", reader.pid), signal.SIGKILL)
@@ -1216,10 +1194,10 @@ def test_a_worker_killed_mid_read_never_delays_reclamation(
             {"_id": 1}, {"$set": {"revision": revision}}
         )
         wait_for(lambda: _local_read(manager, seeded_database, 1) is None)
-        _prime(manager, owner, seeded_database, 1)
+        _prime(manager, seeded_database, 1)
 
-    shared = owner.observation()["shared_index"]
-    assert shared == {"published": 1, "sessions": 1, "dropped_touches": 0}
+    wait_for(lambda: owner.connections() == connections)
+    assert owner.entries() == 1
     assert manager[seeded_database][COLLECTION].find_one({"_id": 1}) == {
         "_id": 1,
         "payload": "value-1",
@@ -1312,6 +1290,7 @@ def test_publication_capacity_bounds_shared_state(
     client: MongoClient[BsonDict],
     start_owner: Callable[..., Owner],
     seeded_database: str,
+    owner_requests: OwnerRequests,
 ) -> None:
     owner = start_owner(shared_index=_FEW_SLOTS)
     manager = open_manager(client, owner)
@@ -1320,18 +1299,17 @@ def test_publication_capacity_bounds_shared_state(
         manager[seeded_database][COLLECTION].find_one({"_id": key})
         for key in range(DOCUMENTS)
     ]
-    wait_for(lambda: owner.counters()["admitted"] == DOCUMENTS)
-    requests = manager._endpoint.counters.requests
+    published = _FEW_SLOTS.slots * 3 // 4
+    wait_for(lambda: owner.entries() == published)
+    requests = owner_requests.count  # pytriage: TR5 (before the reads)
 
     second = [
         manager[seeded_database][COLLECTION].find_one({"_id": key})
         for key in range(DOCUMENTS)
     ]
 
-    published = owner.observation()["shared_index"]["published"]
     assert second == first
-    assert published == _FEW_SLOTS.slots * 3 // 4
-    assert manager._endpoint.counters.requests == requests
+    assert owner_requests.count == requests
     assert local_observation(manager).hits == published
 
 
@@ -1351,10 +1329,9 @@ def test_an_admission_raced_by_a_write_or_eviction_is_never_published(
     ready(socket_only, seeded_database)
     assert socket_only._local is None
     owner.request("race-admission", race=race)
-    admissions = owner.counters()["admissions"]
 
     document = socket_only[seeded_database][COLLECTION].find_one({"_id": 5})
-    wait_for(lambda: owner.counters()["admissions"] > admissions)
+    settle(socket_only._endpoint)
 
     assert document == {"_id": 5, "payload": "value-5", "revision": 0}
     if race == "write":
@@ -1437,8 +1414,8 @@ def test_workers_cannot_modify_the_published_index(
     seeded_database: str,
     attempt: Callable[[int], None],
 ) -> None:
-    manager, owner = shared_reads
-    payload = _prime(manager, owner, seeded_database, 1)
+    manager, _owner = shared_reads
+    payload = _prime(manager, seeded_database, 1)
 
     with pytest.raises(OSError, match=_DENIED):
         attempt(index_descriptor)

@@ -423,14 +423,8 @@ def _verify_ready(
         raise BenchmarkSetupError("independent working set was not fully admitted")
     if group.owner_control is not None:
         primed = group.owner_request({"op": "sample"}, deadline)
-        if _count(primed, "observation", "cache", "entry_count") < (
-            workload.expected_entries
-        ):
-            raise BenchmarkSetupError("shared working set was not fully admitted")
         if (
-            cell.path == "shared-index"
-            and workload.read == "find_one"
-            and _count(primed, "observation", "shared_index", "published")
+            _count(primed, "observation", "index_entries", "in_use")
             < workload.expected_entries
         ):
             raise BenchmarkSetupError("shared index did not publish the working set")

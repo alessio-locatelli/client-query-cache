@@ -90,13 +90,7 @@ impl OwnerIndex {
             .ok_or_else(|| out_of_range("database"))
     }
 
-    #[pyo3(signature = (tokens, admission_bytes, enable_telemetry = false))]
-    fn session_ring(
-        &self,
-        tokens: usize,
-        admission_bytes: usize,
-        enable_telemetry: bool,
-    ) -> PyResult<SessionRing> {
+    fn session_ring(&self, tokens: usize, admission_bytes: usize) -> PyResult<SessionRing> {
         let ring_words =
             Ring::<Shared>::words_for(tokens).ok_or_else(|| invalid("invalid ring capacity"))?;
         let words = Frames::<Shared>::words_for(admission_bytes)
@@ -108,8 +102,8 @@ impl OwnerIndex {
             Frames::create(memory.clone(), ring_words, admission_bytes)
                 .expect("admission mapping matches the validated capacity"),
         );
-        let ring = Ring::create(memory, tokens, enable_telemetry)
-            .expect("ring mapping matches the validated capacity");
+        let ring =
+            Ring::create(memory, tokens).expect("ring mapping matches the validated capacity");
         Ok(SessionRing {
             ring,
             admissions,
@@ -151,10 +145,6 @@ impl SessionRing {
             .take();
     }
 
-    fn dropped(&self) -> u64 {
-        self.ring.dropped()
-    }
-
     #[pyo3(signature = (max_frames = None))]
     fn drain_admissions<'py>(
         &self,
@@ -183,19 +173,14 @@ struct ReaderIndex {
 #[pymethods]
 impl ReaderIndex {
     #[new]
-    #[pyo3(signature = (index_descriptor, ring_descriptor, enable_telemetry = false))]
-    fn new(
-        index_descriptor: RawFd,
-        ring_descriptor: RawFd,
-        enable_telemetry: bool,
-    ) -> PyResult<Self> {
+    fn new(index_descriptor: RawFd, ring_descriptor: RawFd) -> PyResult<Self> {
         let mapping = Mapping::from_descriptor(borrowed(index_descriptor)?, ReadOnly)?;
         let index = Index::attach(Arc::new(mapping))
             .ok_or_else(|| invalid("the descriptor holds no index"))?;
         let ring_mapping = Mapping::from_descriptor(borrowed(ring_descriptor)?, Writable)?;
         let memory = Arc::new(ring_mapping);
-        let ring = Ring::attach(memory.clone(), enable_telemetry)
-            .ok_or_else(|| invalid("the descriptor holds no ring"))?;
+        let ring =
+            Ring::attach(memory.clone()).ok_or_else(|| invalid("the descriptor holds no ring"))?;
         let admissions = Mutex::new(
             Frames::attach(memory, ring.words())
                 .ok_or_else(|| invalid("the descriptor holds no admission queue"))?,
@@ -270,10 +255,6 @@ impl ReaderIndex {
 
     fn detach(&self) {
         self.detached.store(true, Ordering::Release);
-    }
-
-    fn dropped(&self) -> u64 {
-        self.ring.dropped()
     }
 
     fn enqueue_admission(&self, frame: &[u8]) -> bool {

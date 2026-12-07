@@ -9,6 +9,7 @@ import bson
 
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._shared.adapters import STALE_METADATA
+from client_query_cache._shared.attachment import AsyncEndpoint
 from client_query_cache._shared.wire import encode_key
 from client_query_cache._types import NonNegativeFloat, NonNegativeInt
 from development.benchmarks.stream_cost.shared_cache.safety import local_key
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     from multiprocessing.connection import Connection
 
     from client_query_cache._shared.adapters import LocalObservation
+    from client_query_cache._shared.coordinator import Message
     from client_query_cache._shared_index import ReaderIndex
     from client_query_cache._types import BsonDict
     from client_query_cache.asynchronous._shared import (
@@ -211,8 +213,44 @@ def snapshot(
         else None,
         "detached": local is not None and local.reader.detached,
         "incarnation": manager._endpoint.incarnation,
-        "late_replies": manager._endpoint.counters.late_replies,
         "monotonic": time.monotonic(),
+    }
+
+
+class Discards:
+    __slots__ = ("count",)
+
+    def __init__(self) -> None:
+        self.count: NonNegativeInt = 0
+        send = AsyncEndpoint.send
+
+        def counted(
+            endpoint: AsyncEndpoint,
+            message: Message,
+            reader: ReaderIndex | None = None,
+        ) -> None:
+            if message["op"] == "discard":
+                self.count += 1
+            send(endpoint, message, reader)
+
+        AsyncEndpoint.send = counted  # type: ignore[method-assign,assignment]
+
+
+def admit(
+    manager: SharedCacheManager[BsonDict], spec: WorkerSpec, handle: object
+) -> Payload:
+    endpoint = manager._endpoint
+    connected = endpoint.request({"op": "observe"}) is not None
+    connection = endpoint._leased()
+    endpoint.send({"op": "admit", "handle": handle, "value": bson.encode({"v": {}})})
+    reply = endpoint.request(selection(manager, spec))
+    if reply is not None and reply["r"] == "miss" and reply["handle"] is not None:
+        endpoint.send({"op": "discard", "handle": reply["handle"]})
+    return {
+        "kind": "sent",
+        "processed": connected
+        and reply is not None
+        and endpoint._leased() is connection,
     }
 
 
@@ -310,14 +348,7 @@ def sync_fault_worker(
             connection.send(manager._endpoint.request(selection(manager, spec)))
             continue
         if operation == "admit":
-            manager._endpoint.send(
-                {
-                    "op": "admit",
-                    "handle": request["handle"],
-                    "value": bson.encode({"v": {}}),
-                }
-            )
-            connection.send({"kind": "sent"})
+            connection.send(admit(manager, spec, request["handle"]))
             continue
         hits = observation(manager).hits
         evidence = ReadEvidence()
@@ -349,6 +380,7 @@ async def async_fault_worker(
     collection = manager[spec.database][spec.collection]
     namespace = NamespaceId(spec.database, spec.collection)
     traffic = LocalTraffic()
+    discards = Discards()
     while True:
         if traffic.active:
             traffic.step()
@@ -370,7 +402,7 @@ async def async_fault_worker(
                 break
             continue
         if operation == "cancel":
-            before = manager._endpoint.counters.late_replies
+            before = discards.count
             pending = asyncio.create_task(
                 manager._endpoint.request(selection(manager, spec))
             )
@@ -380,7 +412,7 @@ async def async_fault_worker(
                 await pending
             except asyncio.CancelledError:
                 pass
-            connection.send({"cancelled": True, "late_replies_before": before})
+            connection.send({"cancelled": True, "discards_before": before})
             continue
         hits = observation(manager).hits
         evidence = ReadEvidence()
@@ -402,4 +434,5 @@ async def async_fault_worker(
                 exhaustive=operation in {"prime", "detect"},
                 evidence=evidence,
             )
+            | {"discards": discards.count}
         )

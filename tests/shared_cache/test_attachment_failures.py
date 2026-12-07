@@ -16,7 +16,6 @@ from client_query_cache._core.codec import encode_value
 from client_query_cache._shared import attachment
 from client_query_cache._shared.attachment import (
     AsyncEndpoint,
-    EndpointCounters,
     SyncEndpoint,
     _SyncConnection,
 )
@@ -70,19 +69,16 @@ def closed_connection(frame_prefix: bytes) -> Iterator[_SyncConnection]:
 def test_sync_receive_rejects_eof_before_a_complete_reply(
     closed_connection: _SyncConnection, frame_prefix: bytes
 ) -> None:
-    counters = EndpointCounters()
-
     with pytest.raises(ConnectionResetError, match="owner closed the attachment"):
         closed_connection.receive(
-            time.monotonic() + _RECEIVE_TIMEOUT_SECONDS, len(_REPLY_FRAME), counters
+            time.monotonic() + _RECEIVE_TIMEOUT_SECONDS, len(_REPLY_FRAME)
         )
 
-    assert counters.bytes_received == len(frame_prefix)
     assert closed_connection.inbox == frame_prefix
 
 
-@pytest.fixture(params=[False, True], ids=["disabled", "enabled"])
-def endpoint(tmp_path: Path, request: pytest.FixtureRequest) -> AsyncEndpoint:
+@pytest.fixture
+def endpoint(tmp_path: Path) -> AsyncEndpoint:
     registration = Registration.load(
         Path("development/benchmarks/stream_cost/shared_cache/fixtures/v6/config.json")
     )
@@ -92,9 +88,7 @@ def endpoint(tmp_path: Path, request: pytest.FixtureRequest) -> AsyncEndpoint:
         str(tmp_path),
         b"test-capability",
     )
-    return AsyncEndpoint(
-        replace(attachment_for(config), enable_telemetry=request.param)
-    )
+    return AsyncEndpoint(attachment_for(config))
 
 
 @pytest.fixture
@@ -130,8 +124,6 @@ def test_closed_endpoints_discard_one_way_messages(
 ) -> None:
     closed_endpoint.send({"op": "discard", "handle": b"expired"})
     assert not closed_endpoint.connected
-    if closed_endpoint.config.enable_telemetry:
-        assert closed_endpoint.counters.dropped_one_way == 1
 
 
 def test_sync_close_rejects_a_connection_finishing_its_handshake(
@@ -193,8 +185,6 @@ async def test_reconnect_handshake_transport_failure_bypasses_cache(
         asyncio, "open_unix_connection", AsyncMock(return_value=(reader, writer))
     )
     assert await endpoint.request({"op": "metadata"}) is None
-    if endpoint.config.enable_telemetry:
-        assert endpoint.counters.failures == 1
     assert endpoint._writer is None
     assert endpoint._pending == {}
     writer.close.assert_called_once()
@@ -209,8 +199,6 @@ async def test_handshake_timeout_reuses_unreachable_owner_backoff(
 
     assert await endpoint.request({"op": "metadata"}) is None
     assert await endpoint.request({"op": "metadata"}) is None
-    if endpoint.config.enable_telemetry:
-        assert endpoint.counters.timeouts == 1
     assert endpoint._writer is None
     assert endpoint._pending == {}
     connect.assert_awaited_once()
@@ -256,7 +244,7 @@ async def test_incompatible_handshake_is_a_hard_error(
             SyncEndpoint(incompatible_peer)
 
 
-def test_admission_recovery_expires_without_changing_diagnostic_counters(
+def test_admission_recovery_expires_after_its_fallback_window(
     endpoint: AsyncEndpoint, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Advance across the endpoint's 100 ms recovery window.
@@ -276,10 +264,6 @@ def test_admission_recovery_expires_without_changing_diagnostic_counters(
     assert recovery.fallback_until == 0
     assert not recovery.active
     assert clock.call_count == 3
-    if endpoint.config.enable_telemetry:
-        assert endpoint.counters.native_admission_recoveries == 0
-    else:
-        assert endpoint._counters is None
 
 
 def test_enqueue_started_before_a_new_drop_cannot_reopen_recovery(
@@ -297,7 +281,7 @@ def test_enqueue_started_before_a_new_drop_cannot_reopen_recovery(
     assert not recovery.enqueued(in_flight_generation)
 
 
-def test_native_enqueue_updates_recovery_independently_of_counters(
+def test_native_enqueue_completes_admission_recovery(
     endpoint: AsyncEndpoint,
 ) -> None:
     recovery = endpoint.admission_recovery
@@ -315,18 +299,9 @@ def test_native_enqueue_updates_recovery_independently_of_counters(
         "shape": encode_key("full"),
         "value": encode_value({"_id": 1}),
     }
-    assert (
-        attachment._one_way_frame(
-            message, endpoint.config, endpoint._counters, reader, recovery
-        )
-        is None
-    )
+    assert attachment._one_way_frame(message, endpoint.config, reader, recovery) is None
     assert not recovery.awaiting_capacity
     assert recovery.fallback_until > 0
-    if endpoint.config.enable_telemetry:
-        assert endpoint.counters.native_admission_recoveries == 1
-    else:
-        assert endpoint._counters is None
 
 
 @pytest.fixture
@@ -367,13 +342,6 @@ async def test_async_admissions_bound_socket_buffer(
         < writer.transport.get_write_buffer_size()
         <= (blocked_endpoint.config.frame_limit + LENGTH_BYTES)
     )
-    if blocked_endpoint.config.enable_telemetry:
-        assert blocked_endpoint.counters.dropped_one_way > 0
-        assert blocked_endpoint.counters.native_admission_drops == (
-            blocked_endpoint.counters.dropped_one_way if native_overflow else 0
-        )
-    else:
-        assert blocked_endpoint._counters is None
     assert blocked_endpoint.admission_recovery.awaiting_capacity is native_overflow
 
 

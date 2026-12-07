@@ -11,7 +11,6 @@ from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.stream_events import route_change_event
 from client_query_cache._server import SharedCacheConfig
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
-from client_query_cache._shared_index import SharedOwnerCore
 from client_query_cache._types import NonEmptyStr
 from tests.shared_owner_helpers import shared_owner_core
 
@@ -132,21 +131,3 @@ def test_default_reads_enforce_limits_and_invalidate_without_collectors(
     disabled_core.record_logical_event_bytes(namespace.database, 10)
     disabled_core.record_invalidation_applied(namespace.database, 0.0)
     disabled_core.discard_lag_samples(namespace.database)
-
-
-@pytest.fixture(params=[False, True], ids=["open", "closed"])
-def unmeasured_owner_history(
-    request: pytest.FixtureRequest,
-) -> Iterator[SharedOwnerCore]:
-    core = shared_owner_core(CacheConfig(), ["db"], 1)
-    if request.param:
-        core.close()
-    yield core
-    core.close()
-
-
-def test_disabled_owner_history_rejects_before_locking(
-    unmeasured_owner_history: SharedOwnerCore,
-) -> None:
-    with pytest.raises(CacheConfigurationError, match="enable_telemetry=True"):
-        unmeasured_owner_history.available_since("db")

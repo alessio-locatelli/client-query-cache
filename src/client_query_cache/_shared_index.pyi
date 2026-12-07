@@ -7,7 +7,6 @@ from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_reads import FindSource
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._types import (
-    NonNegativeFloat,
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
@@ -28,29 +27,20 @@ class OwnerIndex:
     def published(self) -> int: ...
     def set_progress(self, database: int, monotonic_ns: int) -> None: ...
     def session_ring(
-        self,
-        tokens: PositiveInt,
-        admission_bytes: PositiveInt,
-        enable_telemetry: bool = False,
+        self, tokens: PositiveInt, admission_bytes: PositiveInt
     ) -> SessionRing: ...
 
 @final
 class SessionRing:
     def descriptor(self) -> int: ...
     def close_descriptor(self) -> None: ...
-    def dropped(self) -> int: ...
     def drain_admissions(
         self, max_frames: NonNegativeInt | None = None
     ) -> list[bytes]: ...
 
 @final
 class ReaderIndex:
-    def __init__(
-        self,
-        index_descriptor: int,
-        ring_descriptor: int,
-        enable_telemetry: bool = False,
-    ) -> None: ...
+    def __init__(self, index_descriptor: int, ring_descriptor: int) -> None: ...
     @property
     def incarnation(self) -> int: ...
     @property
@@ -62,7 +52,6 @@ class ReaderIndex:
     def capture(
         self, database: NonNegativeInt, namespace: NonNegativeInt, epoch: NonNegativeInt
     ) -> tuple[NonNegativeInt, NonNegativeInt, NonNegativeInt] | None: ...
-    def dropped(self) -> int: ...
     def enqueue_admission(self, frame: bytes) -> bool: ...
 
 @final
@@ -158,6 +147,8 @@ class SharedOwnerCore(LocalCacheCore):
         databases: list[str],
         namespaces: PositiveInt,
         probe_ttl_seconds: PositiveFloat,
+        *,
+        count_evictions: bool = False,
     ) -> None: ...
     def begin_namespace_metadata_probe(
         self, namespace: NamespaceId
@@ -213,5 +204,4 @@ class SharedOwnerCore(LocalCacheCore):
         max_age_ns: PositiveInt,
     ) -> AdmissionOutcome | None: ...
     def touch(self, ring: SessionRing) -> None: ...
-    def published(self) -> NonNegativeInt: ...
-    def available_since(self, database: str) -> NonNegativeFloat | None: ...
+    def usage(self) -> tuple[NonNegativeInt, NonNegativeInt]: ...

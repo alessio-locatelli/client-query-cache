@@ -11,7 +11,7 @@ import struct
 import threading
 import time
 from collections import deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Literal, TextIO
 
 from bson.int64 import Int64
@@ -19,7 +19,6 @@ from pymongo import MongoClient
 from pymongo.monitoring import CommandListener
 
 from client_query_cache._core.config import CacheConfig
-from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.errors import (
     CacheConfigurationError,
     StreamLifecycleError,
@@ -113,75 +112,23 @@ class OwnerConfig:
 
 
 class UpstreamProgress(CommandListener):
-    def __init__(
-        self,
-        publish: Callable[[str, NonNegativeInt], None],
-        *,
-        expiry_seconds: PositiveFloat,
-        enable_telemetry: bool = False,
-    ) -> None:
+    def __init__(self, publish: Callable[[str, NonNegativeInt], None]) -> None:
         self.observed: dict[str, NonNegativeFloat] = {}
-        self._fresh_since: dict[str, NonNegativeFloat] | None = (
-            {} if enable_telemetry else None
-        )
-        self._expiry_seconds = expiry_seconds
-        self.counts: dict[str, NonNegativeInt] | None = {} if enable_telemetry else None
         self._lock = threading.Lock()
         self._publish = publish
 
-    def _count(self, key: str) -> None:
-        assert self.counts is not None
-        with self._lock:
-            try:
-                self.counts[key] += 1
-            except KeyError:
-                self.counts[key] = 1
-
     def started(self, event: CommandStartedEvent) -> None:
-        if self.counts is None:
-            return
-        self._count(f"{event.command_name}:requested")
-        if event.command_name == "aggregate" and any(
-            "$changeStream" in stage for stage in event.command["pipeline"]
-        ):
-            self._count("stream:opened")
+        pass
 
     def succeeded(self, event: CommandSucceededEvent) -> None:
-        if self.counts is not None:
-            self._count(f"{event.command_name}:completed")
         if event.command_name in {"getMore", "aggregate"}:
             with self._lock:
                 now_ns = time.monotonic_ns()
-                now = now_ns / 1e9
-                if self._fresh_since is not None:
-                    try:
-                        previous = self.observed[event.database_name]
-                    except KeyError:
-                        self._fresh_since[event.database_name] = now
-                    else:
-                        if now - previous > self._expiry_seconds:
-                            self._fresh_since[event.database_name] = now
-                self.observed[event.database_name] = now
+                self.observed[event.database_name] = now_ns / 1e9
                 self._publish(event.database_name, now_ns)
 
-    def fresh_since(self, database: str) -> NonNegativeFloat | None:
-        require_telemetry(enabled=self._fresh_since is not None)
-        assert self._fresh_since is not None
-        with self._lock:
-            try:
-                return self._fresh_since[database]
-            except KeyError:
-                return None
-
     def failed(self, event: CommandFailedEvent) -> None:
-        if self.counts is not None:
-            self._count(f"{event.command_name}:failed")
-
-    def snapshot(self) -> dict[str, NonNegativeInt]:
-        require_telemetry(enabled=self.counts is not None)
-        assert self.counts is not None
-        with self._lock:
-            return self.counts.copy()
+        pass
 
 
 @dataclass(slots=True)
@@ -227,39 +174,12 @@ class _Connection:
     ring: SessionRing | None = None
 
 
-@dataclass(slots=True)
-class OwnerCounters:
-    connections_accepted: NonNegativeInt = 0
-    connections_rejected: NonNegativeInt = 0
-    detached: NonNegativeInt = 0
-    protocol_errors: NonNegativeInt = 0
-    unauthorized: NonNegativeInt = 0
-    configuration_mismatches: NonNegativeInt = 0
-    requests: NonNegativeInt = 0
-    hits: NonNegativeInt = 0
-    misses: NonNegativeInt = 0
-    bypasses: NonNegativeInt = 0
-    refreshes: NonNegativeInt = 0
-    admissions: NonNegativeInt = 0
-    admitted: NonNegativeInt = 0
-    rejected_admissions: NonNegativeInt = 0
-    expired_captures: NonNegativeInt = 0
-    capture_limit_misses: NonNegativeInt = 0
-    lease_expiries: NonNegativeInt = 0
-    ipc_bytes_received: NonNegativeInt = 0
-    ipc_bytes_sent: NonNegativeInt = 0
-    busy_seconds: NonNegativeFloat = 0.0
-    peak_queued_bytes: NonNegativeInt = 0
-    peak_captures: NonNegativeInt = 0
-
-
 class SharedCacheOwner:
     __slots__ = (
         "_activation",
         "_activation_lock",
         "_admission_poll_until",
         "_connections",
-        "_counters",
         "_database_slots",
         "_handles",
         "_index",
@@ -270,6 +190,7 @@ class SharedCacheOwner:
         "_lock_file",
         "_next_handle",
         "_next_session",
+        "_rejected_connections",
         "_rings",
         "_selector",
         "_started",
@@ -298,11 +219,7 @@ class SharedCacheOwner:
             int(self.incarnation),
             round(config.limits.progress_expiry_seconds * 1e9),
         )
-        self.progress = UpstreamProgress(
-            self._publish_progress,
-            expiry_seconds=config.limits.progress_expiry_seconds,
-            enable_telemetry=config.enable_telemetry,
-        )
+        self.progress = UpstreamProgress(self._publish_progress)
         self.client: MongoClient[BsonDict] = MongoClient(
             config.mongodb_uri,
             event_listeners=[self.progress],
@@ -310,7 +227,6 @@ class SharedCacheOwner:
         )
         self.core = SharedOwnerCore(
             CacheConfig(
-                enable_telemetry=config.enable_telemetry,
                 budget_bytes=config.budget_bytes,
                 max_entry_bytes=config.max_entry_bytes,
                 max_namespaces=limits.namespaces,
@@ -319,11 +235,12 @@ class SharedCacheOwner:
             list(config.databases),
             limits.namespaces,
             _METADATA_PROBE_TTL_SECONDS,
+            count_evictions=config.enable_telemetry,
         )
         self.streams = ChangeStreamCoordinator(
             self.client, self.core, max_await_time_ms=config.max_await_time_ms
         )
-        self._counters = OwnerCounters() if config.enable_telemetry else None
+        self._rejected_connections: NonNegativeInt = 0
         self._activation: dict[str, tuple[ActivationState, NonNegativeFloat]] = {}
         self._activation_lock = threading.Lock()
         self._lease_live: dict[str, bool] = {}
@@ -337,12 +254,6 @@ class SharedCacheOwner:
         self._listener: socket.socket | None = None
         self._lock_file: TextIO | None = None
         self._started = time.monotonic() if config.enable_telemetry else 0.0
-
-    @property
-    def counters(self) -> OwnerCounters:
-        require_telemetry(enabled=self.config.enable_telemetry)
-        assert self._counters is not None
-        return self._counters
 
     def _publish_progress(self, database: str, now_ns: NonNegativeInt) -> None:
         self._index.set_progress(self._database_slots[database], now_ns)
@@ -379,8 +290,6 @@ class SharedCacheOwner:
         if live and not fresh:
             self._lease_live[database] = False
             self._lease_epoch[database] = self._lease(database) + 1
-            if self._counters is not None:
-                self._counters.lease_expiries += 1
         elif fresh and not live:
             self._lease_live[database] = True
         return fresh
@@ -441,8 +350,6 @@ class SharedCacheOwner:
     ) -> bytes | None:
         assert connection.session is not None
         if len(self._handles) >= self.config.limits.captures:
-            if self._counters is not None:
-                self._counters.capture_limit_misses += 1
             _drop_capture(capture)
             return None
         handle = _HANDLE_ID.pack(self.incarnation, self._next_handle)
@@ -459,10 +366,6 @@ class SharedCacheOwner:
             shape_key,
         )
         connection.handles.add(handle)
-        if self._counters is not None:
-            self._counters.peak_captures = max(
-                self._counters.peak_captures, len(self._handles)
-            )
         return handle
 
     def _release(self, handle_id: bytes) -> _Handle:
@@ -478,8 +381,6 @@ class SharedCacheOwner:
         )
         for handle_id in expired:
             handle = self._release(handle_id)
-            if self._counters is not None:
-                self._counters.expired_captures += 1
             for connection in self._connections.values():
                 if connection.session == handle.session:
                     connection.handles.discard(handle_id)
@@ -516,8 +417,6 @@ class SharedCacheOwner:
             if frames:
                 drained = True
             for frame in frames:
-                if self._counters is not None:
-                    self._counters.ipc_bytes_received += len(frame)
                 try:
                     message = decode_queued_frame(frame, self.config.frame_limit)
                     self._reply(connection, message, time.monotonic(), queued=True)
@@ -530,19 +429,13 @@ class SharedCacheOwner:
         metadata = self.core.registered_namespace_metadata(namespace)
         if metadata is None:
             if self.core.can_register_namespace(namespace):
-                if self._counters is not None:
-                    self._counters.refreshes += 1
                 return {"r": "refresh", "epoch": 0, "index_generation": 0}
-            if self._counters is not None:
-                self._counters.bypasses += 1
             return {
                 "r": "bypass",
                 "reason": SharedBypassReason.NAMESPACE_CAPACITY.value,
             }
         current, index_generation = metadata
         if epoch != current:
-            if self._counters is not None:
-                self._counters.refreshes += 1
             return {
                 "r": "refresh",
                 "epoch": current,
@@ -561,16 +454,12 @@ class SharedCacheOwner:
         operation = message["op"]
         if connection.session is None:
             if operation != "hello":
-                if self._counters is not None:
-                    self._counters.unauthorized += 1
                 raise ProtocolError("attachment must authenticate first")
             return self._hello(connection, message)
         if connection.control and not (
             queued and operation == "admit-local" and message["id"] == 0
         ):
             raise ProtocolError("control connections carry no requests")
-        if self._counters is not None:
-            self._counters.requests += 1
         match operation:
             case "admit-local":
                 self._admit_local(message)
@@ -609,15 +498,11 @@ class SharedCacheOwner:
                         self.core.cancel_namespace_metadata_probe(
                             namespace, probe_token
                         )
-            if self._counters is not None:
-                self._counters.bypasses += 1
             return {"r": "bypass", "reason": reason}
         match operation:
             case "metadata-probe":
                 probe_token = self.core.begin_namespace_metadata_probe(namespace)
                 if probe_token is None:
-                    if self._counters is not None:
-                        self._counters.bypasses += 1
                     reason = (
                         SharedBypassReason.NAMESPACE_CAPACITY.value
                         if not self.core.can_register_namespace(namespace)
@@ -636,8 +521,6 @@ class SharedCacheOwner:
                     namespace, probe_token
                 )
                 if generations is None:
-                    if self._counters is not None:
-                        self._counters.bypasses += 1
                     return {
                         "r": "bypass",
                         "reason": BypassReason.METADATA_UNAVAILABLE.value,
@@ -660,11 +543,7 @@ class SharedCacheOwner:
                 shape = self._keys.decode(shape_key)
                 value = self.core.lookup_identity_encoded(namespace, identity, shape)
                 if value is not None:
-                    if self._counters is not None:
-                        self._counters.hits += 1
                     return {"r": "hit", "value": value}
-                if self._counters is not None:
-                    self._counters.misses += 1
                 identity_capture = self.core.begin_identity_admission(
                     namespace, identity
                 )
@@ -689,11 +568,7 @@ class SharedCacheOwner:
                 shape = self._keys.decode(shape_key)
                 namespace_value = self.core.lookup_namespace_encoded(namespace, shape)
                 if isinstance(namespace_value, bytes):
-                    if self._counters is not None:
-                        self._counters.hits += 1
                     return {"r": "hit", "value": namespace_value}
-                if self._counters is not None:
-                    self._counters.misses += 1
                 capture = self.core.capture_namespace_generation(namespace)
                 assert isinstance(shape_key, bytes)
                 return {
@@ -712,11 +587,7 @@ class SharedCacheOwner:
                 shape = FindReadShape(self._keys.decode(message["family"]), limit)
                 value = self.core.lookup_find_encoded(namespace, shape)
                 if value is not None:
-                    if self._counters is not None:
-                        self._counters.hits += 1
                     return {"r": "hit", "value": value}
-                if self._counters is not None:
-                    self._counters.misses += 1
                 namespace_capture = self.core.capture_namespace_generation(namespace)
                 return {
                     "r": "miss",
@@ -736,8 +607,6 @@ class SharedCacheOwner:
         if not isinstance(capability, bytes) or not hmac.compare_digest(
             capability, self.config.capability
         ):
-            if self._counters is not None:
-                self._counters.unauthorized += 1
             return {"r": "error", "reason": "unauthorized"}
         if (
             message["budget_bytes"] != self.config.budget_bytes
@@ -745,8 +614,6 @@ class SharedCacheOwner:
             or message["max_await_time_ms"] != self.config.max_await_time_ms
             or message["enable_telemetry"] is not self.config.enable_telemetry
         ):
-            if self._counters is not None:
-                self._counters.configuration_mismatches += 1
             return {"r": "error", "reason": "configuration-mismatch"}
         try:
             control = message["role"] == "control"
@@ -758,7 +625,6 @@ class SharedCacheOwner:
             ring = self._index.session_ring(
                 self.config.shared_index.ring_tokens,
                 self.config.limits.queued_bytes_per_connection,
-                enable_telemetry=self.config.enable_telemetry,
             )
             self._rings[connection.session] = ring
             connection.control = True
@@ -772,8 +638,6 @@ class SharedCacheOwner:
         }
 
     def _admit_local(self, message: Message) -> None:
-        if self._counters is not None:
-            self._counters.admissions += 1
         namespace = _namespace(message["ns"])
         value = message["value"]
         if not isinstance(value, bytes):
@@ -781,12 +645,8 @@ class SharedCacheOwner:
         slot = _capture_words(message["slot"], 2)
         with self.progress._lock:
             if self._gate(namespace.database, time.monotonic()) is not None:
-                if self._counters is not None:
-                    self._counters.rejected_admissions += 1
                 return
             if self.core.assigned_slot(namespace) != slot:
-                if self._counters is not None:
-                    self._counters.rejected_admissions += 1
                 return
             token = _capture_words(message["token"], 3)
             epoch = _capture_word(message["epoch"])
@@ -797,7 +657,7 @@ class SharedCacheOwner:
             shape = self._keys.decode(shape_key)
             assert isinstance(identity_key, bytes)
             assert isinstance(shape_key, bytes)
-            outcome = self.core.admit_local(
+            self.core.admit_local(
                 namespace,
                 (slot[0], slot[1]),
                 epoch,
@@ -810,24 +670,15 @@ class SharedCacheOwner:
                 shape_key,
                 round(self.config.limits.capture_seconds * 1e9),
             )
-        if outcome is AdmissionOutcome.ADMITTED:
-            if self._counters is not None:
-                self._counters.admitted += 1
-        elif self._counters is not None:
-            self._counters.rejected_admissions += 1
 
     def _admit(
         self, connection: _Connection, message: Message, now: NonNegativeFloat
     ) -> None:
-        if self._counters is not None:
-            self._counters.admissions += 1
         value = message["value"]
         if not isinstance(value, bytes):
             raise ProtocolError("admission value must be encoded bytes")
         handle_id = message["handle"]
         if not isinstance(handle_id, bytes) or handle_id not in connection.handles:
-            if self._counters is not None:
-                self._counters.rejected_admissions += 1
             return
         connection.handles.discard(handle_id)
         handle = self._handles.pop(handle_id)
@@ -836,12 +687,10 @@ class SharedCacheOwner:
             or self._gate(handle.database, now) is not None
             or handle.lease != self._lease(handle.database)
         ):
-            if self._counters is not None:
-                self._counters.rejected_admissions += 1
             _drop_capture(handle.capture)
             return
         if handle.identity_key is not None:
-            outcome = self.core.admit_identity_published(
+            self.core.admit_identity_published(
                 handle.capture,
                 handle.shape,
                 value,
@@ -849,18 +698,13 @@ class SharedCacheOwner:
                 handle.shape_key,
             )
         else:
-            outcome = self.core.admit_namespace_published(
+            self.core.admit_namespace_published(
                 handle.capture,
                 handle.shape,
                 value,
                 handle.shape_key,
                 find_source=handle.find_source,
             )
-        if outcome is AdmissionOutcome.ADMITTED:
-            if self._counters is not None:
-                self._counters.admitted += 1
-        elif self._counters is not None:
-            self._counters.rejected_admissions += 1
 
     def _stream_status(
         self, database: str, now: NonNegativeFloat
@@ -882,49 +726,31 @@ class SharedCacheOwner:
 
     def observation(self, now: NonNegativeFloat) -> Message:
         require_telemetry(enabled=self.config.enable_telemetry)
-        assert self._counters is not None
-        snapshot = self.core.snapshot()
+        used_bytes, evictions = self.core.usage()
         return {
-            "scope": "group",
             "incarnation": self.incarnation,
-            "observed_monotonic": now,
             "uptime_seconds": now - self._started,
-            "limits": {
-                "index_entries": self.config.shared_index.slots,
-                "namespaces": self.core.max_namespaces,
-                "connections": self.config.limits.connections,
+            "cache_bytes": {"in_use": used_bytes, "limit": self.config.budget_bytes},
+            "index_entries": {
+                "in_use": self._index.published(),
+                "limit": self.config.shared_index.slots,
             },
-            "namespaces": sum(
-                len(self.core.namespaces_for_database(database))
+            "namespaces": {
+                "in_use": sum(
+                    len(self.core.namespaces_for_database(database))
+                    for database in self.config.databases
+                ),
+                "limit": self.config.shared_index.namespaces,
+            },
+            "connections": {
+                "in_use": len(self._connections),
+                "limit": self.config.limits.connections,
+            },
+            "evictions": evictions,
+            "rejected_connections": self._rejected_connections,
+            "streams": {
+                database: self._stream_status(database, now).value
                 for database in self.config.databases
-            ),
-            "cache": {
-                "used_bytes": snapshot.used_bytes,
-                "entry_count": snapshot.entry_count,
-                "budget_bytes": snapshot.budget_bytes,
-                "hits": snapshot.hits,
-                "misses": snapshot.misses,
-                "evictions": snapshot.evictions,
-                "bypasses": snapshot.bypasses,
-            },
-            "databases": {
-                database: {
-                    "available": self.core.is_database_available(database),
-                    "progress_fresh": self.lease_fresh(database, now),
-                    "fresh_since": self.progress.fresh_since(database),
-                    "available_since": self.core.available_since(database),
-                    "status": self._stream_status(database, now).value,
-                }
-                for database in self.config.databases
-            },
-            "captures": len(self._handles),
-            "connections": len(self._connections),
-            "upstream_commands": self.progress.snapshot(),
-            "counters": asdict(self._counters),
-            "shared_index": {
-                "published": self._index.published(),
-                "sessions": len(self._rings),
-                "dropped_touches": sum(ring.dropped() for ring in self._rings.values()),
             },
         }
 
@@ -939,21 +765,17 @@ class SharedCacheOwner:
                 "3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
             )
             if uid != os.geteuid():
-                if self._counters is not None:
-                    self._counters.unauthorized += 1
                 sock.close()
                 continue
             if len(self._connections) >= self.config.limits.connections:
-                if self._counters is not None:
-                    self._counters.connections_rejected += 1
+                if self.config.enable_telemetry:
+                    self._rejected_connections += 1
                 sock.close()
                 continue
             sock.settimeout(0.0)
             connection = _Connection(sock)
             self._connections[sock.fileno()] = connection
             self._selector.register(sock, selectors.EVENT_READ, connection)
-            if self._counters is not None:
-                self._counters.connections_accepted += 1
 
     def detach(self, connection: _Connection) -> None:
         if connection.closed:
@@ -977,16 +799,10 @@ class SharedCacheOwner:
         frame = encode_frame(reply)
         connection.queued += len(frame)
         connection.replies += 1
-        if self._counters is not None:
-            self._counters.peak_queued_bytes = max(
-                self._counters.peak_queued_bytes, connection.queued
-            )
         if (
             connection.queued > self.config.limits.queued_bytes_per_connection
             or connection.replies > self.config.limits.requests_per_connection
         ):
-            if self._counters is not None:
-                self._counters.detached += 1
             self.detach(connection)
             return False
         connection.outbox.append(memoryview(frame))
@@ -1002,8 +818,6 @@ class SharedCacheOwner:
             except OSError:
                 self.detach(connection)
                 return False
-            if self._counters is not None:
-                self._counters.ipc_bytes_sent += sent
             connection.queued -= sent
             if sent == len(view):
                 connection.outbox.popleft()
@@ -1048,8 +862,6 @@ class SharedCacheOwner:
             if not connection.closed:
                 self.detach(connection)
             return
-        if self._counters is not None:
-            self._counters.ipc_bytes_received += len(chunk)
         connection.inbox += chunk
         try:
             messages = self._frames(connection)
@@ -1110,8 +922,6 @@ class SharedCacheOwner:
         return reply
 
     def _reject(self, connection: _Connection) -> None:
-        if self._counters is not None:
-            self._counters.protocol_errors += 1
         self.detach(connection)
 
     def serve(self, control: Connection) -> None:
@@ -1141,8 +951,6 @@ class SharedCacheOwner:
                 next_sweep = started + _SWEEP_SECONDS
             elif polling_admissions:
                 self._drain_admissions()
-            if self._counters is not None:
-                self._counters.busy_seconds += time.monotonic() - started
 
     def close(self) -> None:
         if self._listener is not None:

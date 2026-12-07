@@ -19,7 +19,7 @@ Python-coordinated admission measurements; current shared ownership is native.
 The cohorts use the same interpreter, dependencies and native binary, with no
 concurrent validation load. They are descriptive, not paired measurements.
 
-Loss rate is dropped sends divided by misses; hit rate is hits divided by all reads. The runner checks that successful sends plus dropped sends equal misses. Window P99s use individual read latencies. Owner CPU includes the pass and settling, measured with `psutil`; its 10 ms resolution limits small comparisons. Connected-control setup is excluded, while recovery-triggered setup is included. Reported medians summarize windows and ranges span repetitions. These short measurements carry no inferential confidence claim.
+Loss rate is dropped sends divided by misses; hit rate is hits divided by all reads. The recorded cohorts counted sends with worker transport counters and checked that successful sends plus dropped sends equal misses. Those counters no longer exist. The current runner counts the entries that the owner admitted by the end of each pass's settling interval, so its losses also include admissions that the owner rejected. Window P99s use individual read latencies. Owner CPU includes the pass and settling, measured with `psutil`; its 10 ms resolution limits small comparisons. Connected-control setup is excluded, while recovery-triggered setup is included. Reported medians summarize windows and ranges span repetitions. These short measurements carry no inferential confidence claim.
 
 ## Admission losses and warming
 
