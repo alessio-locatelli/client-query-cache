@@ -4,7 +4,7 @@ import asyncio
 import time
 from collections import Counter
 from contextlib import ExitStack
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, cast
 
 from pymongo import AsyncMongoClient, MongoClient, ReadPreference
@@ -26,6 +26,7 @@ from client_query_cache.asynchronous._shared import (
 )
 from client_query_cache.synchronous import CacheManager
 from client_query_cache.synchronous._shared import SharedCacheManager
+from development.benchmarks.endpoint_calls import ENDPOINT_CALLS
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
 from development.benchmarks.stream_cost.lag_capture import (
     InvalidationLagCapture,
@@ -173,21 +174,6 @@ def _entries(manager: object) -> NonNegativeInt | None:
     return None
 
 
-def _endpoint_counters(manager: object) -> Payload | None:
-    if isinstance(manager, (SharedCacheManager, AsyncSharedCacheManager)):
-        return asdict(manager._endpoint.counters)
-    return None
-
-
-def _delta(after: Payload | None, before: Payload | None) -> Payload | None:
-    if after is None or before is None:
-        return None
-    return {
-        key: cast("int", value) - cast("int", before[key])
-        for key, value in after.items()
-    }
-
-
 def _lag(
     manager: object, capture: InvalidationLagCapture | None, spec: WorkerSpec
 ) -> Payload | None:
@@ -202,12 +188,12 @@ def _lag(
 
 
 class _Measured:
-    __slots__ = ("commands", "cpu", "endpoint", "outcomes", "wire")
+    __slots__ = ("commands", "cpu", "outcomes", "requests", "wire")
 
     def __init__(self, manager: object, listener: WireCommands, proxy: object) -> None:
         self.cpu = cast("float", process_sample()["cpu_seconds"])
         self.commands = listener.snapshot()
-        self.endpoint = _endpoint_counters(manager)
+        self.requests = ENDPOINT_CALLS.requests
         self.outcomes = _outcomes(manager)
         self.wire = (proxy.bytes_sent, proxy.bytes_received)  # type: ignore[attr-defined]
 
@@ -240,6 +226,9 @@ def _sample(
         "wire_sent": drained.wire[0] - before.wire[0],
         "wire_received": drained.wire[1] - before.wire[1],
         "commands": commands,
+        "owner_requests": drained.requests - before.requests
+        if spec.attachment is not None
+        else None,
         "streams": listener.streams,
         "outcomes": {
             "hits": outcomes.hits - before.outcomes.hits,
@@ -247,7 +236,6 @@ def _sample(
             "bypasses": outcomes.bypasses - before.outcomes.bypasses,
             "bypass_reasons": dict(outcomes.reasons - before.outcomes.reasons),
         },
-        "endpoint": _delta(drained.endpoint, before.endpoint),
         "entries": _entries(manager),
         "lag": _lag(manager, capture, spec),
         "loop": loop.summary(),
@@ -557,6 +545,8 @@ async def async_worker(connection: Connection, spec: WorkerSpec) -> None:
 
 
 def worker_main(connection: Connection, spec: WorkerSpec) -> None:
+    if spec.attachment is not None:
+        ENDPOINT_CALLS.install()
     try:
         if spec.model == "sync":
             sync_worker(connection, spec)

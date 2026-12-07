@@ -8,10 +8,7 @@ from typing import TYPE_CHECKING
 from client_query_cache._core.canonical import canonicalize
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._core.order_sensitive_keys import order_sensitive_key
-from client_query_cache._shared.attachment import (
-    EndpointCounters,
-    _SyncConnection,
-)
+from client_query_cache._shared.attachment import _SyncConnection
 from client_query_cache._shared.wire import encode_frame, encode_key
 from client_query_cache._types import NonNegativeInt
 
@@ -70,9 +67,7 @@ def raw_connection(config: AttachmentConfig, *, authenticate: bool) -> socket.so
     sock.connect(config.socket_path)
     if authenticate:
         sock.sendall(encode_frame(config.hello()))
-        _SyncConnection(sock).receive(
-            time.monotonic() + 5, config.frame_limit, EndpointCounters()
-        )
+        _SyncConnection(sock).receive(time.monotonic() + 5, config.frame_limit)
     return sock
 
 

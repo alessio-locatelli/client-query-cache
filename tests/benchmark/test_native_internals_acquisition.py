@@ -39,21 +39,8 @@ _RESIDENT_ENTRIES = 5
 _SOURCE_ROOT = Path(client_query_cache.__file__).parents[1]
 
 
-def _owner(
-    admissions: NonNegativeInt,
-    entries: NonNegativeInt,
-    *,
-    rejected: NonNegativeInt = 0,
-    evictions: NonNegativeInt = 0,
-) -> Message:
-    return {
-        "counters": {
-            "admissions": admissions,
-            "admitted": admissions - rejected,
-            "rejected_admissions": rejected,
-        },
-        "cache": {"entry_count": entries, "evictions": evictions},
-    }
+def _owner(entries: NonNegativeInt, *, evictions: NonNegativeInt = 0) -> Message:
+    return {"index_entries": {"in_use": entries}, "evictions": evictions}
 
 
 def _observer(*observations: Message) -> Callable[[Message], Message | None]:
@@ -189,26 +176,26 @@ def test_the_preparation_variant_uses_the_full_registered_predicate() -> None:
 def test_completed_admissions_are_reported_with_their_drain() -> None:
     drained = await_admissions(
         _observer(
-            _owner(0, 2),
-            _owner(_EXPECTED_ADMISSIONS - 1, _RESIDENT_ENTRIES - 1),
-            _owner(_EXPECTED_ADMISSIONS, _RESIDENT_ENTRIES),
+            _owner(2),
+            _owner(_RESIDENT_ENTRIES - 1),
+            _owner(_RESIDENT_ENTRIES),
         ),
-        _owner(0, 2),
+        _owner(2),
         _EXPECTED_ADMISSIONS,
         _RESIDENT_ENTRIES,
     )
     assert drained["polls"] == 3
-    assert drained["processed"] == drained["admitted"] == _EXPECTED_ADMISSIONS
+    assert drained["admitted"] == _EXPECTED_ADMISSIONS
     assert drained["entries"] == _RESIDENT_ENTRIES
-    assert drained["rejected"] == drained["evictions"] == 0
+    assert drained["evictions"] == 0
 
 
 def test_incomplete_admissions_fail_at_the_drain_deadline() -> None:
-    pending = _owner(_EXPECTED_ADMISSIONS - 1, _RESIDENT_ENTRIES - 1)
-    with pytest.raises(TimeoutError, match="completed 2 of 3 admissions"):
+    pending = _owner(_RESIDENT_ENTRIES - 1)
+    with pytest.raises(TimeoutError, match="admitted 2 of 3 entries"):
         await_admissions(
             lambda _message: pending,
-            _owner(0, 2),
+            _owner(2),
             _EXPECTED_ADMISSIONS,
             _RESIDENT_ENTRIES,
             timeout=0.05,
@@ -218,39 +205,33 @@ def test_incomplete_admissions_fail_at_the_drain_deadline() -> None:
 @pytest.mark.parametrize(
     "observed",
     [
-        _owner(_EXPECTED_ADMISSIONS + 1, _RESIDENT_ENTRIES),
-        _owner(_EXPECTED_ADMISSIONS, _RESIDENT_ENTRIES, rejected=1),
-        _owner(_EXPECTED_ADMISSIONS, _RESIDENT_ENTRIES, evictions=1),
+        _owner(_RESIDENT_ENTRIES + 1),
+        _owner(_RESIDENT_ENTRIES, evictions=1),
     ],
-    ids=["unexpected-admission", "rejected", "evicting"],
+    ids=["unexpected-admission", "evicting"],
 )
 def test_unregistered_admission_outcomes_fail(observed: Message) -> None:
     with pytest.raises(AssertionError):
         await_admissions(
             _observer(observed),
-            _owner(0, 2),
+            _owner(2),
             _EXPECTED_ADMISSIONS,
             _RESIDENT_ENTRIES,
         )
 
 
-def _worker_counters(
-    one_way: NonNegativeInt, queued: NonNegativeInt, *, dropped: NonNegativeInt = 0
+def _worker_counts(
+    one_way: NonNegativeInt, queued: NonNegativeInt
 ) -> dict[str, NonNegativeInt]:
-    return {
-        "one_way": one_way,
-        "native_admissions": queued,
-        "native_admission_drops": 0,
-        "dropped_one_way": dropped,
-    }
+    return {"one_way": one_way, "native_admissions": queued}
 
 
-def test_queued_identity_admissions_reconcile_with_owner_processing() -> None:
-    drain: dict[str, NonNegativeFloat] = {"processed": _EXPECTED_ADMISSIONS}
+def test_queued_identity_admissions_reconcile_with_owner_entries() -> None:
+    drain: dict[str, NonNegativeFloat] = {"admitted": _EXPECTED_ADMISSIONS}
     reconcile_admissions(
         "identity",
         drain,
-        _worker_counters(_EXPECTED_ADMISSIONS, _EXPECTED_ADMISSIONS),
+        _worker_counts(_EXPECTED_ADMISSIONS, _EXPECTED_ADMISSIONS),
     )
     assert drain["worker_submitted"] == drain["worker_queued"] == _EXPECTED_ADMISSIONS
 
@@ -259,14 +240,13 @@ def test_queued_identity_admissions_reconcile_with_owner_processing() -> None:
     ("method", "worker"),
     [
         ("identity", {}),
-        ("identity", _worker_counters(_EXPECTED_ADMISSIONS, 0)),
-        ("find", _worker_counters(_EXPECTED_ADMISSIONS - 1, 0)),
-        ("find", _worker_counters(_EXPECTED_ADMISSIONS, 0, dropped=1)),
+        ("identity", _worker_counts(_EXPECTED_ADMISSIONS, _EXPECTED_ADMISSIONS - 1)),
+        ("find", _worker_counts(_EXPECTED_ADMISSIONS - 1, 0)),
     ],
-    ids=["no-diagnostics", "socket-fallback", "unprocessed", "dropped"],
+    ids=["no-diagnostics", "socket-fallback", "unadmitted"],
 )
 def test_unreconciled_admissions_fail(
     method: str, worker: dict[str, NonNegativeInt]
 ) -> None:
     with pytest.raises(AssertionError):
-        reconcile_admissions(method, {"processed": _EXPECTED_ADMISSIONS}, worker)
+        reconcile_admissions(method, {"admitted": _EXPECTED_ADMISSIONS}, worker)

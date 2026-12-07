@@ -1,6 +1,6 @@
 """Targeted real-read admission study; raw observations remain outside Git."""
 
-# ruff: noqa: PLC2701, SLF001 - Observe transport counters and inject bounded queue faults.
+# ruff: noqa: PLC2701, SLF001 - Observe owner entries and inject bounded queue faults.
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from dataclasses import asdict, replace
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -30,6 +30,7 @@ from client_query_cache import (
     _shared_index,
 )
 from client_query_cache._shared import adapters, attachment
+from client_query_cache._shared.attachment import SyncEndpoint
 from client_query_cache._types import (
     BsonDict,
     NonNegativeFloat,
@@ -116,7 +117,6 @@ def worker(
             else ("cold", "revisit", "recovery")
         )
         reads_per_pass = _KEYS * 16 if hot_passes else _KEYS
-        setup_connects = manager._endpoint.counters.connects
         with ThreadPoolExecutor(
             max_workers=_CONCURRENCY, initializer=connect
         ) as threads:
@@ -126,7 +126,6 @@ def worker(
                 _BARRIER.wait(30)
                 _BARRIER.wait(30)
                 before = manager.snapshot()
-                counters = asdict(manager._endpoint.counters)
                 started = time.monotonic()
 
                 def read(offset: NonNegativeInt) -> NonNegativeFloat:
@@ -162,12 +161,6 @@ def worker(
                 else:
                     latencies = tuple(threads.map(read, range(reads_per_pass)))
                 after = manager.snapshot()
-                sent = manager._endpoint.counters.one_way - counters["one_way"]
-                dropped = (
-                    manager._endpoint.counters.dropped_one_way
-                    - counters["dropped_one_way"]
-                )
-                assert sent + dropped == after.misses - before.misses
                 assert (
                     after.hits
                     + after.misses
@@ -185,17 +178,10 @@ def worker(
                     {
                         "phase": phase,
                         "elapsed_seconds": elapsed,
-                        "setup_connects": setup_connects,
                         "latencies_us": latencies,
                         "hits": after.hits - before.hits,
                         "misses": after.misses - before.misses,
                         "bypasses": after.bypasses - before.bypasses,
-                        "endpoint": {
-                            name: value - counters[name]
-                            for name, value in asdict(
-                                manager._endpoint.counters
-                            ).items()
-                        },
                         "connected_threads": connected_threads,
                     }
                 )
@@ -218,6 +204,14 @@ def worker(
             time.sleep(0.02)
         _BARRIER.wait(30)
     return observations
+
+
+def _owner_entries(endpoint: SyncEndpoint) -> NonNegativeInt:
+    observation = endpoint.request({"op": "observe"})
+    assert observation is not None
+    entries = observation["index_entries"]
+    assert isinstance(entries, dict)
+    return entries["in_use"]
 
 
 def window(
@@ -267,6 +261,7 @@ def window(
         ):
             assert server._process is not None
             owner = psutil.Process(server._process.pid)
+            endpoint = SyncEndpoint(server.connection._attachment)
             futures = tuple(
                 pool.submit(
                     worker, replica.uri, server.connection, index, mode, hot_passes
@@ -280,6 +275,7 @@ def window(
                 else ("cold", "revisit", "recovery")
             ):
                 barrier.wait(30)
+                entries = _owner_entries(endpoint)  # pytriage: TR11 (before the pass)
                 cpu = sum(owner.cpu_times()[:2])
                 suspended = mode == "paused" and phase == "cold"
                 if suspended:
@@ -304,24 +300,24 @@ def window(
                 phases[-1]["settle_owner_cpu_seconds"] = (
                     sum(owner.cpu_times()[:2]) - cpu
                 )
+                phases[-1]["admitted"] = _owner_entries(endpoint) - entries
             collection.update_many({"_id": {"$gte": 0}}, {"$set": {"revision": 1}})
             barrier.wait(30)
             barrier.wait(30)
             workers = tuple(future.result(timeout=30) for future in futures)
+            endpoint.close()
         for ordinal, summary in enumerate(phases):
             samples = tuple(observations[ordinal] for observations in workers)
             latencies = sorted(
                 latency for sample in samples for latency in sample["latencies_us"]
             )
+            misses = sum(sample["misses"] for sample in samples)
+            assert summary["admitted"] <= misses, (summary, misses)
             summary.update(
                 {
                     "hits": sum(sample["hits"] for sample in samples),
-                    "misses": sum(sample["misses"] for sample in samples),
+                    "misses": misses,
                     "bypasses": sum(sample["bypasses"] for sample in samples),
-                    "endpoint": {
-                        name: sum(sample["endpoint"][name] for sample in samples)
-                        for name in samples[0]["endpoint"]
-                    },
                     "median_us": statistics.median(latencies),
                     "p99_us": latencies[int(len(latencies) * 0.99)],
                     "connected_threads": sum(

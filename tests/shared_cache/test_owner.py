@@ -34,7 +34,6 @@ from client_query_cache._shared.attachment import (
     AsyncLocalIndex,
     AttachmentConfigurationError,
     ControlAttachment,
-    EndpointCounters,
     LocalIndex,
     SyncEndpoint,
     control_handshake,
@@ -303,8 +302,6 @@ def test_peer_uid_rejection_preserves_same_user_attachment(
     monkeypatch.setattr(os, "geteuid", lambda: original_uid() + 1)
     raw_peer.connect(owner.config.socket_path)
     assert raw_peer.recv(1) == b""
-    if owner.config.enable_telemetry:
-        assert owner.counters.unauthorized == 1
     monkeypatch.setattr(os, "geteuid", original_uid)
     _activate(owner)
     assert _metadata(endpoints(owner)) is not None
@@ -337,11 +334,7 @@ def writable_control(
     _reply, descriptors, _flags, _address = socket.recv_fds(peer, 262_144, 2)
     assert len(descriptors) == 2
     try:
-        reader = ReaderIndex(
-            descriptors[0],
-            descriptors[1],
-            enable_telemetry=shared_owner.config.enable_telemetry,
-        )
+        reader = ReaderIndex(descriptors[0], descriptors[1])
         yield ControlAttachment(peer, reader), descriptors[1]
     finally:
         peer.close()
@@ -457,11 +450,10 @@ def test_stream_status_matches_the_reason_reads_bypass(
     if progress:
         owner.progress.observed[_DATABASE] = now
 
-    databases = owner.observation(now)["databases"]
+    streams = owner.observation(now)["streams"]
 
-    assert isinstance(databases, dict)
     assert owner._stream_status(_DATABASE, now) is status
-    assert databases[_DATABASE]["status"] == status.value
+    assert streams == {_DATABASE: status.value}
     assert owner._gate(_DATABASE, now) == gate_reason
 
 
@@ -474,12 +466,13 @@ def test_observation_reports_uptime_limits_and_tracked_namespaces(
 
     assert before["uptime_seconds"] == 0
     assert after["uptime_seconds"] == pytest.approx(1.5)
-    assert before["namespaces"] == 0
-    assert after["namespaces"] == 1
-    assert after["limits"] == {
-        "index_entries": _SHARED_INDEX.slots,
-        "namespaces": _SHARED_INDEX.namespaces,
-        "connections": LIMITS.connections,
+    assert before["namespaces"] == {"in_use": 0, "limit": _SHARED_INDEX.namespaces}
+    assert after["namespaces"] == {"in_use": 1, "limit": _SHARED_INDEX.namespaces}
+    assert after["index_entries"] == {"in_use": 0, "limit": _SHARED_INDEX.slots}
+    assert after["connections"] == {"in_use": 0, "limit": LIMITS.connections}
+    assert after["cache_bytes"] == {
+        "in_use": 0,
+        "limit": shared_owner.config.budget_bytes,
     }
 
 
@@ -532,7 +525,8 @@ def test_owner_keeps_progress_fencing_and_authorization_in_both_modes(
     owner = policy_owner
     _activate(owner)
     endpoint = endpoints(owner)
-    assert endpoint.config.enable_telemetry is owner.core.enable_telemetry
+    assert endpoint.config.enable_telemetry is owner.config.enable_telemetry
+    assert not owner.core.enable_telemetry
     metadata = _metadata(endpoint)
     assert metadata is not None
     assert metadata["r"] == "ok"
@@ -574,10 +568,6 @@ def test_owner_keeps_progress_fencing_and_authorization_in_both_modes(
     unauthorized = replace(attachment_for(owner.config), capability=b"wrong-capability")
     with pytest.raises(AttachmentConfigurationError, match="unauthorized"):
         SyncEndpoint(unauthorized)
-    if not owner.config.enable_telemetry:
-        assert owner._counters is None
-        assert owner.progress.counts is None
-        assert owner.progress._fresh_since is None
 
 
 @pytest.mark.parametrize("policy_owner", [False], indirect=True, ids=["disabled"])
@@ -597,13 +587,11 @@ def test_disabled_owner_diagnostic_request_does_not_stop_serving(
     assert metadata["r"] == "ok"
 
 
-def test_disabled_command_listener_publishes_progress_with_one_clock_read(
+def test_command_listener_publishes_progress_with_one_clock_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     published = Mock()
-    progress = coordinator.UpstreamProgress(published, expiry_seconds=1.0)
-    forbidden = Mock(side_effect=AssertionError("disabled command accounting ran"))
-    monkeypatch.setattr(progress, "_count", forbidden)
+    progress = coordinator.UpstreamProgress(published)
     clock = Mock(return_value=1_500_000_000)
     monkeypatch.setattr(coordinator, "time", Mock(monotonic_ns=clock))
     event = Mock(command_name="getMore", database_name=_DATABASE)
@@ -611,11 +599,8 @@ def test_disabled_command_listener_publishes_progress_with_one_clock_read(
     progress.failed(event)
     progress.succeeded(event)
     assert progress.observed == {_DATABASE: 1.5}
-    assert progress.counts is None
-    assert progress._fresh_since is None
     published.assert_called_once_with(_DATABASE, 1_500_000_000)
     clock.assert_called_once_with()
-    forbidden.assert_not_called()
 
 
 @pytest.fixture(params=[False, True], ids=["disabled", "enabled"])
@@ -749,8 +734,6 @@ def test_invalid_requests_after_the_gate_detach_the_peer(
     peer.sendall(encode_frame({"v": 1, "id": 2, **message}))
 
     assert peer.recv(1) == b""
-    if owner.config.enable_telemetry:
-        assert owner.counters.protocol_errors == 1
 
 
 def test_split_frames_are_reassembled(
@@ -765,7 +748,7 @@ def test_split_frames_are_reassembled(
     time.sleep(0.1)
     peer.sendall(frame[10:])
 
-    assert b"group" in _read_reply(peer)
+    assert b"rejected_connections" in _read_reply(peer)
 
 
 def test_a_reader_that_falls_behind_receives_every_queued_reply(
@@ -781,7 +764,6 @@ def test_a_reader_that_falls_behind_receives_every_queued_reply(
     received = [_read_reply(peer) for _ in range(replies)]
 
     assert len(received) == replies
-    assert owner.counters.detached == 0
 
 
 @pytest.mark.parametrize(
@@ -873,8 +855,7 @@ def test_an_owner_lost_during_the_handshake_leaves_requests_native(
     server.join(5)
 
     assert reply is None
-    assert endpoint.counters.failures == 1
-    assert endpoint.counters.connects == 0
+    assert not endpoint.connected
 
 
 def _with_short_deadline[Endpoint: (SyncEndpoint, AsyncEndpoint)](
@@ -904,10 +885,10 @@ def owner_reply_sent(
 @pytest.mark.parametrize(
     "owner_telemetry", [False, True], indirect=True, ids=["disabled", "enabled"]
 )
-def test_a_reply_delivered_after_its_deadline_is_counted_as_late(
+def test_a_reply_delivered_after_its_deadline_is_discarded(
     owner: SharedCacheOwner, owner_reply_sent: threading.Event
 ) -> None:
-    async def scenario() -> tuple[Message | None, EndpointCounters | None]:
+    async def scenario() -> tuple[Message | None, AsyncEndpoint]:
         endpoint = _with_short_deadline(
             await AsyncEndpoint.attach(attachment_for(owner.config))
         )
@@ -921,14 +902,12 @@ def test_a_reply_delivered_after_its_deadline_is_counted_as_late(
         wait_for(lambda: owner_reply_sent.is_set() and time.monotonic() > expiry)
         reply = await request
         await endpoint.close()
-        return reply, endpoint._counters
+        return reply, endpoint
 
-    reply, counters = asyncio.run(scenario())
+    reply, endpoint = asyncio.run(scenario())
 
     assert reply is None
-    if counters is not None:
-        assert counters.timeouts == 1
-        assert counters.late_replies == 1
+    assert endpoint._pending == {}
 
 
 @pytest.fixture(params=[False, True], ids=["timeout", "disconnected"])
@@ -978,7 +957,7 @@ def faulted_endpoint(
     "owner_telemetry", [False, True], indirect=True, ids=["disabled", "enabled"]
 )
 def test_transport_failure_bypasses_in_both_modes(
-    faulted_endpoint: SyncEndpoint, disconnected_transport: bool
+    faulted_endpoint: SyncEndpoint,
 ) -> None:
     assert (
         faulted_endpoint.request(
@@ -986,9 +965,7 @@ def test_transport_failure_bypasses_in_both_modes(
         )
         is None
     )
-    if faulted_endpoint.config.enable_telemetry:
-        assert faulted_endpoint.counters.failures == disconnected_transport
-        assert faulted_endpoint.counters.timeouts == int(not disconnected_transport)
+    assert not faulted_endpoint.connected
 
 
 @pytest.mark.parametrize(
@@ -1003,12 +980,6 @@ def test_connection_capacity_keeps_the_attached_peer_usable(
     assert not endpoints(owner).connected
     assert len(owner._connections) == 1
     assert _metadata(endpoint) is not None
-
-
-def _index_stats(owner: SharedCacheOwner) -> Message:
-    stats = owner.observation(time.monotonic())["shared_index"]
-    assert isinstance(stats, dict)
-    return stats
 
 
 def _identity(key: int) -> bytes:
@@ -1070,6 +1041,16 @@ def session(
 def _committed(session: _Session, value: bytes, _patch: pytest.MonkeyPatch) -> bytes:
     session.admit(1, value)
     return value
+
+
+def _spy(monkeypatch: pytest.MonkeyPatch, name: str) -> Mock:
+    spy = Mock(wraps=getattr(SharedCacheOwner, name))
+
+    def spied(instance: SharedCacheOwner, *arguments: object) -> object:
+        return spy(instance, *arguments)
+
+    monkeypatch.setattr(SharedCacheOwner, name, spied)
+    return spy
 
 
 def _racing_decode(
@@ -1172,7 +1153,7 @@ def test_descriptors_survive_a_partial_handshake_send(
     attached = controls(shared_owner).reader.incarnation
 
     assert attached == shared_owner.incarnation
-    assert _index_stats(shared_owner)["sessions"] == 1
+    assert len(shared_owner._rings) == 1
 
 
 @pytest.mark.parametrize("shared_owner", [{"ring_tokens": _SMALL_RING}], indirect=True)
@@ -1185,10 +1166,6 @@ def test_a_full_hit_ring_drops_touches_without_failing_hits(
     hits = [session.local(1) for _ in range(_OVERFLOWING_HITS)]
 
     assert hits == [value] * _OVERFLOWING_HITS
-    assert session.control.reader.dropped() > 0
-    assert _index_stats(session.owner)["dropped_touches"] == (
-        session.control.reader.dropped()
-    )
 
 
 @pytest.mark.parametrize(
@@ -1229,7 +1206,6 @@ def test_control_connections_carry_no_requests(session: _Session) -> None:
     session.control.sock.sendall(encode_frame({"v": 1, "id": 1, "op": "observe"}))
 
     assert session.control.sock.recv(1) == b""
-    assert session.owner.counters.protocol_errors == 1
 
 
 def test_a_peer_lost_before_its_descriptors_are_sent_closes_them(
@@ -1253,7 +1229,7 @@ def test_a_peer_lost_before_its_descriptors_are_sent_closes_them(
 
     wait_for(lambda: not shared_owner._connections)
     assert held - references(files) == Counter(files)
-    assert _index_stats(shared_owner)["sessions"] == 0
+    assert not shared_owner._rings
 
 
 def _pending_handovers(owner: SharedCacheOwner) -> list[coordinator._Handover]:
@@ -1283,8 +1259,7 @@ def test_namespaces_beyond_the_slot_capacity_bypass_without_retention(
     assert not session.owner.core.has_namespace(other)
     assert session.owner.core.namespaces_for_database(_DATABASE) == [_NAMESPACE]
     assert session.owner.core.assigned_slot(other) is None
-    if session.owner.config.enable_telemetry:
-        assert _index_stats(session.owner)["published"] == 0
+    assert session.owner._index.published() == 0
 
 
 def _metadata_reply(
@@ -1826,8 +1801,7 @@ def test_all_complete_find_admissions_are_published(
         {"op": "admit", "handle": reply["handle"], "value": faker.binary(length=64)}
     )
 
-    wait_for(lambda: session.owner.counters.admitted == 1)
-    assert _index_stats(session.owner)["published"] == 1
+    wait_for(lambda: session.owner._index.published() == 1)
 
 
 @pytest.mark.parametrize(
@@ -1859,9 +1833,7 @@ def test_shared_find_admission_after_write_and_lifecycle_change_is_rejected(
     )
     wait_for(lambda: not session.owner._handles)
 
-    if session.owner.core.enable_telemetry:
-        assert session.owner.core.snapshot().entry_count == 0
-    assert not session.owner._handles
+    assert session.owner._index.published() == 0
 
 
 @pytest.mark.parametrize(
@@ -1919,7 +1891,7 @@ def test_publication_stops_at_the_slot_capacity(
     for key in range(1, 5):
         session.admit(key, encode_frame({"name": faker.name()}))
 
-    assert _index_stats(session.owner)["published"] == 3
+    assert session.owner._index.published() == 3
     assert session.local(4) is None
 
 
@@ -1935,12 +1907,12 @@ def test_every_shape_of_an_identity_is_unpublished(
             _identity(1),
             encode_key(shape),
         )
-    published = _index_stats(session.owner)["published"]
+    published = session.owner._index.published()
 
     session.owner.core.clear_namespace(_NAMESPACE)
 
     assert published == 2
-    assert _index_stats(session.owner)["published"] == 0
+    assert session.owner._index.published() == 0
 
 
 def _exit_unless_detached(local: LocalIndex) -> None:
@@ -1987,16 +1959,9 @@ def local_miss(session: _Session, faker: Faker) -> Message:
 def test_a_local_miss_needs_no_owner_selection(
     session: _Session, local_miss: Message, *, queued: bool
 ) -> None:
-    requests = session.owner.counters.requests
     session.endpoint.send(local_miss, session.control.reader if queued else None)
-    wait_for(lambda: session.owner.counters.admitted == 1)
-    reply = session.endpoint.request({"op": "observe"})
-    assert reply is not None
-    assert session.owner.counters.requests == requests + 2
-    assert session.owner.counters.admitted == 1
-    assert session.owner.counters.misses == 0
+    wait_for(lambda: session.local(0) == local_miss["value"])
     assert not session.owner._handles
-    assert session.local(0) == local_miss["value"]
 
 
 @pytest.mark.parametrize(
@@ -2047,7 +2012,6 @@ def test_malformed_queued_frames_detach_only_the_control_peer(
 ) -> None:
     control, _descriptor = writable_control
     assert control.reader.enqueue_admission(frame)
-    wait_for(lambda: shared_owner.counters.protocol_errors == 1)
     assert control.sock.recv(1) == b""
     assert endpoints(shared_owner).request({"op": "observe"}) is not None
 
@@ -2058,10 +2022,9 @@ def test_damaged_queue_positions_detach_only_the_control_peer(
     endpoints: Callable[[SharedCacheOwner], SyncEndpoint],
 ) -> None:
     control, descriptor = writable_control
-    # Native layout: four recency header words, tokens, then queue head and tail.
-    tail_offset = (4 + _SHARED_INDEX.ring_tokens + 1) * 8
+    # Native layout: three recency header words, tokens, then queue head and tail.
+    tail_offset = (3 + _SHARED_INDEX.ring_tokens + 1) * 8
     os.pwrite(descriptor, struct.pack("<Q", 2**64 - 1), tail_offset)
-    wait_for(lambda: shared_owner.counters.protocol_errors == 1)
     assert control.sock.recv(1) == b""
     assert endpoints(shared_owner).request({"op": "observe"}) is not None
 
@@ -2070,6 +2033,7 @@ def test_closing_a_control_session_admits_all_its_queued_records(
     session: _Session, local_miss: Message, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(SharedCacheOwner, "_drain_admissions", Mock())
+    admissions = _spy(monkeypatch, "_admit_local")
     frame = encode_frame({**local_miss, "v": 1, "id": 0})
     records = session.owner.config.limits.requests_per_connection + 1
     for _record in range(records):
@@ -2077,7 +2041,7 @@ def test_closing_a_control_session_admits_all_its_queued_records(
     session.control.sock.close()
 
     wait_for(lambda: not session.owner._rings)
-    assert session.owner.counters.admissions == records
+    assert admissions.call_count == records
     assert session.local(0) == local_miss["value"]
 
 
@@ -2087,6 +2051,7 @@ def test_malformed_records_queued_before_close_are_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(SharedCacheOwner, "_drain_admissions", Mock())
+    rejections = _spy(monkeypatch, "_reject")
     control, _descriptor = writable_control
     assert control.reader.enqueue_admission(
         encode_frame({"v": 1, "id": 1, "op": "admit-local"})
@@ -2094,7 +2059,7 @@ def test_malformed_records_queued_before_close_are_rejected(
     control.sock.close()
 
     wait_for(lambda: not shared_owner._connections)
-    assert shared_owner.counters.protocol_errors == 1
+    assert rejections.call_count == 1
     assert not shared_owner._rings
 
 
@@ -2152,10 +2117,7 @@ def test_obsolete_local_misses_cannot_populate_the_owner(
         case _:
             owner.progress.observed[_DATABASE] = 0.0
     owner._admit_local(local_miss)
-    if owner.config.enable_telemetry:
-        assert owner.counters.rejected_admissions == 1
-    if owner.core.enable_telemetry:
-        assert owner.core.snapshot().entry_count == 0
+    assert owner.core.lookup_identity_encoded(_NAMESPACE, 0, _SHAPE) is None
     assert not owner._handles
     assert session.local(0) is None
 
@@ -2181,8 +2143,6 @@ def test_core_mutations_after_token_validation_prevent_local_publication(
 
     _racing_decode(monkeypatch, _SHAPE, Racing(_SHAPE, mutate))
     session.owner._admit_local(local_miss)
-    if session.owner.config.enable_telemetry:
-        assert session.owner.counters.rejected_admissions == 1
     assert session.local(0) is None
 
 
@@ -2211,7 +2171,6 @@ def test_malformed_local_admissions_detach_the_peer(
     local_miss[field] = invalid
     session.endpoint.send(local_miss)
     assert session.endpoint.request({"op": "observe"}) is None
-    assert session.owner.counters.protocol_errors == 1
     assert not session.owner._handles
 
 
@@ -2240,8 +2199,7 @@ def test_progress_publication_waits_for_local_admission_commit(
     session.owner._admit_local(local_miss)
     thread.join(1)
     assert published.is_set()
-    if session.owner.config.enable_telemetry:
-        assert session.owner.counters.admitted == 1
+    assert session.local(0) == local_miss["value"]
 
 
 def test_local_admissions_require_shared_publication(
@@ -2258,8 +2216,7 @@ def test_local_admissions_require_shared_publication(
         }
     )
     assert endpoint.request({"op": "observe"}) is None
-    assert owner.counters.protocol_errors == 1
-    assert owner.core.snapshot().entry_count == 0
+    assert owner._index.published() == 0
 
 
 @pytest.mark.parametrize(
@@ -2273,10 +2230,7 @@ def test_a_namespace_without_a_slot_cannot_admit_local_captures(
     session.owner.core.record_write(unpublished, faker.pyint())
     local_miss["ns"] = list(unpublished)
     session.owner._admit_local(local_miss)
-    if session.owner.config.enable_telemetry:
-        assert session.owner.counters.rejected_admissions == 1
-    if session.owner.core.enable_telemetry:
-        assert session.owner.core.snapshot().entry_count == 0
+    assert session.owner.core.lookup_identity_encoded(unpublished, 0, _SHAPE) is None
     assert not session.owner._handles
 
 
@@ -2288,16 +2242,10 @@ def full_admission_queue(
     frame = encode_frame({**local_miss, "v": 1, "id": 0})
     # Fit exactly one complete record, including its native length word.
     queue_bytes = (1 + (len(frame) + 7) // 8) * 8
-    ring = index.session_ring(
-        4, queue_bytes, enable_telemetry=session.owner.config.enable_telemetry
-    )
+    ring = index.session_ring(4, queue_bytes)
     descriptor = index.reader_descriptor()
     try:
-        reader = ReaderIndex(
-            descriptor,
-            ring.descriptor(),
-            enable_telemetry=session.owner.config.enable_telemetry,
-        )
+        reader = ReaderIndex(descriptor, ring.descriptor())
     finally:
         os.close(descriptor)
     assert reader.enqueue_admission(frame)
@@ -2354,30 +2302,20 @@ async def test_full_native_queues_use_bounded_fallback_or_skip_admission(
             )
         )
         assert reply is not None
-    if session.owner.config.enable_telemetry:
-        assert admission_endpoint.counters.native_admissions == 0
-        assert admission_endpoint.counters.native_admission_drops == int(not connected)
-        assert admission_endpoint.counters.native_admission_recoveries == 0
-        assert admission_endpoint.counters.one_way == connected
-        assert admission_endpoint.counters.dropped_one_way == int(not connected)
-        assert session.owner.counters.admitted == connected
+    recovery = admission_endpoint.admission_recovery
+    assert recovery.awaiting_capacity is not connected
     assert session.local(0) == (local_miss["value"] if connected else None)
     assert not session.owner._handles
 
     assert len(ring.drain_admissions()) == 1
     admission_endpoint.send(local_miss, reader)
-    if session.owner.config.enable_telemetry:
-        assert admission_endpoint.counters.native_admissions == 1
-        assert admission_endpoint.counters.native_admission_recoveries == int(
-            not connected
-        )
-    assert not admission_endpoint.admission_recovery.awaiting_capacity
+    assert not recovery.awaiting_capacity
+    assert (recovery.fallback_until > 0) is not connected
+    recovered_until = recovery.fallback_until  # pytriage: TR5 (before the send)
     assert len(ring.drain_admissions()) == 1
     admission_endpoint.send(local_miss, reader)
-    if session.owner.config.enable_telemetry:
-        assert admission_endpoint.counters.native_admission_recoveries == int(
-            not connected
-        )
+    assert recovery.fallback_until == recovered_until
+    assert len(ring.drain_admissions()) == 1
 
 
 def _exit_unless_zero(descriptor: NonNegativeInt) -> None:

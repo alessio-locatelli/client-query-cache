@@ -643,7 +643,6 @@ struct Retired {
 struct Statistics {
     hits: u64,
     misses: u64,
-    evictions: u64,
     oversized: u64,
     bypasses: Vec<u64>,
     declines: [u64; 2],
@@ -669,6 +668,7 @@ struct State {
     identities: Slots<Identity>,
     lru: Chain,
     statistics: Option<Statistics>,
+    evictions: Option<u64>,
     unavailable_reason: usize,
     invalidated_reason: usize,
     shared: Option<Box<shared::SharedState>>,
@@ -1508,9 +1508,9 @@ impl State {
             self.remove_value(value, true, retired);
             if Some(value) != replaced
                 && Some(value) != redundant
-                && let Some(statistics) = &mut self.statistics
+                && let Some(evictions) = &mut self.evictions
             {
-                statistics.evictions += 1;
+                *evictions += 1;
             }
         }
     }
@@ -1574,16 +1574,16 @@ impl State {
                     self.remove_alias(alias, retired);
                 } else {
                     self.remove_value(self.lru.first, true, retired);
-                    if let Some(statistics) = &mut self.statistics {
-                        statistics.evictions += 1;
+                    if let Some(evictions) = &mut self.evictions {
+                        *evictions += 1;
                     }
                 }
             }
         }
         while self.used > self.budget {
             self.remove_value(self.lru.first, true, retired);
-            if let Some(statistics) = &mut self.statistics {
-                statistics.evictions += 1;
+            if let Some(evictions) = &mut self.evictions {
+                *evictions += 1;
             }
         }
         Some(Handle { slot, token })
@@ -2602,6 +2602,7 @@ impl LocalOwner {
         py: Python<'_>,
         config: Option<&Bound<'_, PyAny>>,
         shared: Option<shared::SharedState>,
+        count_evictions: bool,
     ) -> PyResult<Self> {
         let operations = py
             .import("client_query_cache._core.native")?
@@ -2661,11 +2662,11 @@ impl LocalOwner {
                 statistics: enable_telemetry.then(|| Statistics {
                     hits: 0,
                     misses: 0,
-                    evictions: 0,
                     oversized: 0,
                     bypasses: vec![0; reason_count],
                     declines: [0; 2],
                 }),
+                evictions: (enable_telemetry || count_evictions).then_some(0),
                 unavailable_reason,
                 invalidated_reason,
                 shared: shared.map(Box::new),
@@ -2695,7 +2696,7 @@ impl LocalOwner {
         config: Option<&Bound<'_, PyAny>>,
         invalidation: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let mut owner = Self::create(py, config, None)?;
+        let mut owner = Self::create(py, config, None, false)?;
         owner.selective_enabled = match invalidation {
             Some(value) => value.is_truthy()?,
             None => false,
@@ -2744,7 +2745,7 @@ impl LocalOwner {
                 state.rows.len(),
                 statistics.hits,
                 statistics.misses,
-                statistics.evictions,
+                state.evictions.expect("enabled evictions"),
                 statistics.oversized,
                 statistics.bypasses.clone(),
                 statistics.declines[KEY_SIZE_DECLINE],

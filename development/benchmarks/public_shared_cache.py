@@ -55,6 +55,7 @@ from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
 from client_query_cache.asynchronous import (
     SharedCacheManager as AsyncSharedCacheManager,
 )
+from development.benchmarks.endpoint_calls import ENDPOINT_CALLS
 from development.benchmarks.implementation import (
     implementation as identify_implementation,
 )
@@ -150,7 +151,6 @@ class Observation:
     cache_misses: NonNegativeInt | None = 0
     cache_bypasses: NonNegativeInt | None = 0
     endpoint_counts: dict[str, NonNegativeInt] = field(default_factory=dict)
-    owner_requests: NonNegativeInt = 0
     origin_commands: dict[str, NonNegativeInt] = field(default_factory=dict)
     checkpoints: list[dict[str, NonNegativeInt]] = field(default_factory=list)
     implementation: dict[str, str] = field(default_factory=dict)
@@ -227,7 +227,6 @@ def _collect(
     cache_misses: NonNegativeInt | None = 0,
     cache_bypasses: NonNegativeInt | None = 0,
     endpoint_counts: dict[str, NonNegativeInt] | None = None,
-    owner_requests: NonNegativeInt = 0,
     origin_commands: dict[str, NonNegativeInt] | None = None,
     checkpoints: list[dict[str, NonNegativeInt]] | None = None,
     implementation: dict[str, str] | None = None,
@@ -276,7 +275,6 @@ def _collect(
         cache_misses,
         cache_bypasses,
         {} if endpoint_counts is None else endpoint_counts,
-        owner_requests,
         {} if origin_commands is None else origin_commands,
         [] if checkpoints is None else checkpoints,
         {} if implementation is None else implementation,
@@ -503,13 +501,9 @@ def validate_predicates(window: Window, predicates: dict[str, NonNegativeInt]) -
     assert predicates["matched"] > 0, predicates
 
 
-def _endpoint_snapshot(window: Window, manager: object) -> dict[str, NonNegativeInt]:
-    if (
-        window.enable_telemetry
-        and window.diagnostics
-        and isinstance(manager, (SharedCacheManager, AsyncSharedCacheManager))
-    ):
-        return asdict(manager._endpoint.counters)
+def _endpoint_snapshot(window: Window) -> dict[str, NonNegativeInt]:
+    if window.diagnostics and window.path == "shared":
+        return ENDPOINT_CALLS.snapshot()
     return {}
 
 
@@ -779,14 +773,7 @@ def _measure_sync(window: Window) -> Observation:
             checkpoints.append(_checkpoint(observed_manager, 0))
             _validate_checkpoint(window, checkpoints[-1])
         implementation = _implementation(observed_manager) if window.validate else {}
-        requests_before = (
-            manager._endpoint.counters.requests
-            if window.path == "shared" and window.enable_telemetry
-            else 0
-        )
-        endpoint_before = _endpoint_snapshot(
-            window, manager if window.path == "shared" else None
-        )
+        endpoint_before = _endpoint_snapshot(window)
         _START.wait(_READY_TIMEOUT)
         _START.wait(_READY_TIMEOUT)
         # The command delta must enclose the measured reads.
@@ -870,13 +857,8 @@ def _measure_sync(window: Window) -> Observation:
             else after_counts.bypasses - before_counts.bypasses,
             endpoint_counts={
                 name: count - endpoint_before[name]
-                for name, count in _endpoint_snapshot(
-                    window, manager if window.path == "shared" else None
-                ).items()
+                for name, count in _endpoint_snapshot(window).items()
             },
-            owner_requests=manager._endpoint.counters.requests - requests_before
-            if window.path == "shared" and window.enable_telemetry
-            else 0,
             origin_commands=origin,
             checkpoints=checkpoints,
             implementation=implementation,
@@ -1031,14 +1013,7 @@ async def _measure_async(
             checkpoints.append(_checkpoint(observed_manager, 0))
             _validate_checkpoint(window, checkpoints[-1])
         implementation = _implementation(observed_manager) if window.validate else {}
-        requests_before = (
-            manager._endpoint.counters.requests
-            if window.path == "shared" and window.enable_telemetry
-            else 0
-        )
-        endpoint_before = _endpoint_snapshot(
-            window, manager if window.path == "shared" else None
-        )
+        endpoint_before = _endpoint_snapshot(window)
         _START.wait(_READY_TIMEOUT)
         _START.wait(_READY_TIMEOUT)
         # The command delta must enclose the measured reads.
@@ -1122,13 +1097,8 @@ async def _measure_async(
             else after_counts.bypasses - before_counts.bypasses,
             endpoint_counts={
                 name: count - endpoint_before[name]
-                for name, count in _endpoint_snapshot(
-                    window, manager if window.path == "shared" else None
-                ).items()
+                for name, count in _endpoint_snapshot(window).items()
             },
-            owner_requests=manager._endpoint.counters.requests - requests_before
-            if window.path == "shared" and window.enable_telemetry
-            else 0,
             origin_commands=origin,
             checkpoints=checkpoints,
             implementation=implementation,
@@ -1186,6 +1156,8 @@ def _validate_installed_artifacts(implementation: dict[str, str]) -> None:
 
 
 def _worker(window: Window) -> Observation:
+    if window.diagnostics and window.path == "shared":
+        ENDPOINT_CALLS.install()
     try:
         observation = (
             _measure_sync(window)
@@ -1269,17 +1241,29 @@ class _TerminateOnFailure:
 
 
 def _owner_progress(observation: Message) -> dict[str, NonNegativeInt]:
-    counters = observation["counters"]
-    cache = observation["cache"]
-    assert isinstance(counters, dict)
-    assert isinstance(cache, dict)
-    return {
-        "admissions": counters["admissions"],
-        "admitted": counters["admitted"],
-        "rejected": counters["rejected_admissions"],
-        "entries": cache["entry_count"],
-        "evictions": cache["evictions"],
-    }
+    entries = observation["index_entries"]
+    evictions = observation["evictions"]
+    assert isinstance(entries, dict)
+    assert isinstance(evictions, int)
+    return {"entries": entries["in_use"], "evictions": evictions}
+
+
+def _change_streams(uri: str) -> NonNegativeInt:
+    with MongoClient[BsonDict](uri, timeoutMS=5000) as client:
+        return len(
+            client.admin.aggregate(
+                [
+                    {"$currentOp": {"allUsers": True, "idleCursors": True}},
+                    {
+                        "$match": {
+                            "cursor.originatingCommand.pipeline.0.$changeStream": {
+                                "$exists": True
+                            }
+                        }
+                    },
+                ]
+            ).to_list()
+        )
 
 
 def await_admissions(
@@ -1298,15 +1282,15 @@ def await_admissions(
         assert after is not None
         polls += 1
         current = _owner_progress(after)
-        processed = current["admissions"] - initial["admissions"]
-        if processed > expected:
-            message = f"owner processed {processed} admissions; expected {expected}"
+        admitted = current["entries"] - initial["entries"]
+        if admitted > expected:
+            message = f"owner admitted {admitted} entries; expected {expected}"
             raise AssertionError(message)
-        if processed == expected and current["entries"] == entries:
+        if current["entries"] == entries:
             break
         if time.monotonic() - started >= timeout:
             message = (
-                f"owner completed {processed} of {expected} admissions with "
+                f"owner admitted {admitted} of {expected} entries with "
                 f"{current['entries']} of {entries} resident entries within {timeout}s"
             )
             raise TimeoutError(message)
@@ -1315,14 +1299,12 @@ def await_admissions(
         "seconds": time.monotonic() - started,
         "polls": polls,
         "expected": expected,
-        "processed": processed,
-        "admitted": current["admitted"] - initial["admitted"],
-        "rejected": current["rejected"] - initial["rejected"],
+        "admitted": admitted,
         "entries": current["entries"],
         "evictions": current["evictions"] - initial["evictions"],
     }
     assert drained["admitted"] == expected, drained
-    assert drained["rejected"] == drained["evictions"] == 0, drained
+    assert drained["evictions"] == 0, drained
     return drained
 
 
@@ -1332,10 +1314,9 @@ def reconcile_admissions(
     worker: dict[str, NonNegativeInt],
 ) -> None:
     if not worker:
-        message = "admission reconciliation requires diagnostic endpoint counters"
+        message = "admission reconciliation requires diagnostic endpoint counts"
         raise AssertionError(message)
-    assert worker["dropped_one_way"] == worker["native_admission_drops"] == 0, worker
-    assert worker["one_way"] == drain["processed"], (worker, drain)
+    assert worker["one_way"] == drain["admitted"], (worker, drain)
     if method == "identity":
         assert 0 < worker["native_admissions"] == worker["one_way"], worker
     drain["worker_submitted"] = worker["one_way"]
@@ -1526,7 +1507,7 @@ def _run_window(
             assert owner_clock is not None
             owner_cpu = time.clock_gettime(owner_clock)
             owner_pss = owner.memory_full_info().pss
-        owner_streams = 0
+        owner_streams = 0 if server is None else _change_streams(replica.uri)
         owner_after = None
         if enable_telemetry and server is not None:
             if endpoint is None:
@@ -1534,9 +1515,6 @@ def _run_window(
                 resources.callback(endpoint.close)
             owner_after = endpoint.request({"op": "observe"})
             assert owner_after is not None
-            commands = owner_after["upstream_commands"]
-            assert isinstance(commands, dict)
-            owner_streams = commands["aggregate:requested"]
         finish.wait(30)
         observations = tuple(future.result() for future in futures)
         if drain is not None:
@@ -1625,9 +1603,6 @@ def _run_window(
                 )
                 for name in observations[0].endpoint_counts
             },
-            "owner_requests": sum(
-                observation.owner_requests for observation in observations
-            ),
             "owner_before": owner_before,
             "owner_after": owner_after if diagnostics or validate else None,
             "shared_hits": sum(observation.hits for observation in observations),
@@ -1741,7 +1716,7 @@ def main() -> None:
     parser.add_argument(
         "--diagnostics",
         action="store_true",
-        help="Include worker and owner transport counters for attribution.",
+        help="Include worker owner-request counts and owner snapshots for attribution.",
     )
     parser.add_argument("--samples", type=int, default=2000)
     parser.add_argument("--repetitions", type=int, default=3)

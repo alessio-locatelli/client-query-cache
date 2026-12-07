@@ -26,7 +26,12 @@ from development.benchmarks.stream_cost.multiprocess_run import reclaim_workers
 from tests.codec_helpers import Decimal128ToDecimalDecoder
 from tests.cursor_helpers import advance, close_cursor, materialize
 from tests.polling import wait_until_async
-from tests.shared_cache.conftest import COLLECTION, local_observation, wait_for
+from tests.shared_cache.conftest import (
+    COLLECTION,
+    count_owner_requests,
+    local_observation,
+    wait_for,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
@@ -38,7 +43,7 @@ if TYPE_CHECKING:
         SharedCachedCollection as AsyncSharedCachedCollection,
     )
     from tests.conftest import MongoDbUri
-    from tests.shared_cache.conftest import Owner
+    from tests.shared_cache.conftest import Owner, OwnerRequests
 
 _INDEX = SharedIndexLimits(
     slots=64, arena_bytes=1024 * 1024, namespaces=1, ring_tokens=256
@@ -119,16 +124,17 @@ async def _read_sorted(
         await wait_until_async(eligible)
         connection.send("ready")
         connection.recv()
-        requests = view._shared._endpoint.counters.requests
-        documents = await materialize(
-            view.find({"revision": 0}).sort("_id", 1).limit(_LIMIT)
-        )
+        with pytest.MonkeyPatch.context() as patch:
+            requests = count_owner_requests(patch)
+            documents = await materialize(
+                view.find({"revision": 0}).sort("_id", 1).limit(_LIMIT)
+            )
         connection.send(
             (
                 documents,
                 local_observation(view._shared).hits,
                 local_observation(view._shared).misses,
-                view._shared._endpoint.counters.requests - requests,
+                requests.count,
             )
         )
 
@@ -185,11 +191,11 @@ async def test_a_separate_worker_reads_a_published_sorted_result_without_rpc(
     reader_model: str,
 ) -> None:
     view, owner = sorted_view
-    admitted = owner.counters()["admitted"]
+    entries = owner.entries()
     complete = await materialize(
         view.find({"revision": 0}).sort("_id", 1).limit(_LIMIT)
     )
-    wait_for(lambda: owner.counters()["admitted"] > admitted)
+    wait_for(lambda: owner.entries() > entries)
     connection = spawn_sorted_reader(owner, view.raw.database.name, reader_model)
     connection.send("read")
     assert connection.poll(15)
@@ -207,17 +213,18 @@ async def test_sorted_hits_are_local_isolated_and_invalidated(
     ],
     query: BsonDict,
     writer: MongoClient[BsonDict],
+    owner_requests: OwnerRequests,
 ) -> None:
     view, owner = sorted_view
-    admitted = owner.counters()["admitted"]
+    entries = owner.entries()
     complete = await materialize(view.find(query).sort("_id", 1).limit(_LIMIT))
-    wait_for(lambda: owner.counters()["admitted"] > admitted)
-    requests = owner.counters()["requests"]
+    wait_for(lambda: owner.entries() > entries)
+    requests = owner_requests.count
     hits = local_observation(view._shared).hits
     hit = await materialize(view.find(query).sort("_id", 1).limit(_LIMIT))
     assert hit == complete
     assert local_observation(view._shared).hits == hits + 1
-    assert owner.counters()["requests"] == requests
+    assert owner_requests.count == requests
     if hit:
         hit[0]["revision"] = 100
         assert (
@@ -229,9 +236,9 @@ async def test_sorted_hits_are_local_isolated_and_invalidated(
         {"_id": 0}, {"$set": {"revision": -1}}
     )
     wait_for(lambda: owner.request("sample")["invalidations"] > before)
-    requests = owner.counters()["requests"]
+    requests = owner_requests.count
     refreshed = await materialize(view.find(query).sort("_id", 1).limit(_LIMIT))
-    assert owner.counters()["requests"] > requests
+    assert owner_requests.count > requests
     assert refreshed != complete
 
 
@@ -248,7 +255,6 @@ async def test_interrupted_sorted_capture_is_never_published(
     interruption: str,
 ) -> None:
     view, owner = sorted_view
-    admitted = owner.counters()["admitted"]
     cursor = view.find({"revision": 0}).sort("_id", 1).limit(_LIMIT)
     await advance(cursor)
     if interruption == "close":
@@ -260,8 +266,10 @@ async def test_interrupted_sorted_capture_is_never_published(
         )
         wait_for(lambda: owner.request("sample")["invalidations"] > invalidations)
         await materialize(cursor)
-    wait_for(lambda: owner.observation()["captures"] == 0)
-    assert owner.counters()["admitted"] == admitted
+    wait_for(lambda: owner.captures() == 0)
+    hits = local_observation(view._shared).hits
+    await materialize(view.find({"revision": 0}).sort("_id", 1).limit(_LIMIT))
+    assert local_observation(view._shared).hits == hits
 
 
 @pytest.mark.integration
@@ -270,8 +278,9 @@ async def test_unportable_bounded_find_preserves_native_results(
         SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
         Owner,
     ],
+    owner_requests: OwnerRequests,
 ) -> None:
-    view, owner = sorted_view
+    view, _owner = sorted_view
     options: CodecOptions[BsonDict] = CodecOptions(
         type_registry=TypeRegistry([Decimal128ToDecimalDecoder()])
     )
@@ -286,10 +295,10 @@ async def test_unportable_bounded_find_preserves_native_results(
         custom_view = view._shared.get_cached_collection(
             view.raw.with_options(codec_options=options)
         )
-    requests = owner.counters()["requests"]
+    requests = owner_requests.count
     documents = await materialize(custom_view.find({}).sort("_id", 1).limit(_LIMIT))
     assert [document["_id"] for document in documents] == list(range(_LIMIT))
-    assert owner.counters()["requests"] == requests
+    assert owner_requests.count == requests
     assert (
         local_observation(view._shared).bypasses[SharedBypassReason.UNPORTABLE_KEY] == 1
     )

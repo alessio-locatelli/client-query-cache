@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, Mock
@@ -11,7 +11,6 @@ import pytest
 from pymongo.errors import PyMongoError
 
 from client_query_cache._core.keys import NamespaceId
-from client_query_cache._shared.coordinator import UpstreamProgress
 from client_query_cache._shared.wire import ProtocolError
 from client_query_cache._types import (
     JsonDict,
@@ -27,6 +26,8 @@ from development.benchmarks.stream_cost.shared_cache import (
     analysis,
     fault_worker,
     faults,
+    owner,
+    window,
 )
 from development.benchmarks.stream_cost.shared_cache.analysis import analyze_faults
 from development.benchmarks.stream_cost.shared_cache.fault_worker import verify_document
@@ -43,6 +44,8 @@ from development.benchmarks.stream_cost.shared_cache.safety import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from client_query_cache._shared.coordinator import Message
     from client_query_cache._types import BsonDict
 
@@ -543,15 +546,13 @@ def test_fault_cases_have_distinct_loader_keys(records: list[JsonDict]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("cache_delta", "publication_delta", "resident_delta", "complete"),
+    ("publication_delta", "resident_delta", "complete"),
     [
-        (-1, 0, 0, False),
-        (0, -1, 0, False),
-        (0, 0, -1, False),
-        (0, 0, 0, True),
+        (-1, 0, False),
+        (0, -1, False),
+        (0, 0, True),
     ],
     ids=[
-        "incomplete-hot-set",
         "not-published",
         "not-worker-visible",
         "published-hot-set",
@@ -561,7 +562,6 @@ def test_rewarming_requires_the_complete_servable_hot_set(
     trial: faults.FaultTrial,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    cache_delta: int,
     publication_delta: int,
     resident_delta: int,
     complete: bool,
@@ -576,10 +576,7 @@ def test_rewarming_requires_the_complete_servable_hot_set(
     monkeypatch.setattr(
         faults.FaultTrial,
         "observe",
-        lambda _trial: {
-            "cache": {"entry_count": keys + cache_delta},
-            "shared_index": {"published": keys + publication_delta},
-        },
+        lambda _trial: {"index_entries": {"in_use": keys + publication_delta}},
     )
     assert trial.rewarmed() is complete
     assert ("rewarming" in trial.events) is complete
@@ -733,13 +730,12 @@ def test_owner_evidence_uses_snapshot_time_not_receipt_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     trial.events["recovery"] = 0.0
-    database = str(trial.registration.raw["database"])
-    observation = {
-        "databases": {database: healthy_owner},
-        "incarnation": "current",
-        "observed_monotonic": 0.5,
+    sample = {
+        "database": healthy_owner,
+        "observation": {"incarnation": "current"},
+        "monotonic": 0.5,
     }
-    monkeypatch.setattr(faults.FaultTrial, "observe", Mock(return_value=observation))
+    monkeypatch.setattr(faults.FaultTrial, "owner", Mock(return_value=sample))
     monkeypatch.setattr(
         "development.benchmarks.stream_cost.shared_cache.faults.time",
         Mock(monotonic=Mock(return_value=2.0)),
@@ -752,26 +748,52 @@ def test_owner_evidence_uses_snapshot_time_not_receipt_time(
 
 
 @pytest.fixture
-def progress() -> UpstreamProgress:
-    return UpstreamProgress(Mock(), expiry_seconds=1.0, enable_telemetry=True)
+def harness_owner(
+    registration: Registration, tmp_path: Path
+) -> Iterator[owner.PausableOwner]:
+    config = window.owner_config(
+        registration, "mongodb://127.0.0.1:9", str(tmp_path), b"capability"
+    )
+    instance = owner.PausableOwner(
+        replace(config, limits=replace(config.limits, progress_expiry_seconds=1.0))
+    )
+    yield instance
+    instance.close()
 
 
 def test_progress_window_resets_only_after_expiry(
-    progress: UpstreamProgress, monkeypatch: pytest.MonkeyPatch
+    harness_owner: owner.PausableOwner,
 ) -> None:
-    database = "progress-window"
-    event = Mock(command_name="getMore", database_name=database)
+    database = harness_owner.config.databases[0]
+    assert harness_owner.database_state(0.0)["fresh_since"] is None
+    harness_owner._publish_progress(database, 10**9)
+    assert harness_owner.database_state(1.0)["fresh_since"] == pytest.approx(1.0)
+    harness_owner._publish_progress(database, 15 * 10**8)
+    assert harness_owner.database_state(1.5)["fresh_since"] == pytest.approx(1.0)
+    harness_owner._publish_progress(database, 3 * 10**9)
+    assert harness_owner.database_state(3.0)["fresh_since"] == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("available", [False, True], ids=["unavailable", "available"])
+def test_availability_window_restarts_after_each_outage(
+    harness_owner: owner.PausableOwner,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    available: bool,
+) -> None:
+    database = harness_owner.config.databases[0]
+    stream_core = harness_owner.stream_core
+    stream_core.set_database_available(database, available=False)
+    assert harness_owner.database_state(0.0)["available_since"] is None
     monkeypatch.setattr(
-        "client_query_cache._shared.coordinator.time",
-        Mock(monotonic_ns=Mock(side_effect=[10**9, 15 * 10**8, 3 * 10**9])),
+        "development.benchmarks.stream_cost.shared_cache.owner.time",
+        Mock(monotonic=Mock(return_value=2.0)),
     )
-    assert progress.fresh_since(database) is None
-    progress.succeeded(event)
-    assert progress.fresh_since(database) == pytest.approx(1.0)
-    progress.succeeded(event)
-    assert progress.fresh_since(database) == pytest.approx(1.0)
-    progress.succeeded(event)
-    assert progress.fresh_since(database) == pytest.approx(3.0)
+    stream_core.set_database_available(database, available=True)
+    stream_core.set_database_available(database, available=available)
+    state = harness_owner.database_state(3.0)
+    assert state["available"] is available
+    assert state["available_since"] == (pytest.approx(2.0) if available else None)
 
 
 def test_safe_hit_precedes_a_later_readiness_observation(

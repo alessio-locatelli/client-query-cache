@@ -16,7 +16,7 @@ from pymongo import AsyncMongoClient, MongoClient
 from client_query_cache._core.config import DEFAULT_MAX_NAMESPACES
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._server import SharedCacheConnection
-from client_query_cache._shared.attachment import SyncEndpoint
+from client_query_cache._shared.attachment import AsyncEndpoint, SyncEndpoint
 from client_query_cache._shared.coordinator import OwnerConfig, TransportLimits
 from client_query_cache._shared.shared_index import SharedIndexLimits
 from client_query_cache._shared.wire import encode_key
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
         SharedBypassReason,
         SharedCacheStatistics,
     )
+    from client_query_cache._shared_index import ReaderIndex
     from tests.conftest import DatabaseName, MongoDbUri
 
 type Payload = dict[str, Any]
@@ -84,8 +85,14 @@ class Owner:
     def observation(self) -> Payload:
         return cast("Payload", self.request("sample")["observation"])
 
-    def counters(self) -> Payload:
-        return cast("Payload", self.observation()["counters"])
+    def entries(self) -> NonNegativeInt:
+        return cast("NonNegativeInt", self.observation()["index_entries"]["in_use"])
+
+    def connections(self) -> NonNegativeInt:
+        return cast("NonNegativeInt", self.observation()["connections"]["in_use"])
+
+    def captures(self) -> NonNegativeInt:
+        return cast("NonNegativeInt", self.request("sample")["captures"])
 
     def attachment(self, **changes: object) -> AttachmentConfig:
         return replace(attachment_for(self.config), **changes)  # type: ignore[arg-type]
@@ -135,6 +142,96 @@ def wait_for(predicate: Callable[[], bool], timeout: float = 10.0) -> None:
     while not predicate():
         assert time.monotonic() < deadline, "condition was not reached in time"
         time.sleep(0.02)
+
+
+class OwnerRequests:
+    __slots__ = ("count",)
+
+    def __init__(self) -> None:
+        self.count: NonNegativeInt = 0
+
+
+def count_owner_requests(monkeypatch: pytest.MonkeyPatch) -> OwnerRequests:
+    requests = OwnerRequests()
+    sync_request = SyncEndpoint.request
+    async_request = AsyncEndpoint.request
+
+    def counted(endpoint: SyncEndpoint, message: Message) -> Message | None:
+        requests.count += 1
+        return sync_request(endpoint, message)
+
+    async def counted_async(
+        endpoint: AsyncEndpoint, message: Message
+    ) -> Message | None:
+        requests.count += 1
+        return await async_request(endpoint, message)
+
+    monkeypatch.setattr(SyncEndpoint, "request", counted)
+    monkeypatch.setattr(AsyncEndpoint, "request", counted_async)
+    return requests
+
+
+@pytest.fixture
+def owner_requests(monkeypatch: pytest.MonkeyPatch) -> OwnerRequests:
+    return count_owner_requests(monkeypatch)
+
+
+class Captures:
+    __slots__ = ("obtained", "released")
+
+    def __init__(self) -> None:
+        self.obtained: list[object] = []
+        self.released: list[object] = []
+
+    def outstanding(self) -> list[object]:
+        return [handle for handle in self.obtained if handle not in self.released]
+
+
+@pytest.fixture
+def captures(monkeypatch: pytest.MonkeyPatch) -> Captures:
+    ledger = Captures()
+    sync_request = SyncEndpoint.request
+    async_request = AsyncEndpoint.request
+    sync_send = SyncEndpoint.send
+    async_send = AsyncEndpoint.send
+
+    def obtained(reply: Message | None) -> Message | None:
+        if reply is not None and reply["r"] == "miss" and reply["handle"] is not None:
+            ledger.obtained.append(reply["handle"])
+        return reply
+
+    def released(message: Message) -> None:
+        ledger.released.append(message["handle"])
+
+    def request(endpoint: SyncEndpoint, message: Message) -> Message | None:
+        return obtained(sync_request(endpoint, message))
+
+    async def request_async(
+        endpoint: AsyncEndpoint, message: Message
+    ) -> Message | None:
+        return obtained(await async_request(endpoint, message))
+
+    def send(
+        endpoint: SyncEndpoint, message: Message, reader: ReaderIndex | None = None
+    ) -> None:
+        released(message)
+        sync_send(endpoint, message, reader)
+
+    def send_async(
+        endpoint: AsyncEndpoint, message: Message, reader: ReaderIndex | None = None
+    ) -> None:
+        released(message)
+        async_send(endpoint, message, reader)
+
+    monkeypatch.setattr(SyncEndpoint, "request", request)
+    monkeypatch.setattr(AsyncEndpoint, "request", request_async)
+    monkeypatch.setattr(SyncEndpoint, "send", send)
+    monkeypatch.setattr(AsyncEndpoint, "send", send_async)
+    return ledger
+
+
+def settle(endpoint: SyncEndpoint) -> None:
+    assert endpoint.request({"op": "observe"}) is not None
 
 
 def reason_totals(

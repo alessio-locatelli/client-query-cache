@@ -7,7 +7,7 @@ import time
 from collections.abc import Awaitable
 from contextlib import AsyncExitStack, asynccontextmanager
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pytest
 from bson.codec_options import CodecOptions
@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from client_query_cache._server import SharedCacheConnection
     from tests.conftest import MongoDbUri
     from tests.cursor_helpers import ReadCursor
+    from tests.shared_cache.conftest import Captures
 
 pytestmark = pytest.mark.integration
 
@@ -404,9 +405,7 @@ async def test_cursor_hit_snapshot_survives_eviction_write_and_manager_close(
     if isinstance(observed, Awaitable):
         observed = await observed
     assert observed is not None
-    cache = observed["cache"]
-    assert isinstance(cache, dict)
-    assert cache["evictions"] > 0
+    assert cast("int", observed["evictions"]) > 0
     with MongoClient[BsonDict](mongodb_uri) as writer:
         writer[view.raw.database.name][view.name].delete_many({})
     closed = view._shared.close()
@@ -683,18 +682,15 @@ def failed_batch(
     )
 
 
-@pytest.mark.usefixtures("failed_batch")
+@pytest.mark.usefixtures("captures", "failed_batch")
 async def test_later_batch_error_discards_shared_capture(
-    view: View,
+    captures: Captures,
     batched_cursor: ReadCursor[BsonDict],
 ) -> None:
     with pytest.raises(ConnectionFailure, match="injected getMore"):
         await materialize(batched_cursor)
-    observed = view._shared._endpoint.request({"op": "observe"})
-    if isinstance(observed, Awaitable):
-        observed = await observed
-    assert observed is not None
-    assert observed["captures"] == 0
+    assert captures.obtained
+    assert captures.outstanding() == []
 
 
 @pytest.fixture
@@ -714,7 +710,7 @@ def paused_batch(
 
 @pytest.mark.parametrize("view", ["async"], indirect=True)
 async def test_cancelled_getmore_discards_shared_capture(
-    view: View,
+    captures: Captures,
     batched_cursor: ReadCursor[BsonDict],
     paused_batch: asyncio.Event,
 ) -> None:
@@ -723,24 +719,18 @@ async def test_cancelled_getmore_discards_shared_capture(
     consuming.cancel()
     with pytest.raises(asyncio.CancelledError):
         await consuming
-    manager = view._shared
-    assert isinstance(manager, AsyncSharedCacheManager)
-    observed = await manager._endpoint.request({"op": "observe"})
-    assert observed is not None
-    assert observed["captures"] == 0
+    assert captures.obtained
+    assert captures.outstanding() == []
 
 
 @pytest.mark.parametrize("method", ["count", "aggregate"])
 async def test_failed_scalar_or_initial_command_releases_shared_capture(
-    view: View, method: str
+    captures: Captures, view: View, method: str
 ) -> None:
     with pytest.raises(OperationFailure):
         await _failed_read(view, method)
-    observed = view._shared._endpoint.request({"op": "observe"})
-    if isinstance(observed, Awaitable):
-        observed = await observed
-    assert observed is not None
-    assert observed["captures"] == 0
+    assert captures.obtained
+    assert captures.outstanding() == []
 
 
 async def _failed_read(view: View, method: str) -> None:
@@ -774,16 +764,13 @@ def _plain_cursor(
 
 @pytest.mark.parametrize("method", ["find", "aggregate"])
 async def test_partial_oversized_cursor_releases_capture(
-    oversized_view: View, method: str
+    captures: Captures, oversized_view: View, method: str
 ) -> None:
     cursor = await resolve_cursor(_plain_cursor(oversized_view, method))
     await advance(cursor)
     await close_cursor(cursor)
-    observed = oversized_view._shared._endpoint.request({"op": "observe"})
-    if isinstance(observed, Awaitable):
-        observed = await observed
-    assert observed is not None
-    assert observed["captures"] == 0
+    assert captures.obtained
+    assert captures.outstanding() == []
 
 
 @pytest.fixture

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, cast, override
 from urllib.parse import urlsplit
 
 import psutil
+from pymongo import monitoring
 from pymongo.errors import OperationFailure
 
 from client_query_cache._core.keys import NamespaceId
@@ -17,6 +18,7 @@ from client_query_cache._shared.coordinator import SharedCacheOwner
 from client_query_cache._shared.wire import decode_key
 from client_query_cache._types import NonNegativeFloat, NonNegativeInt, PositiveFloat
 from client_query_cache.synchronous import _streams as sync_streams
+from client_query_cache.synchronous._streams import ChangeStreamCoordinator
 from development.benchmarks.stream_cost.client import (
     BenchmarkClientTopologyConfig,
     WireCompressor,
@@ -36,12 +38,19 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from multiprocessing.connection import Connection
 
+    from pymongo.monitoring import (
+        CommandFailedEvent,
+        CommandStartedEvent,
+        CommandSucceededEvent,
+    )
+
     from client_query_cache._core.contracts import LocalCacheCore
     from client_query_cache._shared.coordinator import (
         Message,
         OwnerConfig,
         _Connection,
     )
+    from client_query_cache._shared_index import SharedOwnerCore
     from client_query_cache.synchronous._streams import DatabaseStreamSupervisor
 
 TOPOLOGY = BenchmarkClientTopologyConfig(
@@ -124,12 +133,124 @@ def process_sample() -> Message:
 _HISTORY_READY = threading.Event()
 
 
+class OwnerCommands(monitoring.CommandListener):
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._counts: dict[str, NonNegativeInt] = {}
+
+    def _count(self, key: str) -> None:
+        with self._lock:
+            try:
+                self._counts[key] += 1
+            except KeyError:
+                self._counts[key] = 1
+
+    def started(self, event: CommandStartedEvent) -> None:
+        self._count(f"{event.command_name}:requested")
+        if event.command_name == "aggregate" and any(
+            "$changeStream" in stage for stage in event.command["pipeline"]
+        ):
+            self._count("stream:opened")
+
+    def succeeded(self, event: CommandSucceededEvent) -> None:
+        self._count(f"{event.command_name}:completed")
+
+    def failed(self, event: CommandFailedEvent) -> None:
+        self._count(f"{event.command_name}:failed")
+
+    def snapshot(self) -> dict[str, NonNegativeInt]:
+        with self._lock:
+            return self._counts.copy()
+
+
+class StreamCore:
+    __slots__ = ("_available_since", "_core", "_lock")
+
+    enable_telemetry = True
+
+    def __init__(self, core: SharedOwnerCore, databases: tuple[str, ...]) -> None:
+        self._core = core
+        self._lock = threading.Lock()
+        self._available_since: dict[str, NonNegativeFloat | None] = dict.fromkeys(
+            databases, time.monotonic()
+        )
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._core, name)
+
+    def set_database_available(self, database: str, *, available: bool) -> None:
+        with self._lock:
+            if not available:
+                self._available_since[database] = None
+            self._core.set_database_available(database, available=available)
+            if available and self._available_since[database] is None:
+                self._available_since[database] = time.monotonic()
+
+    def availability(self, database: str) -> tuple[bool, NonNegativeFloat | None]:
+        with self._lock:
+            return (
+                self._core.is_database_available(database),
+                self._available_since[database],
+            )
+
+    def record_stream_poll(self, database: str) -> None:
+        pass
+
+    def record_logical_event_bytes(self, database: str, count: NonNegativeInt) -> None:
+        pass
+
+    def record_invalidation_applied(
+        self, database: str, raw_lag_seconds: float
+    ) -> None:
+        pass
+
+    def discard_lag_samples(self, database: str) -> None:
+        pass
+
+
 class PausableOwner(SharedCacheOwner):
-    __slots__ = ("_resumes_at",)
+    __slots__ = ("_fresh_since", "_last_progress", "_resumes_at", "stream_core")
 
     def __init__(self, config: OwnerConfig) -> None:
+        self._fresh_since: dict[str, NonNegativeFloat] = {}
+        self._last_progress: dict[str, NonNegativeFloat] = {}
         super().__init__(config)
         self._resumes_at = 0.0
+        self.stream_core = StreamCore(self.core, config.databases)
+        self.streams = ChangeStreamCoordinator(
+            self.client,
+            cast("LocalCacheCore", self.stream_core),
+            max_await_time_ms=config.max_await_time_ms,
+        )
+
+    @override
+    def _publish_progress(self, database: str, now_ns: NonNegativeInt) -> None:
+        now = now_ns / 1e9
+        try:
+            previous = self._last_progress[database]
+        except KeyError:
+            self._fresh_since[database] = now
+        else:
+            if now - previous > self.config.limits.progress_expiry_seconds:
+                self._fresh_since[database] = now
+        self._last_progress[database] = now
+        super()._publish_progress(database, now_ns)
+
+    def database_state(self, now: NonNegativeFloat) -> Message:
+        database = self.config.databases[0]
+        with self.progress._lock:
+            try:
+                fresh_since: NonNegativeFloat | None = self._fresh_since[database]
+            except KeyError:
+                fresh_since = None
+            progress_fresh = self.lease_fresh(database, now)
+        available, available_since = self.stream_core.availability(database)
+        return {
+            "available": available,
+            "progress_fresh": progress_fresh,
+            "available_since": available_since,
+            "fresh_since": fresh_since,
+        }
 
     def pause(self, seconds: PositiveFloat) -> NonNegativeFloat:
         self._resumes_at = time.monotonic() + seconds
@@ -308,15 +429,21 @@ class _OwnerLagCapture:
 
 
 def _sample(
-    owner: SharedCacheOwner, proxy: FaultableProxy, lag: _OwnerLagCapture
+    owner: PausableOwner,
+    proxy: FaultableProxy,
+    lag: _OwnerLagCapture,
+    commands: OwnerCommands,
 ) -> Message:
     database = owner.config.databases[0]
     telemetry = lag.snapshot(database)
+    now = time.monotonic()
     return {
         **process_sample(),
-        "monotonic": time.monotonic(),
-        "observation": owner.observation(time.monotonic()),
-        "commands": owner.progress.snapshot(),
+        "monotonic": now,
+        "observation": owner.observation(now),
+        "database": owner.database_state(now),
+        "captures": len(owner._handles),
+        "commands": commands.snapshot(),
         "wire_sent": proxy.bytes_sent,
         "wire_received": proxy.bytes_received,
         "invalidations": telemetry.invalidations,
@@ -351,14 +478,15 @@ _CONTROL: dict[str, Callable[[SharedCacheOwner, FaultableProxy, Message], object
 
 
 def _control(
-    owner: SharedCacheOwner,
+    owner: PausableOwner,
     proxy: FaultableProxy,
     lag: _OwnerLagCapture,
+    commands: OwnerCommands,
     request: Message,
 ) -> Message:
     operation = cast("str", request["op"])
     if operation == "sample":
-        return _sample(owner, proxy, lag)
+        return _sample(owner, proxy, lag, commands)
     if operation == "capture-lag":
         lag.restart()
         return {"ok": True}
@@ -369,18 +497,20 @@ def _control(
 
 
 class _ControlChannel:
-    __slots__ = ("_connection", "_lag", "_owner", "_proxy")
+    __slots__ = ("_commands", "_connection", "_lag", "_owner", "_proxy")
 
     def __init__(
         self,
-        owner: SharedCacheOwner,
+        owner: PausableOwner,
         proxy: FaultableProxy,
         lag: _OwnerLagCapture,
+        commands: OwnerCommands,
         connection: Connection,
     ) -> None:
         self._owner = owner
         self._proxy = proxy
         self._lag = lag
+        self._commands = commands
         self._connection = connection
 
     def fileno(self) -> NonNegativeInt:
@@ -395,7 +525,13 @@ class _ControlChannel:
                 tuple(self._owner._connections.values()), None
             )
             self._connection.send(
-                _control(self._owner, self._proxy, self._lag, cast("Message", request))
+                _control(
+                    self._owner,
+                    self._proxy,
+                    self._lag,
+                    self._commands,
+                    cast("Message", request),
+                )
             )
         return request
 
@@ -405,15 +541,22 @@ def owner_main(
     control: Connection,
     lag_capture: LagCaptureWindowConfig = DEFAULT_LAG_CAPTURE_WINDOW_CONFIG,
 ) -> None:
+    commands = OwnerCommands()
+    monitoring.register(commands)
     with proxy_for(config.mongodb_uri) as proxy:
         owner = PausableOwner(
             replace(config, mongodb_uri=f"mongodb://127.0.0.1:{proxy.local_port}")
         )
-        lag = _OwnerLagCapture(owner.core, lag_capture)
+        lag = _OwnerLagCapture(cast("LocalCacheCore", owner.stream_core), lag_capture)
         try:
             owner.bind()
             control.send({"kind": "ready", "pid": os.getpid(), **process_sample()})
-            owner.serve(cast("Connection", _ControlChannel(owner, proxy, lag, control)))
+            owner.serve(
+                cast(
+                    "Connection",
+                    _ControlChannel(owner, proxy, lag, commands, control),
+                )
+            )
         except RuntimeError as error:
             control.send({"kind": "failure", "error": str(error)})
         finally:

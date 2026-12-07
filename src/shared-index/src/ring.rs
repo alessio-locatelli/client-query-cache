@@ -4,14 +4,12 @@ use crate::sync::{AtomicU64, Ordering};
 const R_HEAD: usize = 0;
 const R_TAIL: usize = 1;
 const R_CAPACITY: usize = 2;
-const R_DROPPED: usize = 3;
-const HEADER_WORDS: usize = 4;
+const HEADER_WORDS: usize = 3;
 
 #[derive(Clone)]
 pub(crate) struct Ring<M> {
     memory: M,
     capacity: usize,
-    enable_telemetry: bool,
 }
 
 impl<M: Words> Ring<M> {
@@ -22,29 +20,21 @@ impl<M: Words> Ring<M> {
         capacity.checked_add(HEADER_WORDS)
     }
 
-    pub(crate) fn create(memory: M, capacity: usize, enable_telemetry: bool) -> Option<Self> {
+    pub(crate) fn create(memory: M, capacity: usize) -> Option<Self> {
         if memory.words().len() < Self::words_for(capacity)? {
             return None;
         }
         memory.words()[R_CAPACITY].store(capacity as u64, Ordering::Release);
-        Some(Self {
-            memory,
-            capacity,
-            enable_telemetry,
-        })
+        Some(Self { memory, capacity })
     }
 
-    pub(crate) fn attach(memory: M, enable_telemetry: bool) -> Option<Self> {
+    pub(crate) fn attach(memory: M) -> Option<Self> {
         let words = memory.words();
         let capacity = usize::try_from(words.get(R_CAPACITY)?.load(Ordering::Acquire)).ok()?;
         if words.len() < Self::words_for(capacity)? {
             return None;
         }
-        Some(Self {
-            memory,
-            capacity,
-            enable_telemetry,
-        })
+        Some(Self { memory, capacity })
     }
 
     fn word(&self, at: usize) -> &AtomicU64 {
@@ -63,9 +53,6 @@ impl<M: Words> Ring<M> {
         let tail = self.word(R_TAIL).load(Ordering::Relaxed);
         let head = self.word(R_HEAD).load(Ordering::Acquire);
         if tail.wrapping_sub(head) >= self.capacity as u64 {
-            if self.enable_telemetry {
-                self.word(R_DROPPED).fetch_add(1, Ordering::Relaxed);
-            }
             return false;
         }
         self.token(tail).store(token, Ordering::Relaxed);
@@ -87,10 +74,6 @@ impl<M: Words> Ring<M> {
         self.word(R_HEAD)
             .store(head.wrapping_add(pending), Ordering::Release);
         pending as usize
-    }
-
-    pub(crate) fn dropped(&self) -> u64 {
-        self.word(R_DROPPED).load(Ordering::Relaxed)
     }
 }
 

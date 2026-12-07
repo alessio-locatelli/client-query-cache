@@ -15,7 +15,7 @@ from collections import UserDict
 from dataclasses import FrozenInstanceError, dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, assert_type, override
+from typing import TYPE_CHECKING, TypedDict, assert_type, cast, override
 from unittest.mock import AsyncMock, Mock
 
 import psutil
@@ -76,6 +76,7 @@ if TYPE_CHECKING:
     from client_query_cache._core.find_one_reads import CollationInput
     from client_query_cache._server import SharedCacheConnection
     from tests.conftest import DatabaseName, MongoDbUri
+    from tests.shared_cache.conftest import OwnerRequests
 
 pytestmark = pytest.mark.integration
 
@@ -826,17 +827,18 @@ async def test_diagnostics_expose_neither_credentials_nor_collection_names(
 async def test_owner_requests_happen_only_when_diagnostics_are_requested(
     manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
     seeded_database: DatabaseName,
+    owner_requests: OwnerRequests,
 ) -> None:
     view = manager[seeded_database]["catalogue"]
     await _warm(manager, view)
-    requests = manager._endpoint.counters.requests
+    requests = owner_requests.count
     for _ in range(3):
         assert await _read(view, {"_id": 0}) is not None
         manager.snapshot()
-    assert manager._endpoint.counters.requests == requests
+    assert owner_requests.count == requests
 
     assert await _owner_snapshot(manager) is not None
-    assert manager._endpoint.counters.requests == requests + 1
+    assert owner_requests.count == requests + 1
 
 
 async def test_owner_snapshot_is_none_when_the_owner_is_gone(
@@ -1473,7 +1475,7 @@ def test_interrupted_control_handshake_releases_partial_request_connection(
     def only_original_connections() -> bool:
         reply = sync_attached._endpoint.request({"op": "observe"})
         assert reply is not None
-        return reply["connections"] == 2
+        return cast("dict[str, int]", reply["connections"])["in_use"] == 2
 
     wait_for(only_original_connections)
 

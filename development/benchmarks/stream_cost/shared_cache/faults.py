@@ -152,14 +152,11 @@ class FaultTrial:
         return observations
 
     def _owner_state(self) -> Message:
-        observation = self.observe()
+        sample = self.owner()
         return {
-            **_mapping(
-                _mapping(observation, "databases"),
-                str(self.registration.raw["database"]),
-            ),
-            "incarnation": observation["incarnation"],
-            "monotonic": observation["observed_monotonic"],
+            **_mapping(sample, "database"),
+            "incarnation": _mapping(sample, "observation")["incarnation"],
+            "monotonic": sample["monotonic"],
         }
 
     def ready(self) -> bool:
@@ -218,10 +215,8 @@ class FaultTrial:
         probes = self.workers("prime")
         observation = self.observe()
         keys = self.registration.number("hot_keys")
-        complete = (
-            _count(observation, "cache", "entry_count") >= keys
-            and _count(observation, "shared_index", "published") >= keys
-            and all(probe["resident_keys"] == keys for probe in probes)
+        complete = _count(observation, "index_entries", "in_use") >= keys and all(
+            probe["resident_keys"] == keys for probe in probes
         )
         if complete:
             self.events["rewarming"] = time.monotonic()
@@ -242,14 +237,18 @@ class FaultTrial:
         assert isinstance(capture, dict)
         return capture
 
-    def stale_admission(self, capture: Message) -> None:
-        before = _count(self.observe(), "counters", "rejected_admissions")
+    def _admit(self, capture: Message) -> bool:
+        entries = _count(self.observe(), "index_entries", "in_use")
         connection = self.group.connections[0]
         connection.send({"op": "admit", "handle": capture["handle"]})
-        receive(connection, self.deadline, "sent")
-        self.wait(
-            lambda: _count(self.observe(), "counters", "rejected_admissions") > before
+        _require(
+            receive(connection, self.deadline, "sent")["processed"],
+            "the owner did not answer after the admission",
         )
+        return _count(self.observe(), "index_entries", "in_use") > entries
+
+    def stale_admission(self, capture: Message) -> None:
+        _require(not self._admit(capture), "obsolete capture was admitted")
         self.checks.append("obsolete capture rejected")
 
     def detect(self) -> None:
@@ -377,10 +376,10 @@ class FaultTrial:
         if case in {"worker-killed-with-capture", "worker-replacement"}:
             if case == "worker-killed-with-capture":
                 self.capture(1)
-                self.wait(lambda: self.observe()["captures"] == 1)
+                self.wait(lambda: self.owner()["captures"] == 1)
             self.events["injection"] = time.monotonic()
             self.replace_worker(1)
-            self.wait(lambda: self.observe()["captures"] == 0)
+            self.wait(lambda: self.owner()["captures"] == 0)
             self.checks.append(
                 "killed worker captures released and replacement attached"
             )
@@ -482,7 +481,7 @@ class FaultTrial:
                 self.owner("sever")
             else:
                 self.owner("hold-history")
-                self.wait(lambda: _count(self.observe(), "cache", "entry_count") == 0)
+                self.wait(lambda: _count(self.observe(), "cache_bytes", "in_use") == 0)
                 self.stale_admission(capture)
             self.events["recovery"] = time.monotonic()
             self.owner(
@@ -493,17 +492,13 @@ class FaultTrial:
             )
             if case == "history-loss":
                 _require(
-                    _count(self.observe(), "cache", "entry_count") == 0,
+                    _count(self.observe(), "cache_bytes", "in_use") == 0,
                     "history loss retained old cache entries",
                 )
                 self.checks.append("history loss cleared entries before recovery")
             else:
-                before = _count(self.observe(), "counters", "admitted")
-                connection = self.group.connections[0]
-                connection.send({"op": "admit", "handle": capture["handle"]})
-                receive(connection, self.deadline, "sent")
-                self.wait(
-                    lambda: _count(self.observe(), "counters", "admitted") > before
+                _require(
+                    self._admit(capture), "resumed stream rejected a valid capture"
                 )
                 self.checks.append("resumed stream preserved a valid capture")
 
@@ -514,17 +509,10 @@ class FaultTrial:
             struct.pack("<I", 10**8),
             encode_frame({"v": 2, "id": 1, "op": "hello"}),
         )
-        before = _count(self.observe(), "counters", "protocol_errors")
         for frame in frames:
             with raw_connection(self.attachment, authenticate=False) as peer:
                 peer.sendall(frame)
                 _require(closed_peer(peer), "malformed peer remained attached")
-        self.wait(
-            lambda: (
-                _count(self.observe(), "counters", "protocol_errors")
-                == before + len(frames)
-            )
-        )
         _require(
             any(probe["hit"] for probe in self.workers()),
             "malformed peers disrupted healthy workers",
@@ -532,12 +520,11 @@ class FaultTrial:
         self.checks.append("malformed peers rejected while healthy workers hit")
 
     def slow_reader(self) -> None:
-        before = _count(self.observe(), "counters", "detached")
         with raw_connection(self.attachment, authenticate=True) as peer:
             peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             self.events["injection"] = time.monotonic()
             peer.sendall(encode_frame({"v": 1, "id": 1, "op": "observe"}) * 64)
-            self.wait(lambda: _count(self.observe(), "counters", "detached") > before)
+            _require(closed_peer(peer), "slow peer remained attached")
             _require(
                 any(probe["hit"] for probe in self.workers()),
                 "slow peer blocked healthy workers",
@@ -566,12 +553,12 @@ class FaultTrial:
         self.wait(self.ready)
         self.wait(
             lambda: any(
-                probe["late_replies"] > cancelled["late_replies_before"]
+                probe["discards"] > cancelled["discards_before"]
                 for probe in self.workers()
                 if probe["index"] == 2
             )
         )
-        self.wait(lambda: self.observe()["captures"] == 0)
+        self.wait(lambda: self.owner()["captures"] == 0)
         self.checks.append("cancelled selection released its capture")
 
     def execute(self, writer: MongoClient[BsonDict]) -> None:

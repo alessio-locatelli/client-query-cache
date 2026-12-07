@@ -42,6 +42,7 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 
 - Minor performance improvements to cached read preparation, shared-cache owner startup, and connection cleanup.
 - Results that a worker reads just before it closes its `SharedCacheManager` now reach the shared cache, so short-lived workers also warm it for the others.
+- With `enable_telemetry=True`, the shared-cache owner and its workers no longer collect diagnostics that neither `snapshot()` nor `owner_snapshot()` reports, and the owner's change streams no longer request event timestamps, which reduces the bytes they transfer.
 
 ## [0.14.3] - 2026-11-26
 
