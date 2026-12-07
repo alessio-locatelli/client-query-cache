@@ -490,21 +490,31 @@ class SharedCacheOwner:
             self.core.touch(ring)
         self._drain_admissions()
 
-    def _drain_admissions(self, *, all_pending: bool = False) -> None:
+    def _drain_admissions(self) -> None:
         # Rejection detaches a control peer and mutates the connection table.
-        for connection in tuple(self._connections.values()):
+        if self._drain_admission_queues(
+            tuple(self._connections.values()),
+            self.config.limits.requests_per_connection,
+        ):
+            self._admission_poll_until = time.monotonic() + _SWEEP_SECONDS
+
+    def _drain_admission_queues(
+        self,
+        connections: tuple[_Connection, ...],
+        max_frames: NonNegativeInt | None,
+    ) -> bool:
+        drained = False
+        for connection in connections:
             ring = connection.ring
             if ring is None:
                 continue
             try:
-                frames = ring.drain_admissions(
-                    None if all_pending else self.config.limits.requests_per_connection
-                )
+                frames = ring.drain_admissions(max_frames)
             except ValueError:
                 self._reject(connection)
                 continue
             if frames:
-                self._admission_poll_until = time.monotonic() + _SWEEP_SECONDS
+                drained = True
             for frame in frames:
                 if self._counters is not None:
                     self._counters.ipc_bytes_received += len(frame)
@@ -514,6 +524,7 @@ class SharedCacheOwner:
                 except ProtocolError:
                     self._reject(connection)
                     break
+        return drained
 
     def _epoch_reply(self, namespace: NamespaceId, epoch: object) -> Message | None:
         metadata = self.core.registered_namespace_metadata(namespace)
@@ -1033,7 +1044,9 @@ class SharedCacheOwner:
             self.detach(connection)
             return
         if not chunk:
-            self.detach(connection)
+            self._drain_admission_queues((connection,), None)
+            if not connection.closed:
+                self.detach(connection)
             return
         if self._counters is not None:
             self._counters.ipc_bytes_received += len(chunk)
