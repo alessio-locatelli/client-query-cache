@@ -13,7 +13,7 @@ from bson.son import SON
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from client_query_cache import CacheCore, CacheCoreConfig, SelectiveInvalidation
+from client_query_cache import CacheConfig, CacheCore, SelectiveInvalidation
 from client_query_cache._core.codec import decode_value, encode_value
 from client_query_cache._core.cursor_capture import CursorCapture
 from client_query_cache._core.entries import AdmissionOutcome
@@ -48,7 +48,7 @@ class SelectiveCandidate(TypedDict):
 @pytest.fixture
 def selective_candidate(namespace: NamespaceId) -> Iterator[SelectiveCandidate]:
     core = CacheCore(
-        CacheCoreConfig(max_entry_bytes=64),
+        CacheConfig(max_entry_bytes=64),
         invalidation=normalize_invalidation(
             {
                 (namespace.database, namespace.collection): SelectiveInvalidation(
@@ -87,7 +87,7 @@ def core_factory() -> type[LocalCacheCore]:
 def core(
     core_factory: type[LocalCacheCore], request: pytest.FixtureRequest
 ) -> Iterator[LocalCacheCore]:
-    core = core_factory(CacheCoreConfig(enable_telemetry=request.param))
+    core = core_factory(CacheConfig(enable_telemetry=request.param))
     yield core
     core.close()
 
@@ -110,7 +110,7 @@ def make_core(
 
     def create(limit: PositiveInt) -> LocalCacheCore:
         core = core_factory(
-            CacheCoreConfig(
+            CacheConfig(
                 budget_bytes=limit * 2, max_entry_bytes=limit, enable_telemetry=True
             )
         )

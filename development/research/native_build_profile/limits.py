@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from bson import ObjectId
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache import _shared_index as native
 from client_query_cache._core.codec import codec_fingerprint, encode_value
 from client_query_cache._core.find_one_reads import (
@@ -87,7 +87,7 @@ class Sample:
 
 def limited_core(limits: Limits) -> native.LocalCacheCore:
     return native.LocalCacheCore(
-        CacheCoreConfig(
+        CacheConfig(
             enable_telemetry=True,
             budget_bytes=BUDGET_BYTES,
             max_entry_bytes=BUDGET_BYTES // 4,

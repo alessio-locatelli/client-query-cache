@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import CacheClosedError, CacheCore, CacheCoreConfig
+from client_query_cache import CacheClosedError, CacheConfig, CacheCore
 from client_query_cache._core.keys import NamespaceId
 
 if TYPE_CHECKING:
@@ -15,15 +15,14 @@ pytestmark = pytest.mark.unit
 
 def test_a_new_manager_starts_active() -> None:
     assert (
-        CacheCore(CacheCoreConfig(enable_telemetry=True)).snapshot().lifecycle
-        == "active"
+        CacheCore(CacheConfig(enable_telemetry=True)).snapshot().lifecycle == "active"
     )
 
 
 def test_close_transitions_to_closed_and_releases_storage(
     namespace: NamespaceId,
 ) -> None:
-    core = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    core = CacheCore(CacheConfig(enable_telemetry=True))
     capture = core.begin_identity_admission(namespace, "doc-1")
     core.admit_identity(capture, "full", {"v": 1})
 
@@ -36,7 +35,7 @@ def test_close_transitions_to_closed_and_releases_storage(
 
 
 def test_close_is_idempotent() -> None:
-    core = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    core = CacheCore(CacheConfig(enable_telemetry=True))
     core.close()
     core.close()
     assert core.snapshot().lifecycle == "closed"

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.keys import canonical_alias_key
 
@@ -95,7 +95,7 @@ def test_a_resolution_racing_a_concurrent_write_is_not_published(
 def test_aliases_do_not_grow_unboundedly_under_sustained_distinct_key_reads(
     namespace: NamespaceId,
 ) -> None:
-    core = CacheCore(CacheCoreConfig(budget_bytes=500, max_entry_bytes=100))
+    core = CacheCore(CacheConfig(budget_bytes=500, max_entry_bytes=100))
     admission_count = 500
 
     for index in range(admission_count):

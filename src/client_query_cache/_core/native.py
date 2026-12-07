@@ -7,7 +7,7 @@ from bson.errors import BSONError
 
 from client_query_cache._core.canonical import _CanonicalTag
 from client_query_cache._core.codec import decode_value, encode_value
-from client_query_cache._core.config import CacheCoreConfig
+from client_query_cache._core.config import CacheConfig
 from client_query_cache._core.entries import (
     _DEFERRED_MISS,
     _MISS,
@@ -54,7 +54,7 @@ type NativeStatistics = tuple[
 
 
 type NativeSetup = tuple[
-    CacheCoreConfig,
+    CacheConfig,
     PositiveInt,
     PositiveInt,
     PositiveInt,
@@ -64,8 +64,8 @@ type NativeSetup = tuple[
 ]
 
 
-def initialize(config: CacheCoreConfig | None) -> NativeSetup:
-    resolved = CacheCoreConfig() if config is None else config
+def initialize(config: CacheConfig | None) -> NativeSetup:
+    resolved = CacheConfig() if config is None else config
     # No Python bytes object or resident set can exceed the address space.
     # Keep the caller's unbounded integer configuration for inspection.
     return (
@@ -102,7 +102,7 @@ def decoded_find(
     return LookupResult(hit=True, value=documents)
 
 
-def snapshot(statistics: NativeStatistics, config: CacheCoreConfig) -> CacheSnapshot:
+def snapshot(statistics: NativeStatistics, config: CacheConfig) -> CacheSnapshot:
     (
         closed,
         used,

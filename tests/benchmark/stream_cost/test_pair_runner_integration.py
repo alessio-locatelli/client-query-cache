@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._core.stream_cost import LagCaptureWindowConfig
 from client_query_cache._types import (
     BsonDict,
@@ -73,15 +73,15 @@ def database(
 def cache_manager_factory(
     dedicated_client_and_listener: tuple[MongoClient[BsonDict], TopologyChangeListener],
     request: pytest.FixtureRequest,
-) -> Callable[[CacheCoreConfig | None], CacheManager[BsonDict]]:
+) -> Callable[[CacheConfig | None], CacheManager[BsonDict]]:
     client, _listener = dedicated_client_and_listener
 
     def create_cache_manager(
-        cache_config: CacheCoreConfig | None = None,
+        cache_config: CacheConfig | None = None,
     ) -> CacheManager[BsonDict]:
         manager = CacheManager(
             client,
-            cache_config=CacheCoreConfig(enable_telemetry=True)
+            cache_config=CacheConfig(enable_telemetry=True)
             if cache_config is None
             else cache_config,
         )
@@ -111,7 +111,7 @@ def test_run_consolidated_stream_pair_produces_a_lag_distribution_per_run(
     )
     schedule = generate_relevant_write_schedule(4, total_duration_seconds=1.0, seed=1)
     order = counterbalanced_pair_order(config.pair_count)[0]
-    cache_config = CacheCoreConfig(
+    cache_config = CacheConfig(
         lag_capture_window_config=LagCaptureWindowConfig(
             window_count=2, events_per_window=2, min_separation_events=0
         ),
@@ -196,7 +196,7 @@ def test_run_consolidated_stream_pair_rejects_a_run_with_too_few_windows(
     )
     schedule = generate_relevant_write_schedule(2, total_duration_seconds=0.05, seed=1)
     order = counterbalanced_pair_order(config.pair_count)[0]
-    cache_config = CacheCoreConfig(
+    cache_config = CacheConfig(
         lag_capture_window_config=LagCaptureWindowConfig(
             window_count=1, events_per_window=2, min_separation_events=0
         ),
@@ -220,9 +220,9 @@ def test_run_consolidated_stream_pair_rejects_a_run_with_too_few_windows(
 def test_execute_run_reports_observed_invalidations_not_the_schedule_length(
     monkeypatch: pytest.MonkeyPatch,
     database: str,
-    cache_manager_factory: Callable[[CacheCoreConfig | None], CacheManager[BsonDict]],
+    cache_manager_factory: Callable[[CacheConfig | None], CacheManager[BsonDict]],
 ) -> None:
-    cache_config = CacheCoreConfig(
+    cache_config = CacheConfig(
         lag_capture_window_config=LagCaptureWindowConfig(
             window_count=2, events_per_window=1, min_separation_events=0
         ),
@@ -294,7 +294,7 @@ class _RecordingUnrelatedWriteWorkload:
 def test_execute_run_stops_the_unrelated_writer_when_replay_fails(
     monkeypatch: pytest.MonkeyPatch,
     database: str,
-    cache_manager_factory: Callable[[CacheCoreConfig | None], CacheManager[BsonDict]],
+    cache_manager_factory: Callable[[CacheConfig | None], CacheManager[BsonDict]],
 ) -> None:
     manager = cache_manager_factory(None)
 

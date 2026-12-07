@@ -176,13 +176,13 @@ For the six methods above, these conditions send the read through PyMongo. This 
 
 ## Configuration
 
-Pass a `CacheCoreConfig` to size a manager's cache:
+Pass a `CacheConfig` to size a manager's cache:
 
 ```python
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 
 cache_manager = CacheManager(
-    client, cache_config=CacheCoreConfig(budget_bytes=128 * 1024 * 1024)
+    client, cache_config=CacheConfig(budget_bytes=128 * 1024 * 1024)
 )
 ```
 

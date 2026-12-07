@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psutil
 
-from client_query_cache import CacheCore, CacheCoreConfig, SelectiveInvalidation
+from client_query_cache import CacheConfig, CacheCore, SelectiveInvalidation
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._core.selective_invalidation import (
@@ -27,7 +27,7 @@ def measure(
         insert_partition_field="author_id", update_dependencies_for_counts=True
     )
     core = CacheCore(
-        CacheCoreConfig(max_entries=max_entries, enable_telemetry=True),
+        CacheConfig(max_entries=max_entries, enable_telemetry=True),
         invalidation=normalize_invalidation(
             {
                 (namespace.database, namespace.collection): policy

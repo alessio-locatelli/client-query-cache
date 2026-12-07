@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from pymongo import AsyncMongoClient, MongoClient
 from pymongo.monitoring import CommandListener
 
-from client_query_cache import CacheCoreConfig
+import client_query_cache
 from client_query_cache._core.stream_events import route_change_event
 from client_query_cache._types import BsonDict, NonNegativeFloat, NonNegativeInt
 from client_query_cache.asynchronous.manager import CacheManager as AsyncCacheManager
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
         CommandSucceededEvent,
     )
 
+    from client_query_cache import CacheConfig
     from client_query_cache._core.snapshots import CacheSnapshot
     from client_query_cache.synchronous.collection import CachedCollection
 
@@ -79,10 +80,16 @@ class _ReadCommands(CommandListener):
         pass
 
 
-def _cache_config(*, enable_telemetry: bool = True) -> CacheCoreConfig:
-    if enable_telemetry and hasattr(CacheCoreConfig, "enable_telemetry"):
-        return CacheCoreConfig(enable_telemetry=True)
-    return CacheCoreConfig()
+_CONFIG_TYPE: type[CacheConfig] = (
+    getattr(client_query_cache, "CacheConfig", None)
+    or vars(client_query_cache)["CacheCoreConfig"]
+)
+
+
+def _cache_config(*, enable_telemetry: bool = True) -> CacheConfig:
+    if enable_telemetry and hasattr(_CONFIG_TYPE, "enable_telemetry"):
+        return _CONFIG_TYPE(enable_telemetry=True)
+    return _CONFIG_TYPE()
 
 
 @contextmanager

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict
 import psutil
 import pytest
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_reads import find_read_shape
 from client_query_cache._core.keys import NamespaceId
@@ -27,7 +27,7 @@ HEAP_NAMESPACE = NamespaceId("heap", "empty")
 
 @pytest.fixture
 def traced_family_core() -> Iterator[CacheCore]:
-    core = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    core = CacheCore(CacheConfig(enable_telemetry=True))
     core.admit_namespace(
         core.capture_namespace_generation(NamespaceId("warm", "codec")), "warm", []
     )

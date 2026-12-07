@@ -16,7 +16,7 @@ from pymongo.asynchronous.cursor import AsyncCursor
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import ConnectionFailure, OperationFailure
 
-from client_query_cache import CacheCore, CacheCoreConfig, SelectiveInvalidation
+from client_query_cache import CacheConfig, CacheCore, SelectiveInvalidation
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.selective_invalidation import partition_scalar
 from client_query_cache._core.stream_events import route_change_event
@@ -313,7 +313,7 @@ async def selective_reads(
             update_dependencies_for_counts=True
         )
     commands = ReadCommands(nonpersistent_collection_name)
-    config = CacheCoreConfig(enable_telemetry=True)
+    config = CacheConfig(enable_telemetry=True)
     async with AsyncExitStack() as stack:
         if api == "sync":
             client = stack.enter_context(

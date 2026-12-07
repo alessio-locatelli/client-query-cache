@@ -21,7 +21,7 @@ import pymongo
 from pymongo import AsyncMongoClient, MongoClient
 from pymongo.errors import PyMongoError
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._types import (
     BsonDict,
     JsonDict,
@@ -122,7 +122,7 @@ def _build_manager(
         return client, CacheManager(
             client,
             max_await_time_ms=candidate,
-            cache_config=CacheCoreConfig(enable_telemetry=True),
+            cache_config=CacheConfig(enable_telemetry=True),
         )
     async_client = AsyncMongoClient[BsonDict](
         uri,
@@ -133,7 +133,7 @@ def _build_manager(
     return async_client, AsyncCacheManager(
         async_client,
         max_await_time_ms=candidate,
-        cache_config=CacheCoreConfig(enable_telemetry=True),
+        cache_config=CacheConfig(enable_telemetry=True),
     )
 
 

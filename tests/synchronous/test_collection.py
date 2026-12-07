@@ -22,7 +22,7 @@ from pymongo.read_concern import ReadConcern
 from pymongo.synchronous.collection import Collection
 from pymongo.synchronous.database import Database
 
-from client_query_cache import BypassReason, CacheCore, CacheCoreConfig
+from client_query_cache import BypassReason, CacheConfig, CacheCore
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._types import BsonDict, NonNegativeInt
 from client_query_cache.synchronous.collection import CachedCollection
@@ -150,7 +150,7 @@ def tight_budget_cache_manager(
     # the 50-byte entry limit, so neither individual nor combined reads cache.
     manager = CacheManager(
         raw_mongo_client,
-        cache_config=CacheCoreConfig(budget_bytes=200, max_entry_bytes=50),
+        cache_config=CacheConfig(budget_bytes=200, max_entry_bytes=50),
     )
     yield manager
     manager.close()

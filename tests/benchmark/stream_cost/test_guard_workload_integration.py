@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from typing import Any
 
-    from client_query_cache import CacheCore, CacheCoreConfig
+    from client_query_cache import CacheConfig, CacheCore
     from tests.conftest import MongoDbUri
 
 pytestmark = pytest.mark.integration
@@ -83,7 +83,7 @@ def test_guard_case_checks_real_cache_outcome(
     configure = guard_workload._cache_config
     policies: list[bool] = []
 
-    def configured(*, enable_telemetry: bool = True) -> CacheCoreConfig:
+    def configured(*, enable_telemetry: bool = True) -> CacheConfig:
         config = configure(enable_telemetry=enable_telemetry)
         policies.append(config.enable_telemetry)
         return config

@@ -11,7 +11,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._core.stream_cost import LagCaptureWindowConfig
 from client_query_cache._types import BsonDict, JsonDict, NonNegativeInt
 from client_query_cache.synchronous.manager import CacheManager
@@ -198,7 +198,7 @@ def _consolidated_evidence(
         unrelated_collection_name=config["unrelated_collection"],
         config=pair_config,
         schedule=schedule,
-        cache_config=CacheCoreConfig(
+        cache_config=CacheConfig(
             lag_capture_window_config=lag_config, enable_telemetry=True
         ),
     )
@@ -236,7 +236,7 @@ def _oversized_evidence(
         for index in range(config["document_count"])
     ]
     client[config["database"]][config["collection"]].insert_many(documents)
-    cache_config = CacheCoreConfig(
+    cache_config = CacheConfig(
         budget_bytes=config["max_entry_bytes"] * 4,
         max_entry_bytes=config["max_entry_bytes"],
         enable_telemetry=True,

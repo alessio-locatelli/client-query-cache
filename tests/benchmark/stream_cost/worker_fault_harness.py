@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Literal, Self, assert_never, cast, override
 from pymongo import AsyncMongoClient
 from pymongo.errors import OperationFailure, PyMongoError
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._types import (
     BsonDict,
     NonEmpty,
@@ -299,9 +299,7 @@ async def _open_worker(
     manager: CacheManager[BsonDict] | None = None
     collection: WorkerCollection
     if config.path == "independent":
-        manager = CacheManager(
-            client, cache_config=CacheCoreConfig(enable_telemetry=True)
-        )
+        manager = CacheManager(client, cache_config=CacheConfig(enable_telemetry=True))
         collection = manager[config.database][config.collection]
     else:
         collection = client[config.database][config.collection]

@@ -18,7 +18,7 @@ from annotated_types import Ge
 from cachier import cachier
 from pymongo import MongoClient
 
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 
 DATABASE_NAME = "client_query_cache_example_cachier"
 DEFAULT_MONGODB_URI = "mongodb://localhost:27017/?directConnection=true"
@@ -112,7 +112,7 @@ def main() -> None:
         client.drop_database(DATABASE_NAME)
         client[DATABASE_NAME].create_collection("function_results")
         with CacheManager(
-            client, cache_config=CacheCoreConfig(enable_telemetry=True)
+            client, cache_config=CacheConfig(enable_telemetry=True)
         ) as manager:
             run_scenario(manager)
 

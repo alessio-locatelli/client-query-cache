@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.entries import AdmissionOutcome
 
 if TYPE_CHECKING:
@@ -20,7 +20,7 @@ def test_eviction_keeps_used_bytes_within_the_shared_budget(
 ) -> None:
     budget_bytes = 2_000
     core = CacheCore(
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=budget_bytes, max_entry_bytes=200, enable_telemetry=True
         )
     )
@@ -33,7 +33,7 @@ def test_eviction_keeps_used_bytes_within_the_shared_budget(
 
 
 def test_an_evicted_identity_no_longer_hits(namespace: NamespaceId) -> None:
-    core = CacheCore(CacheCoreConfig(budget_bytes=300, max_entry_bytes=200))
+    core = CacheCore(CacheConfig(budget_bytes=300, max_entry_bytes=200))
     for index in range(20):
         capture = core.begin_identity_admission(namespace, f"doc-{index}")
         core.admit_identity(capture, "full", {"v": "x" * 100})
@@ -45,7 +45,7 @@ def test_an_evicted_identity_no_longer_hits(namespace: NamespaceId) -> None:
 def test_the_shared_budget_is_shared_across_namespaces(
     namespace: NamespaceId, other_namespace: NamespaceId
 ) -> None:
-    core = CacheCore(CacheCoreConfig(budget_bytes=300, max_entry_bytes=200))
+    core = CacheCore(CacheConfig(budget_bytes=300, max_entry_bytes=200))
     capture_a = core.begin_identity_admission(namespace, "doc-a")
     core.admit_identity(capture_a, "full", {"v": "x" * 100})
 
@@ -86,7 +86,7 @@ def test_oversize_value_is_declined_without_touching_the_budget(
     admit_oversize: Callable[[CacheCore, NamespaceId], AdmissionOutcome],
 ) -> None:
     core = CacheCore(
-        CacheCoreConfig(budget_bytes=1_000, max_entry_bytes=32, enable_telemetry=True)
+        CacheConfig(budget_bytes=1_000, max_entry_bytes=32, enable_telemetry=True)
     )
 
     outcome = admit_oversize(core, namespace)

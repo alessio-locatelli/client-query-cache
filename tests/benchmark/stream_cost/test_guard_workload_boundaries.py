@@ -59,7 +59,7 @@ def test_guard_enables_diagnostics_for_both_configuration_apis(
     if policy == "always-on":
         monkeypatch.setattr(
             guard_workload,
-            "CacheCoreConfig",
+            "_CONFIG_TYPE",
             make_dataclass("AlwaysOnTelemetryConfig", (), frozen=True, slots=True),
         )
 

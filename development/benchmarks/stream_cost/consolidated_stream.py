@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from pymongo.errors import PyMongoError
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._types import (
     BsonDict,
     ExclusiveProbability,
@@ -298,14 +298,14 @@ def reset_run_state(
     previous_manager: CacheManager[BsonDict] | None,
     *,
     database: str,
-    cache_config: CacheCoreConfig | None = None,
+    cache_config: CacheConfig | None = None,
 ) -> CacheManager[BsonDict]:
     if previous_manager is not None:
         previous_manager.close()
     client.drop_database(database)
     return CacheManager(
         client,
-        cache_config=CacheCoreConfig(enable_telemetry=True)
+        cache_config=CacheConfig(enable_telemetry=True)
         if cache_config is None
         else cache_config,
     )

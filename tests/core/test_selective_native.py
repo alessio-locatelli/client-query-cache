@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 import pytest
 
-from client_query_cache import CacheCore, CacheCoreConfig, SelectiveInvalidation
+from client_query_cache import CacheConfig, CacheCore, SelectiveInvalidation
 from client_query_cache._core.canonical import canonicalize
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_reads import PreparedFindRead
@@ -40,7 +40,7 @@ pytestmark = pytest.mark.unit
 @contextmanager
 def configured_core(max_entries: PositiveInt | None = None) -> Generator[CacheCore]:
     owner = CacheCore(
-        CacheCoreConfig(max_entries=max_entries),
+        CacheConfig(max_entries=max_entries),
         invalidation=normalize_invalidation(
             {
                 ("example", "posts"): SelectiveInvalidation(

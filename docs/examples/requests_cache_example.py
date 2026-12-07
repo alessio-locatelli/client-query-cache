@@ -25,7 +25,7 @@ from requests_cache.backends.base import BaseCache
 from requests_cache.backends.mongodb import MongoCache, MongoDict
 from requests_cache.serializers.preconf import bson_document_serializer
 
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -240,7 +240,7 @@ def main() -> None:
         client[DATABASE_NAME].create_collection("responses")
         with (
             CacheManager(
-                client, cache_config=CacheCoreConfig(enable_telemetry=True)
+                client, cache_config=CacheConfig(enable_telemetry=True)
             ) as cache_manager,
             OriginServer() as origin,
             CachedSession(

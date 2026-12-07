@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache import _shared_index as native
 from client_query_cache._core.canonical import canonicalize
 from client_query_cache._core.keys import NamespaceId
@@ -60,7 +60,7 @@ def accept_previous_budget_keyword[Config](
         fields["shared_budget_bytes"] = fields.pop("budget_bytes")
         return config_class(**fields)
 
-    vars(training)["CacheCoreConfig"] = previous_keyword
+    vars(training)["CacheConfig"] = previous_keyword
 
 
 def snapshot() -> Workload:
@@ -191,7 +191,7 @@ def main() -> None:
         default=WORKLOADS.keys(),
     )
     arguments = parser.parse_args()
-    accept_previous_budget_keyword(pgo_training, CacheCoreConfig)
+    accept_previous_budget_keyword(pgo_training, CacheConfig)
     with CLEANUP:
         timings = {name: measure(name) for name in arguments.workloads}
     report = {

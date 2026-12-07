@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pymongo import MongoClient
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._types import (
     BsonDict,
     NonNegativeFloat,
@@ -47,7 +47,7 @@ def measure_hit_seconds(uri: str) -> list[NonNegativeFloat]:
     with (
         MongoClient[BsonDict](uri) as client,
         CacheManager(
-            client, cache_config=CacheCoreConfig(enable_telemetry=True)
+            client, cache_config=CacheConfig(enable_telemetry=True)
         ) as manager,
     ):
         collection = client[_DATABASE_NAME][_COLLECTION_NAME]

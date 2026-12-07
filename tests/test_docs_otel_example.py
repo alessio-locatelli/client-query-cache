@@ -7,7 +7,7 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from pymongo import AsyncMongoClient, MongoClient
 
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._types import BsonDict
 from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
@@ -29,7 +29,7 @@ async def documented_manager(
         async with (
             AsyncMongoClient[BsonDict](connect=False) as client,
             AsyncCacheManager(
-                client, cache_config=CacheCoreConfig(enable_telemetry=True)
+                client, cache_config=CacheConfig(enable_telemetry=True)
             ) as manager,
         ):
             yield manager
@@ -37,7 +37,7 @@ async def documented_manager(
         with (
             MongoClient[BsonDict](connect=False) as sync_client,
             CacheManager(
-                sync_client, cache_config=CacheCoreConfig(enable_telemetry=True)
+                sync_client, cache_config=CacheConfig(enable_telemetry=True)
             ) as sync_manager,
         ):
             yield sync_manager

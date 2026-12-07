@@ -4,7 +4,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.codec import encode_value
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_reads import (
@@ -162,7 +162,7 @@ def test_compatible_lookup_promotes_source_under_pressure(
     namespace: NamespaceId,
 ) -> None:
     weight = len(encode_value([0]))
-    core = CacheCore(CacheCoreConfig(budget_bytes=weight * 2, max_entry_bytes=weight))
+    core = CacheCore(CacheConfig(budget_bytes=weight * 2, max_entry_bytes=weight))
     admit(core, namespace, shape(100))
     admit(core, namespace, shape(100, "other"))
     assert core.lookup_find(namespace, shape(10)).hit
@@ -176,7 +176,7 @@ def test_eviction_reclaims_an_already_invalidated_family(
 ) -> None:
     weight = len(encode_value([0]))
     core = CacheCore(
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=weight * 2, max_entry_bytes=weight, enable_telemetry=True
         )
     )
@@ -247,7 +247,7 @@ def test_generated_find_schedules_never_return_a_stale_value(
 ) -> None:
     weight = len(encode_value([0]))
     core = CacheCore(
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=weight * 4, max_entry_bytes=weight, enable_telemetry=True
         )
     )

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Annotated, Self
 
 from annotated_types import Ge, Le
 
-from client_query_cache._core.config import CacheCoreConfig
+from client_query_cache._core.config import CacheConfig
 from client_query_cache._core.errors import CacheClosedError, CacheConfigurationError
 from client_query_cache._core.stream_cost import DEFAULT_LAG_CAPTURE_WINDOW_CONFIG
 from client_query_cache._shared.attachment import AttachmentConfig
@@ -113,7 +113,7 @@ class SharedCacheConfig:
             raise CacheConfigurationError(
                 "connections must allow at least two connections"
             )
-        CacheCoreConfig(
+        CacheConfig(
             budget_bytes=self.budget_bytes,
             max_entry_bytes=self.max_entry_bytes,
             max_namespaces=self.namespaces,

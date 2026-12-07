@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.errors import UnsupportedCacheRequestError
 from client_query_cache._core.keys import canonical_alias_key
@@ -124,7 +124,7 @@ def test_an_invalidation_after_the_capture_declines_the_match_and_publishes_no_a
 def test_admit_unique_key_match_declines_an_oversize_value(
     namespace: NamespaceId,
 ) -> None:
-    core = CacheCore(CacheCoreConfig(budget_bytes=1_000, max_entry_bytes=32))
+    core = CacheCore(CacheConfig(budget_bytes=1_000, max_entry_bytes=32))
     alias = canonical_alias_key(("email",), ("a@example.com",), None)
     namespace_capture = core.capture_namespace_generation(namespace)
 

@@ -18,7 +18,7 @@ from pymongo.errors import (
     ServerSelectionTimeoutError,
 )
 
-from client_query_cache import CacheCore, CacheCoreConfig, StreamHealthStatus
+from client_query_cache import CacheConfig, CacheCore, StreamHealthStatus
 from client_query_cache._core import stream_activation
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.errors import StreamLifecycleError, StreamStartupError
@@ -328,7 +328,7 @@ async def test_activate_database_bypasses_when_startup_is_unsupported(
     )
     client = Mock()
     client.__getitem__ = Mock(return_value=as_database(database))
-    cache = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
     coordinator = make_coordinator(client, cache)
 
     assert await coordinator.activate_database("db") is None
@@ -491,7 +491,7 @@ async def test_a_worker_failure_fences_resident_entries_until_a_cleared_stream_r
     failing = _GatedStream([_insert_event(f"{FAILING_MARKER}-1")])
     database = ScriptedDatabase("db", [failing, ScriptedStream([])])
     other = ScriptedDatabase("other", [ScriptedStream([])])
-    cache = CacheCore(CacheCoreConfig(enable_telemetry=enable_telemetry))
+    cache = CacheCore(CacheConfig(enable_telemetry=enable_telemetry))
     supervisor = make_supervisor(as_database(database), cache, backoff=_FAST_BACKOFF)
     other_supervisor = make_supervisor(as_database(other), cache)
     await supervisor.start()
@@ -872,7 +872,7 @@ async def test_unexpected_stream_closure_triggers_reconnect(
 async def test_stream_poll_is_counted_even_when_next_raises(
     make_supervisor: Callable[..., DatabaseStreamSupervisor],
 ) -> None:
-    cache = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
     stream1 = ScriptedStream([StopAsyncIteration()])
     database = ScriptedDatabase("db", [stream1, ScriptedStream([])])
     supervisor = make_supervisor(as_database(database), cache, backoff=_FAST_BACKOFF)
@@ -884,7 +884,7 @@ async def test_stream_poll_is_counted_even_when_next_raises(
 async def test_stream_survives_events_with_non_default_codec_values(
     make_supervisor: Callable[..., DatabaseStreamSupervisor],
 ) -> None:
-    cache = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
     event = {
         "operationType": "insert",
         "ns": {"db": "db", "coll": "coll"},
@@ -917,7 +917,7 @@ async def test_invalidation_survives_unencodable_logical_bytes(
     make_supervisor: Callable[..., DatabaseStreamSupervisor],
     unencodable_value: object,
 ) -> None:
-    cache = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
     namespace = NamespaceId("db", "coll")
     capture = cache.begin_identity_admission(namespace, "doc-1")
     cache.admit_identity(capture, "full", {"v": 1})
@@ -938,7 +938,7 @@ async def test_invalidation_survives_unencodable_logical_bytes(
 
 
 def test_clearing_namespaces_resets_stream_cost_statistics() -> None:
-    cache = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
     cache.record_stream_poll("db")
     cache.record_invalidation_applied("db", 1.0, 1.0, 2.0)
     database = ScriptedDatabase("db", [ScriptedStream([])])
@@ -1314,7 +1314,7 @@ async def test_coordinator_health_replaces_startup_failure_on_retry(
     client = Mock()
     client.__getitem__ = Mock(return_value=as_database(database))
     coordinator = make_coordinator(
-        client, CacheCore(CacheCoreConfig(enable_telemetry=True))
+        client, CacheCore(CacheConfig(enable_telemetry=True))
     )
     assert (
         coordinator.stream_health_snapshot("db").status
@@ -1357,7 +1357,7 @@ async def paused_coordinator(
     client = Mock()
     client.__getitem__ = Mock(return_value=as_database(database))
     coordinator = make_coordinator(
-        client, CacheCore(CacheCoreConfig(enable_telemetry=True))
+        client, CacheCore(CacheConfig(enable_telemetry=True))
     )
     activation = asyncio.ensure_future(coordinator.activate_database("db"))
     await asyncio.wait_for(entered.wait(), timeout=5)

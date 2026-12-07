@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.codec import encode_value
 from client_query_cache._core.keys import NamespaceId, canonical_alias_key
 
@@ -62,7 +62,7 @@ def other_namespace() -> NamespaceId:
 
 @pytest.fixture(params=[False], ids=["default"])
 def core(request: pytest.FixtureRequest) -> CacheCore:
-    return CacheCore(CacheCoreConfig(enable_telemetry=request.param))
+    return CacheCore(CacheConfig(enable_telemetry=request.param))
 
 
 class PinnedAlias(NamedTuple):
@@ -84,7 +84,7 @@ def pinned_alias(namespace: NamespaceId, faker: Faker) -> Generator[PinnedAlias]
     identity = faker.uuid4()
     value = faker.pystr(min_chars=30, max_chars=30)
     weight = len(encode_value(value))
-    core = CacheCore(CacheCoreConfig(budget_bytes=weight, max_entry_bytes=weight))
+    core = CacheCore(CacheConfig(budget_bytes=weight, max_entry_bytes=weight))
     alias = canonical_alias_key("code", identity, None)
     for _ in range(2):
         core.admit_identity(

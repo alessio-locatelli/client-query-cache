@@ -9,7 +9,7 @@ from bson.codec_options import DatetimeConversion
 from pymongo import MongoClient
 from pymongo.errors import ConnectionFailure, OperationFailure
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._types import (
     BsonDict,
@@ -163,7 +163,7 @@ def test_configured_wall_time_stream_records_invalidation_lag(
     ]
     writer_collection.insert_one({"_id": document_id, "v": before_value})
     cache = CacheCore(
-        CacheCoreConfig(
+        CacheConfig(
             lag_capture_window_config=SINGLE_EVENT_LAG_WINDOW, enable_telemetry=True
         )
     )

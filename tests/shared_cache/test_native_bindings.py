@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Literal
 
 import pytest
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._core.codec import encode_value
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.keys import NamespaceId
@@ -54,7 +54,7 @@ def native_owner() -> OwnerIndex:
 @pytest.fixture
 def shared_core(native_owner: OwnerIndex) -> Iterator[SharedOwnerCore]:
     core = SharedOwnerCore(
-        CacheCoreConfig(max_namespaces=1),
+        CacheConfig(max_namespaces=1),
         native_owner,
         [_NAMESPACE.database],
         1,

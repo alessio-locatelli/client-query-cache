@@ -14,7 +14,7 @@ from celery import Celery, states  # type: ignore[import-untyped]
 from celery.backends.mongodb import MongoBackend  # type: ignore[import-untyped]
 from pymongo import MongoClient
 
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 
 DATABASE_NAME = "client_query_cache_example_celery"
 DEFAULT_MONGODB_URI = "mongodb://localhost:27017/?directConnection=true"
@@ -65,7 +65,7 @@ def main() -> None:
         client.drop_database(DATABASE_NAME)
         with (
             CacheManager(
-                client, cache_config=CacheCoreConfig(enable_telemetry=True)
+                client, cache_config=CacheConfig(enable_telemetry=True)
             ) as manager,
             Celery("cache-example") as app,
         ):

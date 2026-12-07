@@ -42,14 +42,12 @@ from time import monotonic, sleep
 
 from pymongo import MongoClient
 
-from client_query_cache import CacheCoreConfig, CacheManager, StreamHealthStatus
+from client_query_cache import CacheConfig, CacheManager, StreamHealthStatus
 
 database_name = "client_query_cache_permission_lab"
 with (
     MongoClient(os.environ["MONGODB_URI"]) as client,
-    CacheManager(
-        client, cache_config=CacheCoreConfig(enable_telemetry=True)
-    ) as manager,
+    CacheManager(client, cache_config=CacheConfig(enable_telemetry=True)) as manager,
 ):
     cached = manager.get_cached_collection(client[database_name].products)
     print(cached.find_one({"_id": "book"}))

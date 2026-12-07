@@ -8,7 +8,7 @@ from bson.codec_options import CodecOptions
 from pymongo import AsyncMongoClient, ReadPreference
 from pymongo.asynchronous.database import AsyncDatabase
 
-from client_query_cache import CacheCoreConfig, SelectiveInvalidation
+from client_query_cache import CacheConfig, SelectiveInvalidation
 from client_query_cache._core.collection_metadata import CollectionProbeResult
 from client_query_cache._core.errors import CacheConfigurationError
 from client_query_cache._core.keys import NamespaceId
@@ -71,7 +71,7 @@ async def test_manager_used_as_a_context_manager_closes_its_own_cache(
     client: AsyncMongoClient[BsonDict],
 ) -> None:
     async with CacheManager(
-        client, cache_config=CacheCoreConfig(enable_telemetry=True)
+        client, cache_config=CacheConfig(enable_telemetry=True)
     ) as manager:
         core = manager.cache_core
 
@@ -104,7 +104,7 @@ async def test_unique_keys_for_rejects_a_probe_racing_a_concurrent_index_change(
 async def test_namespace_capacity_bypasses_collection_metadata_probe(
     client: AsyncMongoClient[BsonDict],
 ) -> None:
-    manager = CacheManager(client, cache_config=CacheCoreConfig(max_namespaces=1))
+    manager = CacheManager(client, cache_config=CacheConfig(max_namespaces=1))
     tracked = NamespaceId("example", "tracked")
     overflow = NamespaceId("example", "overflow")
     manager.cache_core.try_current_epoch(tracked)
@@ -152,7 +152,7 @@ async def test_ineligible_collection_does_not_consume_namespace_capacity(
     probe_result: CollectionProbeResult | None,
     expected_reason: BypassReason,
 ) -> None:
-    manager = CacheManager(client, cache_config=CacheCoreConfig(max_namespaces=1))
+    manager = CacheManager(client, cache_config=CacheConfig(max_namespaces=1))
 
     unavailable = NamespaceId("example", "unavailable")
     available = NamespaceId("example", "available")
@@ -253,7 +253,7 @@ def test_repeated_cached_views_share_the_manager_and_raw_collection(
 async def test_stream_health_echoes_the_requested_name_without_validation(
     client: AsyncMongoClient[BsonDict], requested: str
 ) -> None:
-    manager = CacheManager(client, cache_config=CacheCoreConfig(enable_telemetry=True))
+    manager = CacheManager(client, cache_config=CacheConfig(enable_telemetry=True))
     health = manager.stream_health_snapshot(requested)
     assert health.requested_database_name == requested
     assert health.status is StreamHealthStatus.NOT_STARTED
@@ -266,7 +266,7 @@ async def test_stream_health_echoes_the_requested_name_without_validation(
 async def test_manager_inspection_delegates_without_activation(
     client: AsyncMongoClient[BsonDict],
 ) -> None:
-    manager = CacheManager(client, cache_config=CacheCoreConfig(enable_telemetry=True))
+    manager = CacheManager(client, cache_config=CacheConfig(enable_telemetry=True))
     manager.cache_core.record_bypass()
     manager.cache_core.record_stream_poll("example")
     assert isinstance(manager.snapshot(), CacheSnapshot)

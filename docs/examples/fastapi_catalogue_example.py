@@ -35,7 +35,7 @@ from pymongo.errors import InvalidOperation
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache.asynchronous import (
     BypassReason,
     CacheManager,
@@ -155,7 +155,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     async with (
         AsyncMongoClient[ProductDocument](mongodb_uri) as client,
         CacheManager(
-            client, cache_config=CacheCoreConfig(enable_telemetry=True)
+            client, cache_config=CacheConfig(enable_telemetry=True)
         ) as manager,
     ):
         app.state.repository = CatalogueRepository(

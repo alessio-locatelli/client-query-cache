@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from pymongo import MongoClient
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._types import BsonDict
 from client_query_cache.synchronous.streams import DatabaseStreamSupervisor
 from development.benchmarks.stream_cost.await_commands import AwaitCommandListener
@@ -35,7 +35,7 @@ def observed_stream(
     mongodb_uri: MongoDbUri, cached_database_name: DatabaseName
 ) -> Iterator[ObservedStream]:
     listener = AwaitCommandListener()
-    cache = CacheCore(CacheCoreConfig(enable_telemetry=True))
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
     with ExitStack() as resources:
         client = resources.enter_context(
             MongoClient[BsonDict](mongodb_uri, event_listeners=[listener])

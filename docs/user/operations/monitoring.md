@@ -5,11 +5,9 @@ To see whether cached reads avoid MongoDB queries, measure [hits and misses](#ca
 Telemetry is disabled by default. Enable it when constructing a process-local manager:
 
 ```python
-from client_query_cache import CacheCoreConfig, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 
-cache_manager = CacheManager(
-    client, cache_config=CacheCoreConfig(enable_telemetry=True)
-)
+cache_manager = CacheManager(client, cache_config=CacheConfig(enable_telemetry=True))
 ```
 
 For shared managers, set `SharedCacheConfig(enable_telemetry=True)` on the server; every worker inherits that policy, including after restart. The policy is fixed for the core or server lifetime; the read-only `manager.enable_telemetry` property reports it. Both configuration classes accept only built-in booleans for this setting.

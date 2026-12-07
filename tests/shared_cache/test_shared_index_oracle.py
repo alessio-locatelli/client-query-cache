@@ -18,7 +18,7 @@ from hypothesis.stateful import (
     run_state_machine_as_test,
 )
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._core.codec import encode_value
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_reads import FindReadShape
@@ -40,7 +40,7 @@ _DATABASE = "oracle"
 _NAMESPACES = (NamespaceId(_DATABASE, "first"), NamespaceId(_DATABASE, "second"))
 _IDENTITIES = range(6)
 _SHAPES = ("full", "summary")
-_EVICTING_BUDGET = CacheCoreConfig(budget_bytes=1_024, max_entry_bytes=512)
+_EVICTING_BUDGET = CacheConfig(budget_bytes=1_024, max_entry_bytes=512)
 _TEXT_CHARACTERS = st.integers(min_value=0, max_value=200)
 _EXPIRY_NS = 60 * 10**9
 _PROBE_TTL_SECONDS = 30.0
@@ -88,7 +88,7 @@ def _admit_find(
 
 
 def _shared_core(
-    index: OwnerIndex, config: CacheCoreConfig, namespaces: PositiveInt
+    index: OwnerIndex, config: CacheConfig, namespaces: PositiveInt
 ) -> SharedOwnerCore:
     return SharedOwnerCore(config, index, [_DATABASE], namespaces, _PROBE_TTL_SECONDS)
 
@@ -108,10 +108,10 @@ def make_shared_index() -> Iterator[Callable[..., _SharedIndex]]:
         slots: PositiveInt = 8,
         arena_bytes: PositiveInt = 4096,
         ring_tokens: PositiveInt = 8,
-        config: CacheCoreConfig | None = None,
+        config: CacheConfig | None = None,
     ) -> _SharedIndex:
         index = OwnerIndex(slots, arena_bytes, 1, 1, 1, _EXPIRY_NS)
-        core = _shared_core(index, config or CacheCoreConfig(max_namespaces=1), 1)
+        core = _shared_core(index, config or CacheConfig(max_namespaces=1), 1)
         ring = index.session_ring(ring_tokens)
         descriptor = index.reader_descriptor()
         reader = ReaderIndex(descriptor, ring.descriptor())
@@ -315,7 +315,7 @@ def test_a_replacement_in_a_full_arena_is_published_in_the_block_it_frees(
 
 _ENTRY_VALUES = {number: {"value": f"v{number}"} for number in range(1, 6)}
 _ENTRY_BYTES = len(encode_value(_ENTRY_VALUES[1]))
-_THREE_ENTRIES = CacheCoreConfig(
+_THREE_ENTRIES = CacheConfig(
     budget_bytes=3 * _ENTRY_BYTES, max_entry_bytes=_ENTRY_BYTES, max_namespaces=1
 )
 
@@ -584,7 +584,7 @@ def test_released_arena_capacity_supports_changing_payload_sizes(
     lengths: list[NonNegativeInt],
 ) -> None:
     index = OwnerIndex(8, 4096, 1, 1, 1, _EXPIRY_NS)
-    core = _shared_core(index, CacheCoreConfig(max_namespaces=1), 1)
+    core = _shared_core(index, CacheConfig(max_namespaces=1), 1)
     with closing(core):
         assert assign_slot(core, _NAMESPACES[0]) is not None
         for length in lengths:

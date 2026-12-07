@@ -27,7 +27,7 @@ from pymongo.errors import PyMongoError
 from pymongo.monitoring import CommandListener
 from pymongo.synchronous.change_stream import DatabaseChangeStream
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache._core.stream_cost import LagCaptureWindowConfig
 from client_query_cache._core.stream_events import (
     _wall_time_seconds,
@@ -406,7 +406,7 @@ async def worker_window(
         try:
             await invoke(client.admin.command, "ping")
             if cell.path == "native":
-                cache_config = CacheCoreConfig(
+                cache_config = CacheConfig(
                     lag_capture_window_config=LagCaptureWindowConfig(
                         protocol.registration["lag_capture"]["windows"],
                         protocol.registration["lag_capture"]["events"],

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from client_query_cache import CacheConfigurationError, CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheConfigurationError, CacheCore
 from client_query_cache._core import native
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.stream_events import route_change_event
@@ -22,23 +22,23 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize("config_type", [CacheCoreConfig, SharedCacheConfig])
+@pytest.mark.parametrize("config_type", [CacheConfig, SharedCacheConfig])
 @pytest.mark.parametrize("enabled", [False, True], ids=["disabled", "enabled"])
 def test_configuration_preserves_exact_boolean_policy(
-    config_type: type[CacheCoreConfig | SharedCacheConfig], *, enabled: bool
+    config_type: type[CacheConfig | SharedCacheConfig], *, enabled: bool
 ) -> None:
     assert config_type().enable_telemetry is False
     assert config_type(enable_telemetry=enabled).enable_telemetry is enabled
 
 
-@pytest.mark.parametrize("config_type", [CacheCoreConfig, SharedCacheConfig])
+@pytest.mark.parametrize("config_type", [CacheConfig, SharedCacheConfig])
 @pytest.mark.parametrize(
     "invalid",
     [1, None, "true", 0.0, object()],
     ids=["integer", "null", "string", "float", "object"],
 )
 def test_configuration_rejects_non_boolean_policy(
-    config_type: type[CacheCoreConfig | SharedCacheConfig], invalid: object
+    config_type: type[CacheConfig | SharedCacheConfig], invalid: object
 ) -> None:
     with pytest.raises(CacheConfigurationError, match="enable_telemetry"):
         config_type(enable_telemetry=invalid)  # type: ignore[arg-type]
@@ -56,7 +56,7 @@ def disabled_core(
     unexpected_observation: Mock,
 ) -> Iterator[Core]:
     monkeypatch.setattr(native, "StreamCostRegistry", unexpected_observation)
-    config = CacheCoreConfig(
+    config = CacheConfig(
         budget_bytes=120, max_entry_bytes=60, max_entries=2, max_key_bytes=4096
     )
     if request.param == "native":
@@ -136,7 +136,7 @@ def test_default_reads_enforce_limits_and_invalidate_without_collectors(
 def unmeasured_owner_history(
     request: pytest.FixtureRequest,
 ) -> Iterator[SharedOwnerCore]:
-    core = SharedOwnerCore(CacheCoreConfig(), None, ["db"], 1, 30.0)
+    core = SharedOwnerCore(CacheConfig(), None, ["db"], 1, 30.0)
     if request.param:
         core.close()
     yield core

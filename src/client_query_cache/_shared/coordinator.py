@@ -18,7 +18,7 @@ from bson.int64 import Int64
 from pymongo import MongoClient
 from pymongo.monitoring import CommandListener
 
-from client_query_cache._core.config import DEFAULT_MAX_NAMESPACES, CacheCoreConfig
+from client_query_cache._core.config import DEFAULT_MAX_NAMESPACES, CacheConfig
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.errors import (
     CacheConfigurationError,
@@ -316,7 +316,7 @@ class SharedCacheOwner:
         )
         namespaces = DEFAULT_MAX_NAMESPACES if limits is None else limits.namespaces
         self.core = SharedOwnerCore(
-            CacheCoreConfig(
+            CacheConfig(
                 enable_telemetry=config.enable_telemetry,
                 budget_bytes=config.budget_bytes,
                 max_entry_bytes=config.max_entry_bytes,

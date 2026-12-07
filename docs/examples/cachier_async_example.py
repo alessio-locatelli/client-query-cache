@@ -19,7 +19,7 @@ from annotated_types import Ge
 from cachier import cachier
 from pymongo import AsyncMongoClient
 
-from client_query_cache import CacheCoreConfig
+from client_query_cache import CacheConfig
 from client_query_cache.asynchronous import CacheManager
 
 DATABASE_NAME = "client_query_cache_example_cachier_async"
@@ -113,7 +113,7 @@ async def main() -> None:
         await client.drop_database(DATABASE_NAME)
         await client[DATABASE_NAME].create_collection("function_results")
         async with CacheManager(
-            client, cache_config=CacheCoreConfig(enable_telemetry=True)
+            client, cache_config=CacheConfig(enable_telemetry=True)
         ) as manager:
             await run_scenario(manager)
 

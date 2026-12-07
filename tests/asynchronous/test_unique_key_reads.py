@@ -11,7 +11,7 @@ from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.collation import Collation
 from pymongo.errors import ConnectionFailure, OperationFailure
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.codec import codec_fingerprint
 from client_query_cache._core.keys import (
     NamespaceId,
@@ -58,7 +58,7 @@ async def tight_budget_cache_manager(
 ) -> AsyncIterator[CacheManager[BsonDict]]:
     manager = CacheManager(
         raw_mongo_client,
-        cache_config=CacheCoreConfig(
+        cache_config=CacheConfig(
             budget_bytes=800, max_entry_bytes=200, enable_telemetry=True
         ),
     )

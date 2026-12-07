@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from client_query_cache import CacheConfigurationError, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheConfigurationError
 from client_query_cache._types import NonEmptyStr, NonNegativeInt, PositiveInt
 
 if TYPE_CHECKING:
@@ -15,11 +15,11 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.unit
 
-_CONFIG_HINTS = get_type_hints(CacheCoreConfig, include_extras=True)
+_CONFIG_HINTS = get_type_hints(CacheConfig, include_extras=True)
 
 
 def test_default_budget_and_max_entry_size() -> None:
-    config = CacheCoreConfig()
+    config = CacheConfig()
     assert config.budget_bytes == 64 * 1024 * 1024
     assert config.max_entry_bytes == 1024 * 1024
     assert config.max_namespaces == 1024
@@ -32,7 +32,7 @@ def test_default_budget_and_max_entry_size() -> None:
     "limit", [None, 1, 2**100], ids=["disabled", "minimum", "large"]
 )
 def test_optional_retention_limits(field: str, limit: PositiveInt | None) -> None:
-    config = CacheCoreConfig(**{field: limit})  # type: ignore[arg-type]
+    config = CacheConfig(**{field: limit})  # type: ignore[arg-type]
     assert getattr(config, field) == limit
 
 
@@ -40,7 +40,7 @@ def test_optional_retention_limits(field: str, limit: PositiveInt | None) -> Non
 @pytest.mark.parametrize("limit", [0, -1], ids=["zero", "negative"])
 def test_retention_limits_reject_invalid_ranges(field: str, limit: int) -> None:
     with pytest.raises(CacheConfigurationError, match=field):
-        CacheCoreConfig(**{field: limit})  # type: ignore[arg-type]
+        CacheConfig(**{field: limit})  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("field", ["max_entries", "max_key_bytes"])
@@ -48,16 +48,16 @@ def test_retention_limits_reject_invalid_types(
     field: str, invalid_config_integer: object
 ) -> None:
     if invalid_config_integer is None:
-        assert getattr(CacheCoreConfig(**{field: None}), field) is None  # type: ignore[arg-type]
+        assert getattr(CacheConfig(**{field: None}), field) is None  # type: ignore[arg-type]
     else:
         with pytest.raises(CacheConfigurationError, match=field):
-            CacheCoreConfig(**{field: invalid_config_integer})  # type: ignore[arg-type]
+            CacheConfig(**{field: invalid_config_integer})  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("core", [True], indirect=True, ids=["telemetry"])
 def test_removed_budget_interfaces_are_not_aliased(core: CacheCore) -> None:
     with pytest.raises(TypeError, match="shared_budget_bytes"):
-        CacheCoreConfig(shared_budget_bytes=1024, enable_telemetry=True)  # type: ignore[call-arg]
+        CacheConfig(shared_budget_bytes=1024, enable_telemetry=True)  # type: ignore[call-arg]
     with pytest.raises(AttributeError, match="shared_budget_bytes"):
         attrgetter("shared_budget_bytes")(core.snapshot())
 
@@ -81,7 +81,7 @@ def test_config_rejects_invalid_budgets(
     budget_bytes: int, max_entry_bytes: int, message: NonEmptyStr
 ) -> None:
     with pytest.raises(CacheConfigurationError, match=message):
-        CacheCoreConfig(budget_bytes=budget_bytes, max_entry_bytes=max_entry_bytes)
+        CacheConfig(budget_bytes=budget_bytes, max_entry_bytes=max_entry_bytes)
 
 
 @pytest.mark.parametrize("field", ["budget_bytes", "max_entry_bytes", "max_namespaces"])
@@ -101,14 +101,14 @@ def test_config_rejects_non_builtin_integers_before_ranges(
     budgets[field] = invalid_config_integer
 
     with pytest.raises(CacheConfigurationError, match=field):
-        CacheCoreConfig(**budgets)  # type: ignore[arg-type]
+        CacheConfig(**budgets)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
     "budget", [1, 64 * 1024 * 1024], ids=("minimum", "default_budget")
 )
 def test_config_accepts_equal_budgets(budget: PositiveInt) -> None:
-    config = CacheCoreConfig(budget_bytes=budget, max_entry_bytes=budget)
+    config = CacheConfig(budget_bytes=budget, max_entry_bytes=budget)
 
     assert config.budget_bytes == budget
     assert config.max_entry_bytes == budget
@@ -125,7 +125,7 @@ def test_config_accepts_every_annotated_budget(
     max_namespaces: PositiveInt,
 ) -> None:
     max_entry_bytes = min(max_entry_bytes, budget_bytes)
-    config = CacheCoreConfig(
+    config = CacheConfig(
         budget_bytes=budget_bytes,
         max_entry_bytes=max_entry_bytes,
         max_namespaces=max_namespaces,

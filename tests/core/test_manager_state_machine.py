@@ -11,7 +11,7 @@ from hypothesis.stateful import (
     run_state_machine_as_test,
 )
 
-from client_query_cache import CacheCore, CacheCoreConfig
+from client_query_cache import CacheConfig, CacheCore
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_one_reads import (
     find_one_read_shape,
@@ -52,7 +52,7 @@ _DISCRIMINATOR_STRATEGY = st.sampled_from(_DISCRIMINATORS)
 class _CacheCoreMachine(RuleBasedStateMachine):
     def __init__(self) -> None:
         super().__init__()
-        self.core = CacheCore(CacheCoreConfig(enable_telemetry=True))
+        self.core = CacheCore(CacheConfig(enable_telemetry=True))
         self.namespace_generation: dict[NamespaceId, NonNegativeInt] = defaultdict(int)
         self.identity_epoch: dict[tuple[NamespaceId, str], NonNegativeInt] = (
             defaultdict(int)
