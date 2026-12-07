@@ -29,7 +29,7 @@ from development.benchmarks.stream_cost.multiprocess_run import reclaim_workers
 from tests.codec_helpers import Decimal128ToDecimalDecoder
 from tests.cursor_helpers import advance, close_cursor, materialize
 from tests.polling import wait_until_async
-from tests.shared_cache.conftest import COLLECTION, wait_for
+from tests.shared_cache.conftest import COLLECTION, local_observation, wait_for
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
@@ -99,9 +99,9 @@ async def sorted_view(
     ) as view:
 
         async def eligible() -> bool:
-            hits = view._shared.observation.hits
+            hits = local_observation(view._shared).hits
             await materialize(view.find({"_id": "metadata-warmup"}))
-            return view._shared.observation.hits > hits
+            return local_observation(view._shared).hits > hits
 
         await wait_until_async(eligible)
         yield view, owner
@@ -125,16 +125,16 @@ async def _read_sorted(
         await wait_until_async(eligible)
         connection.send("ready")
         connection.recv()
-        requests = view._shared.endpoint.counters.requests
+        requests = view._shared._endpoint.counters.requests
         documents = await materialize(
             view.find({"revision": 0}).sort("_id", 1).limit(_LIMIT)
         )
         connection.send(
             (
                 documents,
-                view._shared.observation.hits,
-                view._shared.observation.misses,
-                view._shared.endpoint.counters.requests - requests,
+                local_observation(view._shared).hits,
+                local_observation(view._shared).misses,
+                view._shared._endpoint.counters.requests - requests,
             )
         )
 
@@ -217,10 +217,10 @@ async def test_sorted_hits_are_local_isolated_and_invalidated(
     complete = await materialize(view.find(query).sort("_id", 1).limit(_LIMIT))
     wait_for(lambda: owner.counters()["admitted"] > admitted)
     requests = owner.counters()["requests"]
-    hits = view._shared.observation.hits
+    hits = local_observation(view._shared).hits
     hit = await materialize(view.find(query).sort("_id", 1).limit(_LIMIT))
     assert hit == complete
-    assert view._shared.observation.hits == hits + 1
+    assert local_observation(view._shared).hits == hits + 1
     assert owner.counters()["requests"] == requests
     if hit:
         hit[0]["revision"] = 100
@@ -292,4 +292,6 @@ async def test_unportable_bounded_find_preserves_native_results(
     documents = await materialize(custom_view.find({}).sort("_id", 1).limit(_LIMIT))
     assert [document["_id"] for document in documents] == list(range(_LIMIT))
     assert owner.counters()["requests"] == requests
-    assert view._shared.observation.bypasses[SharedBypassReason.UNPORTABLE_KEY] == 1
+    assert (
+        local_observation(view._shared).bypasses[SharedBypassReason.UNPORTABLE_KEY] == 1
+    )

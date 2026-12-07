@@ -22,8 +22,9 @@ from pymongo.read_concern import ReadConcern
 from pymongo.synchronous.collection import Collection
 from pymongo.synchronous.database import Database
 
-from client_query_cache import BypassReason, CacheConfig, CacheCore
+from client_query_cache import BypassReason, CacheConfig
 from client_query_cache._core.keys import NamespaceId
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict, NonNegativeInt
 from client_query_cache.synchronous.collection import CachedCollection
 from client_query_cache.synchronous.manager import CacheManager
@@ -622,9 +623,9 @@ def test_facade_bypasses_are_recorded_in_cache_statistics(
     collection = cache_manager[cached_database_name][nonpersistent_collection_name]
     collection.raw.insert_one({"_id": "a", "v": 1})
 
-    before = cache_manager.cache_core.snapshot().bypasses
+    before = cache_manager.snapshot().bypasses
     invoke(collection)
-    after = cache_manager.cache_core.snapshot().bypasses
+    after = cache_manager.snapshot().bypasses
 
     assert after == before + 1
 
@@ -894,9 +895,7 @@ def test_find_one_bypasses_forced_options_while_the_stream_is_unavailable(
     collection.raw.insert_many([{"_id": "a", "v": 1}, {"_id": "b", "v": 2}])
     collection.find_one({"_id": "a"})
 
-    cache_manager.cache_core.set_database_available(
-        cached_database_name, available=False
-    )
+    cache_manager._cache.set_database_available(cached_database_name, available=False)
 
     with _spy_on_driver("find_one") as spy:
         returned_document = collection.find_one({"_id": "b"})
@@ -2231,10 +2230,10 @@ def interrupted_generic_collection(
                 )
                 stream_barrier.wait(independent_writer[cached_database_name])
             else:
-                cache_manager.cache_core.set_database_available(
+                cache_manager._cache.set_database_available(
                     cached_database_name, available=False
                 )
-                cache_manager.cache_core.set_database_available(
+                cache_manager._cache.set_database_available(
                     cached_database_name, available=True
                 )
         return document
@@ -2258,13 +2257,13 @@ def test_generic_find_one_does_not_admit_a_read_spanning_invalidation(
     first = collection.find_one(query)
     assert first is not None
     assert first["rank"] == 1
-    before = collection.database.manager.cache_core.snapshot()
+    before = collection.database.manager.snapshot()
     second = collection.find_one(query)
-    assert collection.database.manager.cache_core.snapshot().misses > before.misses
+    assert collection.database.manager.snapshot().misses > before.misses
     assert second == collection.raw.find_one(query)
-    before = collection.database.manager.cache_core.snapshot()
+    before = collection.database.manager.snapshot()
     assert collection.find_one(query) == second
-    assert collection.database.manager.cache_core.snapshot().hits == before.hits + 1
+    assert collection.database.manager.snapshot().hits == before.hits + 1
 
 
 @pytest.mark.parametrize(
@@ -2334,7 +2333,7 @@ def test_find_one_explicit_collation_changes_matching_without_alias_leaks(
     assert spy.call_count == 2
     namespace = NamespaceId(cached_database_name, nonpersistent_collection_name)
     assert (
-        cache_manager.cache_core.resolve_alias(
+        cache_manager._cache.resolve_alias(
             namespace, ("email",), (stored_spelling.lower(),), None
         )
         is None

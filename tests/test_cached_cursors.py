@@ -89,7 +89,7 @@ async def test_covering_find_returns_an_isolated_prefix(
     assert await materialize(view.find(query).sort("_id").limit(source_limit)) == (
         complete[:source_limit] if source_limit else complete
     )
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     before = core.snapshot()
     cursors["commands"].commands.clear()
     cursor = view.find(query).sort("_id").limit(10)
@@ -189,7 +189,7 @@ async def test_covering_find_preserves_query_boundaries(
 ) -> None:
     view = cursors["view"]
     await materialize(view.find({}).sort("_id").limit(100))
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     selected = view
     if changed == "codec":
         selected = with_codec_options(view, CodecOptions(tz_aware=True))
@@ -246,7 +246,7 @@ async def test_session_find_cannot_reuse_a_covering_source(
 ) -> None:
     view = cursors["view"]
     await materialize(view.find({}).sort("_id").limit(100))
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     before = core.snapshot()
     cursors["commands"].commands.clear()
     if cursor_session.has_ended:
@@ -283,7 +283,7 @@ async def test_started_prefix_finishes_but_new_execution_rechecks(
     cursors: Binding, transition: str
 ) -> None:
     view = cursors["view"]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     namespace = view._namespace()
     await materialize(view.find({}).sort("_id").limit(100))
     hit = view.find({}).sort("_id").limit(10)
@@ -340,7 +340,7 @@ async def test_partial_source_publishes_no_compatible_prefix(
     source = view.find({}).sort("_id").limit(source_limit)
     assert await materialize(source, 10) == cursors["documents"][:10]
     await close_cursor(source)
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     assert core.snapshot().entry_count == 0
     cursors["commands"].commands.clear()
     assert (
@@ -599,7 +599,7 @@ async def test_partial_miss_cannot_admit_after_transition(
     view = cursors["view"]
     cursor = await resolve_cursor(cursor_factory(view))
     assert await materialize(cursor, 1) == cursors["documents"][:1]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     if transition == "invalidate":
         core.record_write(view._namespace(), 0)
     elif transition == "close":
@@ -695,7 +695,7 @@ async def test_started_hit_retains_snapshot(
     assert hit.session is None
     if isinstance(hit, Cursor | AsyncCursor):
         assert hit.retrieved == DOCUMENT_COUNT
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     if transition == "invalidate":
         core.record_write(view._namespace(), 0)
     elif transition == "close":
@@ -721,7 +721,7 @@ async def test_chaining_copy_rewind_and_native_operations(cursors: Binding) -> N
     assert await materialize(deepcopy(cursor)) == expected
     with pytest.raises(InvalidOperation):
         cursor.sort("_id")
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     core.record_write(view._namespace(), 0)
     rewound = cursor.rewind()
     if isinstance(rewound, Awaitable):

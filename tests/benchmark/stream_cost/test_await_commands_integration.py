@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 import pytest
 from pymongo import MongoClient
 
-from client_query_cache import CacheConfig, CacheCore
+from client_query_cache import CacheConfig
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict
 from client_query_cache.synchronous.streams import DatabaseStreamSupervisor
 from development.benchmarks.stream_cost.await_commands import AwaitCommandListener

@@ -34,6 +34,7 @@ from client_query_cache._types import BsonDict, NonNegativeInt
 from client_query_cache.asynchronous import CacheManager as AsyncManager
 from client_query_cache.synchronous import CacheManager as SyncManager
 from tests.core.conftest import evict_by_pressure
+from tests.lifecycle_helpers import is_closed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -620,7 +621,7 @@ def test_compatible_find_promotes_its_source_and_survives_invalidation_cleanly()
         assert core.snapshot().entry_count == 2
         assert not core.lookup_find(_NAMESPACE, PreparedFindRead("first", 10)).hit
         core.close()
-        assert core.snapshot().lifecycle == "closed"
+        assert is_closed(core)
         assert core.snapshot().entry_count == 0
 
 
@@ -640,16 +641,16 @@ async def async_construction() -> bool:
         AsyncManager(client) as manager,
     ):
         return (
-            isinstance(manager.cache_core, NativeCacheCore)
-            and manager._coordinator._cache is manager.cache_core
+            isinstance(manager._cache, NativeCacheCore)
+            and manager._coordinator._cache is manager._cache
         )
 
 
 def construction_probe() -> tuple[bool, bool, bool]:
     with MongoClient[BsonDict](connect=False) as client, SyncManager(client) as manager:
         synchronous = (
-            isinstance(manager.cache_core, NativeCacheCore)
-            and manager._coordinator._cache is manager.cache_core
+            isinstance(manager._cache, NativeCacheCore)
+            and manager._coordinator._cache is manager._cache
         )
     return (
         synchronous,
@@ -903,8 +904,5 @@ def test_native_fallback_retry_does_not_repeat_sizing_or_decline_events(
     )
     assert len(writes) == 1
     assert key_sizing_calls == [probe]
-    assert [
-        (item.kind, item.reason, item.count)
-        for item in core.snapshot().retention_declines
-        if item.count
-    ] == [("alias", "entry_capacity", 1)]
+    snapshot = core.snapshot()
+    assert (snapshot.key_size_declines, snapshot.entry_capacity_declines) == (0, 1)

@@ -55,7 +55,7 @@ from client_query_cache.asynchronous import (
     SharedCacheManager as AsyncSharedCacheManager,
 )
 from tests.polling import wait_until, wait_until_async, wait_until_value_async
-from tests.shared_cache.conftest import reason_totals, wait_for
+from tests.shared_cache.conftest import local_observation, reason_totals, wait_for
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Buffer, Callable, Iterator
@@ -383,8 +383,8 @@ async def _wait_for_reattachment(
 ) -> None:
     async def reattached() -> bool:
         assert await _read(view, query) == expected
-        assert manager.local is not None
-        return manager.local.incarnation != previous_incarnation
+        assert manager._local is not None
+        return manager._local.incarnation != previous_incarnation
 
     await wait_until_async(reattached, timeout_seconds=10)
 
@@ -397,8 +397,8 @@ async def test_public_shared_reads_invalidate_and_reconnect(
 ) -> None:
     view = manager[seeded_database]["catalogue"]
     await _warm(manager, view)
-    assert manager.local is not None
-    incarnation = manager.local.incarnation
+    assert manager._local is not None
+    incarnation = manager._local.incarnation
     query: BsonDict = {"_id": 0}
     before = await _read(view, query)
     assert before is not None
@@ -554,7 +554,9 @@ async def test_default_identity_reads_with_a_hint_use_the_driver(
     assert await _read(view, {"_id": 0}, hint="_id_") is not None
     assert manager.snapshot().hits == before.hits
     assert manager.snapshot().bypasses == before.bypasses + 1
-    assert manager.observation.bypasses[SharedBypassReason.UNSUPPORTED_OPTIONS] == 1
+    assert (
+        local_observation(manager).bypasses[SharedBypassReason.UNSUPPORTED_OPTIONS] == 1
+    )
     assert (
         reason_totals(manager.snapshot())[SharedBypassReason.UNSUPPORTED_OPTIONS] == 1
     )
@@ -583,7 +585,7 @@ async def test_default_identity_reads_respect_bound_sessions(
     assert await _read(bound_shared_view, {"_id": 0}) is not None
     assert manager.snapshot().hits == before.hits
     assert manager.snapshot().bypasses == before.bypasses + 1
-    assert manager.observation.bypasses[SharedBypassReason.SESSION] == 1
+    assert local_observation(manager).bypasses[SharedBypassReason.SESSION] == 1
     assert reason_totals(manager.snapshot())[SharedBypassReason.SESSION] == 1
 
 
@@ -635,7 +637,7 @@ async def test_default_identity_reads_preserve_policy_and_codec_bypasses(
     assert await _read(view, {"_id": 0}) is not None
     assert manager.snapshot().hits == before.hits
     assert manager.snapshot().bypasses == before.bypasses + 1
-    assert manager.observation.bypasses[SharedBypassReason(reason)] == 1
+    assert local_observation(manager).bypasses[SharedBypassReason(reason)] == 1
 
 
 @pytest.mark.parametrize(
@@ -696,14 +698,14 @@ async def test_default_identity_reads_refresh_collection_collation(
         lambda: _read(view, {"_id": 0}),
         lambda document: (
             document == {"_id": 0}
-            and adapters.PROTOTYPE_SCOPE in manager.observation.bypasses
+            and adapters.PROTOTYPE_SCOPE in local_observation(manager).bypasses
         ),
     )
     settled = manager.snapshot()
     assert await _read(view, {"_id": 0}) == {"_id": 0}
     assert manager.snapshot().hits == before.hits
     assert manager.snapshot().bypasses == settled.bypasses + 1
-    assert manager.observation.bypasses[adapters.PROTOTYPE_SCOPE] == 2
+    assert local_observation(manager).bypasses[adapters.PROTOTYPE_SCOPE] == 2
 
 
 @pytest.mark.parametrize(
@@ -715,7 +717,7 @@ async def test_new_workers_read_directly_and_recover_after_owner_outage(
     seeded_database: DatabaseName,
 ) -> None:
     view = manager[seeded_database]["catalogue"]
-    assert manager.local is None
+    assert manager._local is None
     started = time.monotonic()
     assert await _read(view, {"_id": 0}) is not None
     assert time.monotonic() - started < 2
@@ -768,8 +770,8 @@ async def test_owner_snapshot_reports_a_serving_owner(
     config = server._config
 
     assert config.shared_index is not None
-    assert manager.local is not None
-    assert snapshot.incarnation == manager.local.incarnation
+    assert manager._local is not None
+    assert snapshot.incarnation == manager._local.incarnation
     assert snapshot.uptime_seconds > 0
     assert [(stream.database_name, stream.status) for stream in snapshot.streams] == [
         (seeded_database, SharedStreamStatus.HEALTHY)
@@ -806,14 +808,14 @@ async def test_owner_requests_happen_only_when_diagnostics_are_requested(
 ) -> None:
     view = manager[seeded_database]["catalogue"]
     await _warm(manager, view)
-    requests = manager.endpoint.counters.requests
+    requests = manager._endpoint.counters.requests
     for _ in range(3):
         assert await _read(view, {"_id": 0}) is not None
         manager.snapshot()
-    assert manager.endpoint.counters.requests == requests
+    assert manager._endpoint.counters.requests == requests
 
     assert await _owner_snapshot(manager) is not None
-    assert manager.endpoint.counters.requests == requests + 1
+    assert manager._endpoint.counters.requests == requests + 1
 
 
 async def test_owner_snapshot_is_none_when_the_owner_is_gone(
@@ -1113,8 +1115,8 @@ async def test_async_close_defers_repeated_cancellation(
     released.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert manager.local is not None
-    assert manager.local.reader.detached
+    assert manager._local is not None
+    assert manager._local.reader.detached
     await manager.close()
 
 
@@ -1140,7 +1142,7 @@ def test_invalid_capability_does_not_break_other_workers(
     with pytest.raises(AttachmentConfigurationError):
         SharedCacheManager(client, rejected_connection)
     with SharedCacheManager(client, server.connection) as manager:
-        assert manager.endpoint.connected
+        assert manager._endpoint.connected
 
 
 @pytest.fixture(params=({"capability": b"invalid"}, {"budget_bytes": 1}))
@@ -1422,9 +1424,9 @@ def test_partial_attachment_failure_releases_endpoint(
     client: MongoClient[BsonDict],
 ) -> None:
     with SharedCacheManager(client, server.connection) as degraded:
-        assert degraded.local is None
-        assert degraded.endpoint.request({"op": "observe"}) is not None
-    assert sync_attached.endpoint.request({"op": "observe"}) is not None
+        assert degraded._local is None
+        assert degraded._endpoint.request({"op": "observe"}) is not None
+    assert sync_attached._endpoint.request({"op": "observe"}) is not None
 
 
 @pytest.fixture
@@ -1433,7 +1435,7 @@ def interrupted_control(
     server: SharedCacheServer,
     unix_connect_fault: Callable[[PositiveInt, Callable[[], None]], None],
 ) -> SharedCacheConnection:
-    assert sync_attached.endpoint.connected
+    assert sync_attached._endpoint.connected
     unix_connect_fault(2, partial(signal.raise_signal, signal.SIGINT))
     return server.connection
 
@@ -1448,7 +1450,7 @@ def test_interrupted_control_handshake_releases_partial_request_connection(
         SharedCacheManager(client, interrupted_control)
 
     def only_original_connections() -> bool:
-        reply = sync_attached.endpoint.request({"op": "observe"})
+        reply = sync_attached._endpoint.request({"op": "observe"})
         assert reply is not None
         return reply["connections"] == 2
 
@@ -1552,9 +1554,9 @@ async def test_shared_policy_survives_restart_without_diagnostic_requests(
     assert expected is not None
     assert await _read(view, query) == expected
     assert manager.enable_telemetry is server_telemetry
-    assert manager.local is not None
-    incarnation = manager.local.incarnation
+    assert manager._local is not None
+    incarnation = manager._local.incarnation
     server.restart()
     await _wait_for_reattachment(manager, view, query, expected, incarnation)
     assert manager.enable_telemetry is server_telemetry
-    assert manager.endpoint.config.enable_telemetry is server_telemetry
+    assert manager._endpoint.config.enable_telemetry is server_telemetry

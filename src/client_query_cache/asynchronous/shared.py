@@ -89,16 +89,18 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]](
         super()._check_open()
         if not self._attached:
             try:  # noqa: PLW0717 - Close every partial attachment on failure or cancellation.
-                self.endpoint = await AsyncEndpoint.attach(
-                    self.endpoint.config, require_owner=False
+                self._endpoint = await AsyncEndpoint.attach(
+                    self._endpoint.config, require_owner=False
                 )
                 try:
-                    if self.endpoint.connected:
-                        self.local = await AsyncLocalIndex.attach(self.endpoint.config)
+                    if self._endpoint.connected:
+                        self._local = await AsyncLocalIndex.attach(
+                            self._endpoint.config
+                        )
                 except OSError as error:
                     if not attachment_unavailable(error):
                         raise
-                self._reattach = self.local is None
+                self._reattach = self._local is None
             except BaseException:
                 await self.close()
                 raise
@@ -108,7 +110,7 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]](
     @override
     async def close(self) -> None:
         self._check_loop()
-        self.endpoint._check_owner()
+        self._endpoint._check_owner()
         if self._cleanup is None:
             self._closed = True
             self._cleanup = asyncio.create_task(super().close())

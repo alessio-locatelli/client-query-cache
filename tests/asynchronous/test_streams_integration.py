@@ -9,8 +9,9 @@ from bson.codec_options import DatetimeConversion
 from pymongo import AsyncMongoClient
 from pymongo.errors import ConnectionFailure, OperationFailure
 
-from client_query_cache import CacheConfig, CacheCore
+from client_query_cache import CacheConfig
 from client_query_cache._core.keys import NamespaceId
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import (
     BsonDict,
     NonNegativeInt,
@@ -19,7 +20,6 @@ from client_query_cache._types import (
 )
 from client_query_cache.asynchronous.streams import DatabaseStreamSupervisor
 from tests.stream_helpers import (
-    SINGLE_EVENT_LAG_WINDOW,
     assert_lag_matches_write_interval,
 )
 
@@ -162,11 +162,7 @@ async def test_configured_wall_time_stream_records_invalidation_lag(
         persistent_collection_name
     ]
     await writer_collection.insert_one({"_id": document_id, "v": before_value})
-    cache = CacheCore(
-        CacheConfig(
-            lag_capture_window_config=SINGLE_EVENT_LAG_WINDOW, enable_telemetry=True
-        )
-    )
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
     supervisor = make_supervisor(wall_time_client[cached_database_name], cache)
     await supervisor.start()
 
@@ -178,14 +174,14 @@ async def test_configured_wall_time_stream_records_invalidation_lag(
     await writer_collection.update_one(
         {"_id": document_id}, {"$set": {"v": before_value + 1}}
     )
-    write_finished = time.time()
 
     await _wait_until(
         lambda: cache.stream_cost_snapshot(cached_database_name).invalidations >= 1
     )
     assert cache.lookup_identity(namespace, document_id, "full").hit is False
-    snapshot = cache.stream_cost_snapshot(cached_database_name)
-    assert_lag_matches_write_interval(snapshot, write_started, write_finished)
+    assert_lag_matches_write_interval(
+        cache.invalidation_lag_samples(cached_database_name), write_started, time.time()
+    )
 
 
 async def test_rename_clears_source_and_destination_namespaces(

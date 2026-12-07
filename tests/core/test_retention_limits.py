@@ -13,17 +13,13 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from client_query_cache import (
-    CacheConfig,
-    CacheCore,
-    RetentionDeclineReason,
-    RetentionRecordKind,
-)
+from client_query_cache import CacheConfig
 from client_query_cache._core.canonical import canonicalize
 from client_query_cache._core.codec import encode_value
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_reads import find_read_shape
 from client_query_cache._core.keys import NamespaceId, canonical_alias_key
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import NonNegativeInt, PositiveInt
 
 if TYPE_CHECKING:
@@ -50,14 +46,9 @@ def core_factory() -> Generator[CoreFactory]:
         core.close()
 
 
-def decline_count(
-    core: Core, kind: RetentionRecordKind, reason: RetentionDeclineReason
-) -> NonNegativeInt:
-    return next(
-        record.count
-        for record in core.snapshot().retention_declines
-        if record.kind is kind and record.reason is reason
-    )
+def total_declines(core: Core) -> NonNegativeInt:
+    snapshot = core.snapshot()
+    return snapshot.key_size_declines + snapshot.entry_capacity_declines
 
 
 @pytest.mark.parametrize(
@@ -90,11 +81,15 @@ def test_unique_match_retains_a_useful_representation(
         alias=alias,
     )
     assert outcome is AdmissionOutcome.ADMITTED
+    alias_retained = maximum != 1
+    assert (
+        core.resolve_alias(namespace, "email", "alice@example.com", None) is not None
+    ) is alias_retained
     if telemetry:
         snapshot = core.snapshot()
-        assert snapshot.entry_count == (2 if maximum is None else 1)
-        assert snapshot.alias_count == (0 if maximum == 1 else 1)
-        assert snapshot.used_bytes == len(encode_value(document)) * snapshot.entry_count
+        values = 2 if maximum is None else 1
+        assert snapshot.entry_count == values + alias_retained
+        assert snapshot.used_bytes == len(encode_value(document)) * values
     assert core.lookup_namespace(namespace, discriminator).hit is (
         maximum is None or maximum == 1
     )
@@ -127,7 +122,8 @@ def test_full_cache_does_not_evict_an_extra_value_for_an_alias(
     assert not core.lookup_namespace(namespace, "oldest").hit
     assert core.lookup_namespace(namespace, "newer").hit
     assert core.lookup_namespace(namespace, "query").hit
-    assert core.snapshot().alias_count == 0
+    assert core.resolve_alias(namespace, "email", "alice@example.com", None) is None
+    assert core.snapshot().entry_count == 2
     assert core.snapshot().evictions == 1
 
 
@@ -140,7 +136,7 @@ def test_count_capacity_is_shared_across_namespaces(
             core.admit_namespace(core.capture_namespace_generation(target), "query", 1)
             is AdmissionOutcome.ADMITTED
         )
-        assert core.snapshot().entry_count + core.snapshot().alias_count == 1
+        assert core.snapshot().entry_count == 1
     assert not core.lookup_namespace(other_namespace, "query").hit
 
 
@@ -156,14 +152,7 @@ def test_large_key_declines_without_reclassifying_the_miss(
     assert core.snapshot().entry_count == 0
     assert core.snapshot().bypasses == 0
     assert core.snapshot().oversized_bypasses == 0
-    assert (
-        decline_count(
-            core,
-            RetentionRecordKind.NAMESPACE_VALUE,
-            RetentionDeclineReason.KEY_SIZE_LIMIT,
-        )
-        == 1
-    )
+    assert core.snapshot().key_size_declines == 1
 
 
 class SizedKey:
@@ -212,14 +201,7 @@ def test_raising_size_callback_declines_only_retention(
         core.admit_namespace(core.capture_namespace_generation(namespace), sized_key, 2)
         is AdmissionOutcome.DECLINED_RETENTION
     )
-    assert (
-        decline_count(
-            core,
-            RetentionRecordKind.NAMESPACE_VALUE,
-            RetentionDeclineReason.KEY_SIZE_UNAVAILABLE,
-        )
-        == 1
-    )
+    assert core.snapshot().key_size_declines == 1
 
     assert core.snapshot().entry_count == existing
     if existing:
@@ -238,7 +220,7 @@ def test_sizing_interruption_propagates_without_declining_retention(
         core.admit_namespace(core.capture_namespace_generation(namespace), sized_key, 1)
         is AdmissionOutcome.ADMITTED
     )
-    assert sum(record.count for record in core.snapshot().retention_declines) == 0
+    assert total_declines(core) == 0
 
 
 def test_reentrant_sizing_rechecks_the_capture(
@@ -253,7 +235,7 @@ def test_reentrant_sizing_rechecks_the_capture(
         core.admit_namespace(capture, sized_key, 1) is AdmissionOutcome.DECLINED_STALE
     )
     assert core.snapshot().entry_count == 0
-    assert sum(record.count for record in core.snapshot().retention_declines) == 0
+    assert total_declines(core) == 0
 
 
 class GrowingKey:
@@ -286,15 +268,10 @@ def test_each_record_measures_a_custom_scalar_independently(
         )
         is AdmissionOutcome.ADMITTED
     )
-    snapshot = core.snapshot()
-    assert (snapshot.entry_count, snapshot.alias_count) == (1, 0)
+    assert core.resolve_alias(namespace, "email", "alice@example.com", None) is None
+    assert core.snapshot().entry_count == 1
     assert identity.measurements == 2
-    assert (
-        decline_count(
-            core, RetentionRecordKind.ALIAS, RetentionDeclineReason.KEY_SIZE_LIMIT
-        )
-        == 1
-    )
+    assert core.snapshot().key_size_declines == 1
 
 
 @pytest.mark.parametrize("resident", [False, True])
@@ -351,7 +328,7 @@ def test_hits_and_disabled_admissions_do_not_size_keys(
             )
             is AdmissionOutcome.ADMITTED
         )
-    assert sum(record.count for record in core.snapshot().retention_declines) == 0
+    assert total_declines(core) == 0
 
     sizing.assert_not_called()
 
@@ -401,12 +378,7 @@ def test_alias_only_decline_keeps_identity_and_bypass_meanings(
     if telemetry:
         snapshot = core.snapshot()
         assert snapshot.bypasses == snapshot.oversized_bypasses == 0
-        assert (
-            decline_count(
-                core, RetentionRecordKind.ALIAS, RetentionDeclineReason.KEY_SIZE_LIMIT
-            )
-            == 1
-        )
+        assert core.snapshot().key_size_declines == 1
 
 
 @pytest.mark.parametrize("maximum", [1, 2, 3])
@@ -429,15 +401,15 @@ def test_unique_replacement_and_lifecycle_release_capacity(
             )
             is AdmissionOutcome.ADMITTED
         )
-        assert core.snapshot().entry_count + core.snapshot().alias_count <= maximum
+        assert core.snapshot().entry_count <= maximum
     core.drop_namespace(namespace)
-    assert core.snapshot().entry_count == core.snapshot().alias_count == 0
+    assert core.snapshot().entry_count == 0
     assert (
         core.admit_namespace(core.capture_namespace_generation(namespace), "new", 1)
         is AdmissionOutcome.ADMITTED
     )
     core.close()
-    assert core.snapshot().entry_count == core.snapshot().alias_count == 0
+    assert core.snapshot().entry_count == 0
 
 
 @pytest.mark.parametrize("maximum", [1, 2])
@@ -467,7 +439,10 @@ def test_unique_pair_uses_one_payload_budget(
         is AdmissionOutcome.ADMITTED
     )
     assert core.snapshot().used_bytes == weight
-    assert core.snapshot().alias_count == maximum - 1
+    assert core.snapshot().entry_count == maximum
+    assert (
+        core.resolve_alias(namespace, "email", "alice@example.com", None) is not None
+    ) is (maximum > 1)
 
 
 @pytest.mark.parametrize("maximum", [1, 2, 3])
@@ -487,7 +462,7 @@ def test_concurrent_cross_namespace_admissions_obey_the_global_bound(
     assert all(
         future.result(timeout=10) is AdmissionOutcome.ADMITTED for future in futures
     )
-    assert core.snapshot().entry_count + core.snapshot().alias_count <= maximum
+    assert core.snapshot().entry_count <= maximum
 
 
 @pytest.fixture
@@ -569,7 +544,7 @@ def test_generated_operation_orders_preserve_capacity_and_fresh_hits(
                 alias=alias,
             )
         snapshot = core.snapshot()
-        assert snapshot.entry_count + snapshot.alias_count <= 3
+        assert snapshot.entry_count <= 3
         for index, target in enumerate(namespaces):
             query = core.lookup_namespace(target, "query")
             if query.hit:
@@ -626,39 +601,19 @@ def test_composite_key_declines_and_fallback_observations(
     if telemetry:
         snapshot = core.snapshot()
         assert snapshot.bypasses == snapshot.oversized_bypasses == 0
-        assert snapshot.entry_count == (
+        assert snapshot.entry_count == pair_fits + (
             (namespace_fits + int("identity" not in large_record))
             if maximum is None
             else int(pair_fits or namespace_fits)
         )
-        assert snapshot.alias_count == pair_fits
-        if maximum == 1:
-            assert (
-                decline_count(
-                    core,
-                    RetentionRecordKind.ALIAS,
-                    RetentionDeclineReason.ENTRY_CAPACITY,
-                )
-                == 1
-            )
-        elif "identity" in large_record:
-            assert (
-                decline_count(
-                    core,
-                    RetentionRecordKind.IDENTITY_VALUE,
-                    RetentionDeclineReason.KEY_SIZE_LIMIT,
-                )
-                == 1
-            )
-        elif large_record == "alias":
-            assert (
-                decline_count(
-                    core,
-                    RetentionRecordKind.ALIAS,
-                    RetentionDeclineReason.KEY_SIZE_LIMIT,
-                )
-                == 1
-            )
+        pair_key_declined = maximum != 1 and (
+            "identity" in large_record or large_record == "alias"
+        )
+        namespace_key_declined = "namespace" in large_record and (
+            maximum is None or not pair_fits
+        )
+        assert snapshot.key_size_declines == pair_key_declined + namespace_key_declined
+        assert snapshot.entry_capacity_declines == (maximum == 1)
 
 
 @pytest.mark.parametrize("maximum", [1, 2])
@@ -683,13 +638,9 @@ def test_alias_capacity_decline_never_evicts_an_extra_value(
         is AdmissionOutcome.ADMITTED
     )
     assert core.snapshot().entry_count == maximum
-    assert core.snapshot().alias_count == core.snapshot().evictions == 0
-    assert (
-        decline_count(
-            core, RetentionRecordKind.ALIAS, RetentionDeclineReason.ENTRY_CAPACITY
-        )
-        == 1
-    )
+    assert core.snapshot().evictions == 0
+    assert core.resolve_alias(namespace, "email", "alice@example.com", None) is None
+    assert core.snapshot().entry_capacity_declines == 1
 
 
 def test_oldest_alias_reclamation_preserves_resident_values(
@@ -711,7 +662,8 @@ def test_oldest_alias_reclamation_preserves_resident_values(
         )
     assert core.lookup_identity(namespace, "A", "full").value == 1
     assert core.snapshot().entry_count == 3
-    assert core.snapshot().alias_count == core.snapshot().evictions == 0
+    assert core.snapshot().evictions == 0
+    assert core.resolve_alias(namespace, "email", "alice@example.com", None) is None
 
 
 @pytest.mark.parametrize("pinned", [False, True])
@@ -743,10 +695,9 @@ def test_last_value_eviction_and_capture_release_reclaim_alias_ownership(
         core.admit_namespace(core.capture_namespace_generation(namespace), "other", 2)
         is AdmissionOutcome.ADMITTED
     )
-    assert core.snapshot().entry_count == 1
-    assert core.snapshot().alias_count == pinned
+    assert core.snapshot().entry_count == 1 + pinned
     capture.release()
-    assert core.snapshot().alias_count == 0
+    assert core.snapshot().entry_count == 1
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
@@ -836,11 +787,8 @@ def test_unique_policy_does_not_size_unused_representations(
         )
         is AdmissionOutcome.ADMITTED
     )
-    assert core.snapshot().entry_count == 1
-    assert core.snapshot().alias_count == maximum - 1
-    assert sum(record.count for record in core.snapshot().retention_declines) == (
-        1 if maximum == 1 else 0
-    )
+    assert core.snapshot().entry_count == maximum
+    assert total_declines(core) == (1 if maximum == 1 else 0)
 
     sizing.assert_not_called()
 
@@ -876,13 +824,9 @@ def test_reentrant_alias_sizing_uses_current_cross_namespace_occupancy(
     )
     assert core.lookup_namespace(namespace, "query").value == 1
     assert core.lookup_namespace(other_namespace, "other").value == 1
-    assert core.snapshot().evictions == core.snapshot().alias_count == 0
-    assert (
-        decline_count(
-            core, RetentionRecordKind.ALIAS, RetentionDeclineReason.ENTRY_CAPACITY
-        )
-        == 1
-    )
+    assert core.snapshot().evictions == 0
+    assert core.snapshot().entry_count == 2
+    assert core.snapshot().entry_capacity_declines == 1
 
 
 def test_alias_republication_refreshes_reclamation_order(
@@ -905,7 +849,7 @@ def test_alias_republication_refreshes_reclamation_order(
         core.admit_namespace(core.capture_namespace_generation(namespace), key, 1)
     assert core.resolve_alias(namespace, "email", "first", None) == "A"
     assert core.resolve_alias(namespace, "email", "second", None) is None
-    assert core.snapshot().entry_count + core.snapshot().alias_count == 4
+    assert core.snapshot().entry_count == 4
 
 
 def test_replacement_planning_skips_already_removed_values(
@@ -937,7 +881,7 @@ def test_replacement_planning_skips_already_removed_values(
         )
         is AdmissionOutcome.ADMITTED
     )
-    assert core.snapshot().entry_count == core.snapshot().alias_count == 1
+    assert core.snapshot().entry_count == 2
     assert core.snapshot().used_bytes == 3 * weight
     assert core.snapshot().evictions == 1
 
@@ -971,7 +915,6 @@ def test_bson_eviction_deduplicates_aliases_already_reclaimed_for_count(
         is AdmissionOutcome.ADMITTED
     )
     assert core.snapshot().entry_count == 1
-    assert core.snapshot().alias_count == 0
     assert core.snapshot().used_bytes == 3 * weight
 
 
@@ -1034,8 +977,8 @@ def test_retention_preflight_preserves_existing_admission_guards(
         else AdmissionOutcome.DECLINED_STALE
     )
     assert admit() is expected
-    assert core.snapshot().entry_count == core.snapshot().alias_count == 0
-    assert sum(record.count for record in core.snapshot().retention_declines) == 0
+    assert core.snapshot().entry_count == 0
+    assert total_declines(core) == 0
 
 
 def write_on_another_thread(
@@ -1099,7 +1042,6 @@ def test_invalidated_sizing_cannot_remove_a_newer_namespace_replacement(
     assert outcome is AdmissionOutcome.DECLINED_STALE
     assert core.lookup_namespace(namespace, sized_key).value == 2
     assert core.snapshot().entry_count == 1
-    assert core.snapshot().alias_count == 0
 
 
 @pytest.mark.parametrize("maximum", [None, 2])
@@ -1128,7 +1070,7 @@ def test_individual_key_declines_preserve_existing_residency(
     assert core.lookup_namespace(namespace, "kept").value == 1
     if telemetry:
         assert core.snapshot().entry_count == 1
-        assert sum(record.count for record in core.snapshot().retention_declines) == 1
+        assert total_declines(core) == 1
 
 
 def test_count_limited_find_sources_remain_available_to_prefix_reads(
@@ -1187,13 +1129,7 @@ def test_repeated_identity_admission_records_each_declined_alias(
         else AdmissionOutcome.ADMITTED
     )
     assert core.snapshot().entry_count == 1 + composite
-    assert core.snapshot().alias_count == 0
-    assert (
-        decline_count(
-            core, RetentionRecordKind.ALIAS, RetentionDeclineReason.KEY_SIZE_LIMIT
-        )
-        == 1
-    )
+    assert core.snapshot().key_size_declines == 1
 
 
 @pytest.mark.parametrize("maximum", [None, 2])
@@ -1236,7 +1172,5 @@ def test_key_only_composite_declines_keep_legacy_duplicate_outcomes(
         if maximum is None
         else AdmissionOutcome.ADMITTED
     )
-    assert core.snapshot().entry_count == 1
-    assert sum(record.count for record in core.snapshot().retention_declines) == int(
-        maximum is None or blocked == "identity"
-    )
+    assert core.snapshot().entry_count == 1 + (blocked == "namespace")
+    assert total_declines(core) == int(maximum is None or blocked == "identity")

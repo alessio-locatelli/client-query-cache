@@ -11,7 +11,7 @@ from pymongo.collation import Collation
 from pymongo.errors import ConnectionFailure, OperationFailure
 from pymongo.synchronous.collection import Collection
 
-from client_query_cache import CacheConfig, CacheCore
+from client_query_cache import CacheConfig
 from client_query_cache._core.codec import codec_fingerprint
 from client_query_cache._core.keys import (
     NamespaceId,
@@ -20,6 +20,7 @@ from client_query_cache._core.keys import (
 from client_query_cache._core.order_sensitive_keys import (
     order_sensitive_discriminator_key,
 )
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict
 from client_query_cache.synchronous.manager import CacheManager
 from tests.polling import wait_until as _wait_until
@@ -98,11 +99,11 @@ def test_unique_key_read_is_cached_after_the_first_lookup(
     with patch.object(
         Collection, "find_one", autospec=True, side_effect=Collection.find_one
     ) as spy:
-        start = cache_manager.cache_core.snapshot()
+        start = cache_manager.snapshot()
         first = collection.find_one({"email": email})
-        before = cache_manager.cache_core.snapshot()
+        before = cache_manager.snapshot()
         second = collection.find_one({"email": email})
-        after = cache_manager.cache_core.snapshot()
+        after = cache_manager.snapshot()
 
     assert first == expected
     assert second == expected
@@ -132,11 +133,11 @@ def test_cold_read_without_a_unique_key_match_records_one_miss(
     collection.raw.insert_one(document)
 
     query = {"_id": document["_id"], "name": name} if anchored else {"name": name}
-    start = cache_manager.cache_core.snapshot()
+    start = cache_manager.snapshot()
     first = collection.find_one(query)
-    before = cache_manager.cache_core.snapshot()
+    before = cache_manager.snapshot()
     second = collection.find_one(query)
-    after = cache_manager.cache_core.snapshot()
+    after = cache_manager.snapshot()
 
     assert first == second == document
     assert (before.hits, before.misses) == (start.hits, start.misses + 1)
@@ -258,7 +259,7 @@ def test_unique_key_collation_matching_requires_confirmed_equivalence(
         )
     assert spy.call_count == 2
     namespace = NamespaceId(cached_database_name, persistent_collection_name)
-    alias = cache_manager.cache_core.resolve_alias(
+    alias = cache_manager._cache.resolve_alias(
         namespace, ("email",), (email,), index_collation
     )
     assert (alias is not None) == uses_alias
@@ -307,20 +308,20 @@ def test_an_index_created_on_a_live_collection_is_detected_and_used(
     assert collection.find_one({"email": email}) == document
     writer = independent_writer[cached_database_name][nonpersistent_collection_name]
     namespace = NamespaceId(cached_database_name, nonpersistent_collection_name)
-    before = cache_manager.cache_core.current_index_generation(namespace)
+    before = cache_manager._cache.current_index_generation(namespace)
     writer.create_index("email", unique=True)
     _wait_until(
-        lambda: cache_manager.cache_core.current_index_generation(namespace) > before
+        lambda: cache_manager._cache.current_index_generation(namespace) > before
     )
     assert collection.find_one({"email": email}) == document
     assert (
-        cache_manager.cache_core.resolve_alias(namespace, ("email",), (email,), None)
+        cache_manager._cache.resolve_alias(namespace, ("email",), (email,), None)
         is not None
     )
-    before = cache_manager.cache_core.current_index_generation(namespace)
+    before = cache_manager._cache.current_index_generation(namespace)
     writer.drop_index("email_1")
     _wait_until(
-        lambda: cache_manager.cache_core.current_index_generation(namespace) > before
+        lambda: cache_manager._cache.current_index_generation(namespace) > before
     )
     with patch.object(
         Collection, "find_one", autospec=True, side_effect=Collection.find_one
@@ -520,25 +521,25 @@ def evicted_alias(
     read_shape = order_sensitive_discriminator_key(
         ("find_one", None, None, None, codec_fingerprint(collection.raw.codec_options))
     )
-    resolved_identity = tight_budget_cache_manager.cache_core.resolve_alias(
+    resolved_identity = tight_budget_cache_manager._cache.resolve_alias(
         namespace, ("email",), (email,), None
     )
     assert resolved_identity is not None
 
-    capture = tight_budget_cache_manager.cache_core.begin_identity_admission(
+    capture = tight_budget_cache_manager._cache.begin_identity_admission(
         namespace, target["_id"]
     )
     try:
         alias = canonical_alias_key(("email",), (email,), None)
         evict_identity_preserving_namespace(
-            tight_budget_cache_manager.cache_core,
+            tight_budget_cache_manager._cache,
             namespace,
             resolved_identity,
             (alias, read_shape),
             read_shape,
         )
         assert (
-            tight_budget_cache_manager.cache_core.resolve_alias(
+            tight_budget_cache_manager._cache.resolve_alias(
                 namespace, ("email",), (email,), None
             )
             is not None
@@ -573,13 +574,13 @@ def test_a_resolved_alias_with_no_remaining_match_discards_the_alias(
 
     assert reverified_document is None
     assert (
-        tight_budget_cache_manager.cache_core.resolve_alias(
+        tight_budget_cache_manager._cache.resolve_alias(
             evicted_alias.namespace, ("email",), (evicted_alias.email,), None
         )
         is None
     )
     alias = canonical_alias_key(("email",), (evicted_alias.email,), None)
-    namespace_lookup = tight_budget_cache_manager.cache_core.lookup_namespace(
+    namespace_lookup = tight_budget_cache_manager._cache.lookup_namespace(
         evicted_alias.namespace, (alias, evicted_alias.read_shape)
     )
     assert namespace_lookup.hit
@@ -590,7 +591,7 @@ def test_a_revalidated_positive_match_overwrites_a_stale_namespace_entry(
     tight_budget_cache_manager: CacheManager[BsonDict],
     evicted_alias: _EvictedAlias,
 ) -> None:
-    cache = tight_budget_cache_manager.cache_core
+    cache = tight_budget_cache_manager._cache
     namespace = evicted_alias.namespace
     email = evicted_alias.email
     read_shape = evicted_alias.read_shape
@@ -628,7 +629,7 @@ def test_an_uncacheable_revalidated_match_discards_the_stale_alias(
     evicted_alias: _EvictedAlias,
     uncacheable_fields: BsonDict,
 ) -> None:
-    cache = tight_budget_cache_manager.cache_core
+    cache = tight_budget_cache_manager._cache
     namespace = evicted_alias.namespace
     email = evicted_alias.email
     read_shape = evicted_alias.read_shape
@@ -762,11 +763,11 @@ def test_generic_read_caches_when_index_inspection_fails(
             Collection, "find_one", autospec=True, side_effect=Collection.find_one
         ) as spy,
     ):
-        start = cache_manager.cache_core.snapshot()
+        start = cache_manager.snapshot()
         first = collection.find_one({"email": email})
-        before = cache_manager.cache_core.snapshot()
+        before = cache_manager.snapshot()
         second = collection.find_one({"email": email})
-        after = cache_manager.cache_core.snapshot()
+        after = cache_manager.snapshot()
 
     assert first == document
     assert second == document

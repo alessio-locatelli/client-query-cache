@@ -10,9 +10,9 @@ from client_query_cache import CacheConfig, CacheManager
 cache_manager = CacheManager(client, cache_config=CacheConfig(enable_telemetry=True))
 ```
 
-For shared managers, set `SharedCacheConfig(enable_telemetry=True)` on the server; every worker inherits that policy, including after restart. The policy is fixed for the core or server lifetime; the read-only `manager.enable_telemetry` property reports it. Both configuration classes accept only built-in booleans for this setting.
+For shared managers, set `SharedCacheConfig(enable_telemetry=True)` on the server; every worker inherits that policy, including after restart. The policy is fixed for the manager or server lifetime; the read-only `manager.enable_telemetry` property reports it. Both configuration classes accept only built-in booleans for this setting.
 
-Disabled diagnostic access raises `CacheConfigurationError` directing you to `enable_telemetry=True`. This includes cache, stream-health, stream-cost and owner snapshots, stream-cost database discovery and reset, advanced inspection, and OpenTelemetry registration, even after close. Rejection makes no diagnostic request and does not enable collection. Enabled sources retain their post-close inspection behavior.
+Disabled diagnostic access raises `CacheConfigurationError` directing you to `enable_telemetry=True`. This includes cache, stream-health, stream-cost and owner snapshots, stream-cost database discovery, and OpenTelemetry registration, even after close. Rejection makes no diagnostic request and does not enable collection. Enabled sources retain their post-close inspection behavior.
 
 Caching, invalidation, recovery and capacity limits work in both modes. Actionable errors and warnings remain visible; routine diagnostic logging requires telemetry.
 
@@ -40,17 +40,18 @@ The remainder of this section describes telemetry-enabled synchronous and asynci
   names (for example, `client_query_cache.synchronous.streams` logs stream reconnects, worker errors and shutdown warnings). Attach
   handlers the same way you would for any other library; no separate configuration mechanism exists.
 - **Runtime cache statistics**: `cache_manager.snapshot()` returns an immutable snapshot with the manager's
-  lifecycle state, resident bytes, configured budget and max entry size, entry count, and cumulative hits, misses,
-  evictions, bypasses, and oversized bypasses. `bypass_reasons` contains fixed `BypassReasonCount` records in
+  resident bytes, configured budget and entry limit, entry count, cumulative hits, misses,
+  evictions, bypasses, and oversized bypasses, and the [retention-limit](../reference/api.md#optional-retention-limits) decline counts. `bypass_reasons` contains fixed `BypassReasonCount` records in
   `BypassReason` order, including zeros. Ordinary reasons sum to `bypasses`; oversized recordings are separate.
   Counters describe recording events: a read records at most one hit or miss, and can also record more than one bypass.
   Cache snapshots omit document contents, queries and credentials.
-- **Per-database stream telemetry**: `cache_manager.stream_cost_snapshot(database_name)` returns manager iteration-call counts,
-  logical event bytes, invalidation counts, and invalidation-delivery-lag samples for one database, and
-  `cache_manager.active_stream_cost_databases()` lists which databases currently have telemetry. This is the
-  same telemetry the [stream-cost benchmark suite](../benchmarks/stream-cost.md) uses; the lag samples carry an
-  explicit clock-skew disclaimer since they compare the MongoDB server's clock to your application host's.
+- **Per-database stream telemetry**: `cache_manager.stream_cost_snapshot(database_name)` returns cumulative
+  change-stream iteration-call counts, logical event bytes, and invalidation counts for one database, and
+  `cache_manager.active_stream_cost_databases()` lists which databases currently have telemetry, for example when
+  the application activates one database per tenant. Use these counters to judge whether caching a database pays
+  for its stream overhead and invalidation churn.
   The `stream_polls` field counts calls to change-stream iteration; one call can issue multiple `getMore` commands.
+  Invalidation-delivery lag is available through the [OpenTelemetry gauge](#opentelemetry-metrics).
 
 ### OpenTelemetry metrics
 
@@ -77,12 +78,12 @@ your application's responsibility; see the
 | Instrument                                                                                       | Type    | Meaning                                                                                                                  |
 | ------------------------------------------------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `client_query_cache.cache.hits` / `.misses` / `.evictions` / `.bypasses` / `.bypasses.oversized` | counter | cumulative cache outcomes, manager-wide                                                                                  |
-| `client_query_cache.cache.entries`                                                               | gauge   | current resident entry count, manager-wide                                                                               |
-| `client_query_cache.cache.resident_bytes`                                                        | gauge   | current resident bytes across the shared budget, manager-wide                                                            |
+| `client_query_cache.cache.entries`                                                               | gauge   | current records that occupy `max_entries` capacity, including unique-key aliases, manager-wide                           |
+| `client_query_cache.cache.resident_bytes`                                                        | gauge   | current resident BSON bytes across the manager's budget, not scoped to a database, collection, or stream                 |
 | `client_query_cache.stream.polls` / `.invalidations` / `.logical_event_bytes`                    | counter | cumulative stream activity, tagged per database with `db.namespace`                                                      |
 | `client_query_cache.stream.invalidation_lag`                                                     | gauge   | invalidation-delivery-lag percentiles (p50/p95/max by default), tagged per database with `db.namespace` and `percentile` |
 
-Lag gauges summarize retained samples and compare server and application clocks. Clock skew can distort them; they are not an application freshness guarantee. Use the [benchmark methodology](../benchmarks/stream-cost.md) for controlled measurements.
+Lag gauges summarize each database's most recent 1,000 invalidation-delivery-lag samples. Pass `lag_percentiles`, for example `register_cache_metrics(meter, cache_manager, lag_percentiles=(0.5, 0.99))`, to report the percentiles your service-level objectives use; each value must be between 0.0 and 1.0. The lag compares the MongoDB server's clock with the application host's clock, so it includes any unmeasured offset between them and can even be negative; it is not an application freshness guarantee. When a database's change stream recovers, its samples are discarded while its cumulative counters continue. Use the [benchmark methodology](../benchmarks/stream-cost.md) for controlled measurements.
 
 ## Bypass reasons and stream health
 
@@ -102,7 +103,6 @@ Lag gauges summarize retained samples and compare server and application clocks.
 | `metadata_unavailable`                      | Collection metadata could not be established.                                                                                               |
 | `stream_unavailable`                        | The database stream is unavailable.                                                                                                         |
 | `admission_invalidated`                     | The stream is available again, but its continuity changed while the read was in progress. The manager skipped storing the fetched result.   |
-| `unspecified`                               | An advanced caller recorded a bypass without a reason.                                                                                      |
 
 If several request checks would bypass a read, the first failing check supplies its reason: session, read profile, unsupported options, unsafe filter or pipeline, unsafe projection, then cache-key suitability. These checks precede collection and stream eligibility. A missing collection or unavailable metadata is checked again on later reads. For unexpected bypasses, check the recorded reason first, then the [query and option rules](../reference/api.md#bypass-conditions). Keep the authorization predicates and consistency settings the application requires.
 
@@ -119,8 +119,7 @@ is required, as described in [consistency](../usage/consistency.md).
 
 The separate `client_query_cache.cache.bypasses.by_reason` OpenTelemetry counter uses only
 `cache.bypass.reason`. It reports the same ordinary reason counts without query, collection, database,
-or error attributes. The aggregate and oversized counters remain separate. Advanced registrations
-using `manager.cache_core`, including the `cache_core=` keyword, are supported.
+or error attributes. The aggregate and oversized counters remain separate.
 
 ## Shared manager diagnostics
 

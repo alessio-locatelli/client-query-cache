@@ -29,8 +29,8 @@ if TYPE_CHECKING:
     from pymongo.asynchronous.change_stream import AsyncDatabaseChangeStream
     from pymongo.change_stream import DatabaseChangeStream
 
-    from client_query_cache import CacheCore
     from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
+    from client_query_cache._shared_index import LocalCacheCore as CacheCore
     from tests.conftest import MongoDbUri
 
 Mode = Literal["sync", "async"]

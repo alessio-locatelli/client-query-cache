@@ -204,16 +204,14 @@ def _find_admission(
 ) -> NonNegativeFloat:
     with CacheManager(client, cache_config=_cache_config()) as manager:
         cached = manager["guard"]["documents"]
-        before = manager.cache_core.snapshot()
+        before = manager.snapshot()  # pytriage: TR5 - Capture before reads.
         started = time.perf_counter()
         read_results = [
             list(cached.find({"index": {"$gte": index}}, sort=[("index", 1)], limit=4))
             for index in range(_ADMISSION_OPERATIONS)
         ]
         elapsed = time.perf_counter() - started
-        _verify_find_admission(
-            before, manager.cache_core.snapshot(), read_results, documents
-        )
+        _verify_find_admission(before, manager.snapshot(), read_results, documents)
         return elapsed
 
 
@@ -223,7 +221,7 @@ def _verify_refresh_after_invalidation(
     documents: list[BsonDict],
     ids: list[object],
 ) -> None:
-    before_refresh = manager.cache_core.snapshot()
+    before_refresh = manager.snapshot()
     for document, document_id in zip(
         documents[:_INVALIDATION_ENTRIES], ids, strict=True
     ):
@@ -231,7 +229,7 @@ def _verify_refresh_after_invalidation(
             condition=cached.find_one({"_id": document_id}) == document,
             reason="post-invalidation read returned wrong data",
         )
-    after_refresh = manager.cache_core.snapshot()
+    after_refresh = manager.snapshot()
     _checked(
         condition=_delta(before_refresh, after_refresh, "misses")
         == _INVALIDATION_ENTRIES,
@@ -256,9 +254,8 @@ def _invalidation(
                 condition=cached.find_one({"_id": document_id}) == document,
                 reason="invalidation priming returned wrong data",
             )
-        before = manager.cache_core.snapshot()
         _checked(
-            condition=before.entry_count >= _INVALIDATION_ENTRIES,
+            condition=manager.snapshot().entry_count >= _INVALIDATION_ENTRIES,
             reason="invalidation entries were not populated",
         )
         events = [
@@ -271,12 +268,12 @@ def _invalidation(
             for document_id in ids
             for _ in range(_INVALIDATION_REPEATS)
         ]
-        stream_before = manager.cache_core.stream_cost_snapshot("guard")
+        stream_before = manager.stream_cost_snapshot("guard")
         started = time.perf_counter()
         for event in events:
-            route_change_event(manager.cache_core, "guard", event)
+            route_change_event(manager._cache, "guard", event)
         elapsed = time.perf_counter() - started
-        stream_after = manager.cache_core.stream_cost_snapshot("guard")
+        stream_after = manager.stream_cost_snapshot("guard")
         _checked(
             condition=stream_after.invalidations - stream_before.invalidations
             == len(events),

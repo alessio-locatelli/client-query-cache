@@ -16,6 +16,30 @@ Cache snapshots SHALL report `entry_count` as the number of records that occupy 
 - **WHEN** alias capacity or key size prevents alias publication
 - **THEN** inspection counts the retained value and one matching retention decline, without changing bypass or oversized counts or reclassifying the original miss
 
+### Requirement: Every bypass recording names a fixed safe reason
+
+Every ordinary bypass recording SHALL increment the existing ordinary aggregate count and exactly one count from a fixed, publicly typed reason vocabulary.
+
+#### Scenario: A caller inspects the reason vocabulary
+
+- **WHEN** a caller inspects the public bypass reason type
+- **THEN** it distinguishes session-bound reads, incompatible read profiles, unsupported options, unsafe filters, unsafe projections, unsafe pipelines, uncanonicalizable keys, missing collections, views, time-series collections, unavailable metadata, unavailable streams, and invalidated admissions
+
+#### Scenario: A missing collection produces a bypass
+
+- **WHEN** an otherwise eligible read targets a collection that does not exist
+- **THEN** its ordinary bypass recording is classified as a missing collection rather than as an unhealthy stream or incompatible read profile
+
+#### Scenario: A read has several bypass conditions
+
+- **WHEN** a read is session-bound and also has unsupported options
+- **THEN** its facade-level bypass recording has one session reason according to the documented precedence, rather than counting both conditions
+
+#### Scenario: An admission loses continuity
+
+- **WHEN** a previously eligible admission is declined because its availability generation changed while the database is currently available
+- **THEN** the existing bypass recording is classified as an invalidated admission without claiming that the stream is currently unavailable
+
 ## MODIFIED Requirements
 
 ### Requirement: Cache health is inspectable
@@ -205,3 +229,9 @@ Count-enabled unique-key admission SHALL record one blocking pair decline plus a
 **Reason**: Aliases are a storage detail of unique-key admission that applications cannot act on; "Snapshots report occupied entry slots" replaces this requirement.
 
 **Migration**: Compare `entry_count` with `max_entries` instead of adding `alias_count`.
+
+### Requirement: Bypass recording has fixed safe reasons
+
+**Reason**: Its unspecified reason counted only reasonless recordings by direct callers of the cache core, which is now private, and every internal caller names a reason; "Every bypass recording names a fixed safe reason" replaces this requirement.
+
+**Migration**: None; supported reads never recorded the unspecified reason.

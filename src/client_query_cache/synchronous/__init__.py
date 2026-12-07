@@ -6,9 +6,6 @@ from client_query_cache._core.snapshots import (
     BypassReason,
     BypassReasonCount,
     CacheSnapshot,
-    RetentionDeclineCount,
-    RetentionDeclineReason,
-    RetentionRecordKind,
 )
 from client_query_cache._core.stream_cost import StreamCostSnapshot
 from client_query_cache._core.stream_health import (
@@ -24,27 +21,19 @@ from client_query_cache._shared.diagnostics import (
     SharedOwnerSnapshot,
     SharedStreamStatus,
 )
-from client_query_cache._shared_index import LocalCacheCore as CacheCore
 
 from .collection import CachedCollection
 from .database import CachedDatabase
 from .manager import CacheManager
-from .streams import ChangeStreamCoordinator, DatabaseStreamSupervisor
 
 __all__ = [
     "BypassReason",
     "BypassReasonCount",
     "CacheConfig",
-    "CacheCore",
     "CacheManager",
     "CacheSnapshot",
     "CachedCollection",
     "CachedDatabase",
-    "ChangeStreamCoordinator",
-    "DatabaseStreamSupervisor",
-    "RetentionDeclineCount",
-    "RetentionDeclineReason",
-    "RetentionRecordKind",
     "SelectiveInvalidation",
     "SharedBypassReason",
     "SharedBypassReasonCount",

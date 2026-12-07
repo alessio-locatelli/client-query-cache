@@ -4,19 +4,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from client_query_cache import CacheClosedError, CacheConfig, CacheCore
+from client_query_cache import CacheClosedError, CacheConfig
 from client_query_cache._core.keys import NamespaceId
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
+from tests.lifecycle_helpers import is_closed
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 pytestmark = pytest.mark.unit
-
-
-def test_a_new_manager_starts_active() -> None:
-    assert (
-        CacheCore(CacheConfig(enable_telemetry=True)).snapshot().lifecycle == "active"
-    )
 
 
 def test_close_transitions_to_closed_and_releases_storage(
@@ -28,7 +24,7 @@ def test_close_transitions_to_closed_and_releases_storage(
 
     core.close()
 
-    assert core.snapshot().lifecycle == "closed"
+    assert is_closed(core)
     snapshot = core.snapshot()
     assert snapshot.used_bytes == 0
     assert snapshot.entry_count == 0
@@ -38,7 +34,7 @@ def test_close_is_idempotent() -> None:
     core = CacheCore(CacheConfig(enable_telemetry=True))
     core.close()
     core.close()
-    assert core.snapshot().lifecycle == "closed"
+    assert is_closed(core)
 
 
 @pytest.mark.parametrize(

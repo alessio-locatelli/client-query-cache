@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from client_query_cache import CacheConfig
-from client_query_cache._core.stream_cost import LagCaptureWindowConfig
 from client_query_cache._types import BsonDict, JsonDict, NonNegativeInt
 from client_query_cache.synchronous.manager import CacheManager
 from development.benchmarks.stream_cost.bootstrap import (
@@ -31,6 +30,7 @@ from development.benchmarks.stream_cost.client import (
 from development.benchmarks.stream_cost.consolidated_stream import (
     ConsolidatedStreamPairConfig,
 )
+from development.benchmarks.stream_cost.lag_capture import LagCaptureWindowConfig
 from development.benchmarks.stream_cost.oversized_result import (
     measure_oversized_result_workload,
 )
@@ -198,9 +198,8 @@ def _consolidated_evidence(
         unrelated_collection_name=config["unrelated_collection"],
         config=pair_config,
         schedule=schedule,
-        cache_config=CacheConfig(
-            lag_capture_window_config=lag_config, enable_telemetry=True
-        ),
+        cache_config=CacheConfig(enable_telemetry=True),
+        lag_capture_config=lag_config,
     )
     pair_evidence = [
         _pair_evidence(pair, config, pair_index=index)
@@ -243,7 +242,7 @@ def _oversized_evidence(
     )
     with CacheManager(client, cache_config=cache_config) as manager:
         collection = manager[config["database"]][config["collection"]]
-        before = manager.cache_core.snapshot()
+        before = manager.snapshot()
         measurement = measure_oversized_result_workload(
             lambda: list(collection.find({})),
             max_entry_bytes=config["max_entry_bytes"],
@@ -253,7 +252,7 @@ def _oversized_evidence(
                 "acceptable_savings_threshold_seconds"
             ],
         )
-        after = manager.cache_core.snapshot()
+        after = manager.snapshot()
         verify_oversized_primed(before, after, variant_name="oversized-result")
     savings = measurement.savings
     return {

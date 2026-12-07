@@ -101,7 +101,7 @@ class CachedCursor[DocumentType: Mapping[str, Any]](AsyncCursor[DocumentType]):
                 self._view._record_bypass(reason)
             return
         prepared = PreparedFindRead(family, shape.limit)
-        cache = self._view.database.manager.cache_core
+        cache = self._view._cache
         namespace = self._view._namespace()
         lookup = cache.lookup_find(
             namespace, prepared, codec_options=self._codec_options

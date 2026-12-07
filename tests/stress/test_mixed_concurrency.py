@@ -73,7 +73,7 @@ async def test_reads_spanning_invalidation_or_recovery_are_not_admitted(
                 after_document = await run.write(target, "update")
                 background_document = await run.write(background, "update")
                 await recovering.wait()
-                assert not run.manager.cache_core.is_database_available(run.database)
+                assert not run.manager._cache.is_database_available(run.database)
                 before = run.manager.snapshot()
                 for _ in range(4):
                     assert await run.read(target, shape) == after_document
@@ -85,7 +85,7 @@ async def test_reads_spanning_invalidation_or_recovery_are_not_admitted(
                 assert after.bypasses > before.bypasses
                 run.release_recovery.set()
                 await wait_until(
-                    lambda: run.manager.cache_core.is_database_available(run.database)
+                    lambda: run.manager._cache.is_database_available(run.database)
                 )
             else:
                 after_document = await run.write(target, "update")

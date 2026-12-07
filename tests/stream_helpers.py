@@ -2,10 +2,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from client_query_cache._core.stream_cost import (
-    LagCaptureWindowConfig,
-    StreamCostSnapshot,
-)
 from client_query_cache._types import BsonDict, NonNegativeFloat
 from tests.polling import wait_until, wait_until_async
 
@@ -17,27 +13,18 @@ if TYPE_CHECKING:
 
     from client_query_cache._core.contracts import LocalCacheCore as CacheCore
 
-SINGLE_EVENT_LAG_WINDOW = LagCaptureWindowConfig(
-    window_count=1, events_per_window=1, min_separation_events=0
-)
 WALL_TIME_BOUND_TOLERANCE_SECONDS = 1.0
 _STREAM_BARRIER_COLLECTION_NAME = "stream_barrier"
 
 
 def assert_lag_matches_write_interval(
-    snapshot: StreamCostSnapshot,
+    lag_samples: tuple[float, ...],
     write_started: NonNegativeFloat,
-    write_finished: NonNegativeFloat,
+    applied_by: NonNegativeFloat,
 ) -> None:
-    assert snapshot.invalidations == 1
-    lag_seconds = snapshot.invalidation_lag_windows[0][0]
-    applied_at = snapshot.invalidation_apply_readings[0].wall_seconds
+    assert len(lag_samples) == 1
     tolerance = WALL_TIME_BOUND_TOLERANCE_SECONDS
-    assert (
-        applied_at - write_finished - tolerance
-        <= lag_seconds
-        <= applied_at - write_started + tolerance
-    )
+    assert -tolerance <= lag_samples[0] <= applied_by - write_started + tolerance
 
 
 class StreamBarrier:

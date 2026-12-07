@@ -292,8 +292,8 @@ def test_readiness_snapshot_skips_residency_scan(
     local_snapshot = Mock(side_effect=AssertionError("unexpected residency scan"))
     monkeypatch.setattr(fault_worker, "local_snapshot", local_snapshot)
     manager = Mock()
-    manager.observation.hits = 0
-    manager.observation.bypasses = {}
+    manager._observation.hits = 0
+    manager._observation.bypasses = {}
     observation = fault_worker.snapshot(
         manager,
         Mock(),
@@ -619,8 +619,8 @@ def test_local_traffic_prepares_lookup_inputs_once(
     manager = MagicMock()
     manager._slots.find.return_value = (0, 1, "owner")
     manager._metadata.find.return_value = Mock(checked_epoch=2)
-    manager.keys.encode.return_value = b"shape"
-    manager.local.reader.lookup.return_value = b"payload"
+    manager._keys.encode.return_value = b"shape"
+    manager._local.reader.lookup.return_value = b"payload"
     spec = Mock(
         database=namespace.database,
         collection=namespace.collection,
@@ -632,14 +632,14 @@ def test_local_traffic_prepares_lookup_inputs_once(
                 local_read(manager, spec.database, spec.collection, key) == b"payload"
             )
     assert manager.__getitem__.call_count == 640
-    assert manager.keys.encode.call_count == 640
+    assert manager._keys.encode.call_count == 640
     manager.reset_mock()
     traffic.prepare(manager, spec)
     for _ in range(10):
         traffic.step()
     assert manager.__getitem__.call_count == 1
-    manager.keys.encode.assert_called_once()
-    assert manager.local.reader.lookup.call_count == 640
+    manager._keys.encode.assert_called_once()
+    assert manager._local.reader.lookup.call_count == 640
     assert traffic.hits == 640
     assert traffic.sweeps == 10
 
@@ -649,7 +649,7 @@ def stress_manager() -> MagicMock:
     manager = MagicMock()
     manager._slots.find.return_value = (0, 0, 0)
     manager._metadata.find.return_value = Mock(checked_epoch=0)
-    manager.local.reader.lookup.return_value = None
+    manager._local.reader.lookup.return_value = None
     return manager
 
 

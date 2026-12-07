@@ -26,6 +26,7 @@ from development.benchmarks.stream_cost.config import (
     Limitation,
     WorkloadParameters,
 )
+from development.benchmarks.stream_cost.lag_capture import InvalidationLagCapture
 from development.benchmarks.stream_cost.measurement import (
     ChangeStreamCostComparison,
     measure_controlled,
@@ -191,11 +192,11 @@ def _measure_change_stream_cost_comparison(
         client, cache_config=CacheConfig(enable_telemetry=True)
     ) as manager:
         cache_only_collection = manager[database_name][cache_collection_name]
-        before = manager.cache_core.snapshot()
+        before = manager.snapshot()
         for _ in range(variant.warmup.reads):
             for document_id in read_ids:
                 cache_only_collection.find_one({"_id": document_id})
-        after = manager.cache_core.snapshot()
+        after = manager.snapshot()
         verify_primed(before, after, variant_name=f"{variant.name}-change-stream-cost")
 
         def _cache_only_operation() -> None:
@@ -236,9 +237,12 @@ def _run_variant(
     raw_collection = database["measured"]
     dataset = seed_dataset(variant)
     insert_dataset(raw_collection, dataset)
-    with CacheManager(
-        client, cache_config=CacheConfig(enable_telemetry=True)
-    ) as manager:
+    with (
+        CacheManager(
+            client, cache_config=CacheConfig(enable_telemetry=True)
+        ) as manager,
+        InvalidationLagCapture(manager._cache) as capture,
+    ):
         cache_collection = manager[database_name]["measured"]
         outcome, measurement = measure_controlled(
             lambda: _sample_variant(
@@ -252,7 +256,7 @@ def _run_variant(
             replica_set=replica_set,
             proxy=proxy,
         )
-        logical_metrics = snapshot_logical_metrics(manager)
+        logical_metrics = snapshot_logical_metrics(manager, capture)
 
     change_stream_cost = (
         _measure_change_stream_cost_comparison(

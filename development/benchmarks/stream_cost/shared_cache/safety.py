@@ -39,7 +39,7 @@ def local_read(
     key: NonNegativeInt,
 ) -> bytes | None:
     namespace = NamespaceId(database, collection)
-    local = manager.local
+    local = manager._local
     assert local is not None
     assignment = manager._slots.find(namespace)
     metadata = manager._metadata.find(namespace)
@@ -51,7 +51,7 @@ def local_read(
         slot,
         metadata.checked_epoch,
         local_key(key),
-        manager.keys.encode(manager[database][collection]._find_one_default_shape),
+        manager._keys.encode(manager[database][collection]._find_one_default_shape),
     )
 
 

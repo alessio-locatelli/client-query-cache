@@ -4,7 +4,6 @@ from ._core.errors import (
     CacheClosedError,
     CacheConfigurationError,
     CacheError,
-    UnsupportedCacheRequestError,
 )
 from .shared import (
     SharedBypassReason,
@@ -22,14 +21,10 @@ from .synchronous import (
     BypassReason,
     BypassReasonCount,
     CacheConfig,
-    CacheCore,
     CachedCollection,
     CachedDatabase,
     CacheManager,
     CacheSnapshot,
-    RetentionDeclineCount,
-    RetentionDeclineReason,
-    RetentionRecordKind,
     SelectiveInvalidation,
     StreamCostSnapshot,
     StreamHealthSnapshot,
@@ -45,15 +40,11 @@ __all__ = [
     "CacheClosedError",
     "CacheConfig",
     "CacheConfigurationError",
-    "CacheCore",
     "CacheError",
     "CacheManager",
     "CacheSnapshot",
     "CachedCollection",
     "CachedDatabase",
-    "RetentionDeclineCount",
-    "RetentionDeclineReason",
-    "RetentionRecordKind",
     "SelectiveInvalidation",
     "SharedBypassReason",
     "SharedBypassReasonCount",
@@ -70,7 +61,6 @@ __all__ = [
     "StreamCostSnapshot",
     "StreamHealthSnapshot",
     "StreamHealthStatus",
-    "UnsupportedCacheRequestError",
 ]
 
 

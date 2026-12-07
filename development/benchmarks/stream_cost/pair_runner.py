@@ -36,6 +36,11 @@ from development.benchmarks.stream_cost.errors import (
     BenchmarkConfigurationError,
     BenchmarkSetupError,
 )
+from development.benchmarks.stream_cost.lag_capture import (
+    DEFAULT_LAG_CAPTURE_WINDOW_CONFIG,
+    InvalidationLagCapture,
+    LagCaptureWindowConfig,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -99,7 +104,7 @@ def _activate_consolidated_stream(
     for name in relevant_collection_names:
         list(manager[database][name].find({}))
     _await_condition(
-        lambda: manager.cache_core.active_stream_cost_databases() == [database],
+        lambda: manager.active_stream_cost_databases() == [database],
         timeout_seconds=_STREAM_REGISTRATION_TIMEOUT_SECONDS,
         poll_interval_seconds=_STREAM_REGISTRATION_POLL_INTERVAL_SECONDS,
         timeout_message=(
@@ -120,6 +125,7 @@ def _warm_up_server(
 
 def _execute_run(
     manager: CacheManager[BsonDict],
+    capture: InvalidationLagCapture,
     *,
     database: str,
     relevant_collection_names: Sequence[str],
@@ -161,8 +167,7 @@ def _execute_run(
         )
         _await_condition(
             lambda: (
-                manager.cache_core.stream_cost_snapshot(database).invalidations
-                >= len(schedule)
+                manager.stream_cost_snapshot(database).invalidations >= len(schedule)
             ),
             timeout_seconds=_INVALIDATION_SETTLE_TIMEOUT_SECONDS,
             poll_interval_seconds=_INVALIDATION_SETTLE_POLL_INTERVAL_SECONDS,
@@ -175,18 +180,18 @@ def _execute_run(
         if unrelated_writer is not None:
             unrelated_writer.stop()
 
-    snapshot = manager.cache_core.stream_cost_snapshot(database)
+    snapshot = capture.snapshot(database)
     unrelated_count_during_window = 0
-    if unrelated_writer is not None and snapshot.invalidation_apply_readings:
+    if unrelated_writer is not None and snapshot.apply_readings:
         unrelated_count_during_window = unrelated_writer.count_between(
-            snapshot.invalidation_apply_readings[0].monotonic_seconds,
-            snapshot.invalidation_apply_readings[-1].monotonic_seconds,
+            snapshot.apply_readings[0].monotonic_seconds,
+            snapshot.apply_readings[-1].monotonic_seconds,
         )
         verify_unrelated_write_minimum(
             unrelated_count_during_window,
             minimum_count=config.unrelated_write_minimum_count,
         )
-    total_lag_samples = sum(len(window) for window in snapshot.invalidation_lag_windows)
+    total_lag_samples = sum(len(window) for window in snapshot.lag_windows)
     required_lag_samples = minimum_sample_count(config.acceptable_lag_percentile)
     if total_lag_samples < required_lag_samples:
         message = (
@@ -195,9 +200,9 @@ def _execute_run(
             f"{config.acceptable_lag_percentile:.2%} percentile to be defined"
         )
         raise BenchmarkSetupError(message)
-    if len(snapshot.invalidation_lag_windows) < MINIMUM_BOOTSTRAP_WINDOWS:
+    if len(snapshot.lag_windows) < MINIMUM_BOOTSTRAP_WINDOWS:
         message = (
-            f"only {len(snapshot.invalidation_lag_windows)} capture window(s) were "
+            f"only {len(snapshot.lag_windows)} capture window(s) were "
             f"completed for this run, below the {MINIMUM_BOOTSTRAP_WINDOWS} required "
             "for a valid block bootstrap"
         )
@@ -206,13 +211,13 @@ def _execute_run(
         variant=variant,
         relevant_write_count=snapshot.invalidations,
         unrelated_write_count_during_window=unrelated_count_during_window,
-        raw_lag_windows=snapshot.invalidation_lag_windows,
+        raw_lag_windows=snapshot.lag_windows,
         invalidation_apply_readings=tuple(
             PairedReading(
                 wall_seconds=reading.wall_seconds,
                 monotonic_seconds=reading.monotonic_seconds,
             )
-            for reading in snapshot.invalidation_apply_readings
+            for reading in snapshot.apply_readings
         ),
     )
 
@@ -228,20 +233,23 @@ def _run_single(
     schedule: Sequence[NonNegativeFloat],
     variant: PairVariant,
     cache_config: CacheConfig | None,
+    lag_capture_config: LagCaptureWindowConfig,
 ) -> tuple[CacheManager[BsonDict], RunResult]:
     manager = reset_run_state(
         client, previous_manager, database=database, cache_config=cache_config
     )
     try:
-        run_result = _execute_run(
-            manager,
-            database=database,
-            relevant_collection_names=relevant_collection_names,
-            unrelated_collection_name=unrelated_collection_name,
-            config=config,
-            schedule=schedule,
-            variant=variant,
-        )
+        with InvalidationLagCapture(manager._cache, lag_capture_config) as capture:
+            run_result = _execute_run(
+                manager,
+                capture,
+                database=database,
+                relevant_collection_names=relevant_collection_names,
+                unrelated_collection_name=unrelated_collection_name,
+                config=config,
+                schedule=schedule,
+                variant=variant,
+            )
     except BaseException:
         manager.close()
         raise
@@ -266,6 +274,7 @@ def run_consolidated_stream_pair(
     schedule: Sequence[NonNegativeFloat],
     order: tuple[PairVariant, PairVariant],
     cache_config: CacheConfig | None = None,
+    lag_capture_config: LagCaptureWindowConfig = DEFAULT_LAG_CAPTURE_WINDOW_CONFIG,
 ) -> PairResult:
     if len(order) != 2 or set(order) != {PairVariant.CONTROL, PairVariant.LOADED}:
         message = (
@@ -318,6 +327,7 @@ def run_consolidated_stream_pair(
                 schedule=schedule,
                 variant=variant,
                 cache_config=cache_config,
+                lag_capture_config=lag_capture_config,
             )
             run_results_by_variant[variant] = run_result
             sampler.sample_now()
@@ -395,6 +405,7 @@ def run_consolidated_stream_pairs(
     config: ConsolidatedStreamPairConfig,
     schedule: Sequence[NonNegativeFloat],
     cache_config: CacheConfig | None = None,
+    lag_capture_config: LagCaptureWindowConfig = DEFAULT_LAG_CAPTURE_WINDOW_CONFIG,
 ) -> tuple[PairResult, ...]:
     orders = counterbalanced_pair_order(config.pair_count)
     return tuple(
@@ -408,6 +419,7 @@ def run_consolidated_stream_pairs(
             schedule=schedule,
             order=order,
             cache_config=cache_config,
+            lag_capture_config=lag_capture_config,
         )
         for order in orders
     )

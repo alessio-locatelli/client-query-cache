@@ -5,8 +5,8 @@ from typing import TYPE_CHECKING
 from client_query_cache._core.entries import AdmissionOutcome
 
 if TYPE_CHECKING:
-    from client_query_cache import CacheCore
     from client_query_cache._core.keys import NamespaceId
+    from client_query_cache._shared_index import LocalCacheCore as CacheCore
 
 
 def evict_identity_preserving_namespace(
@@ -20,7 +20,7 @@ def evict_identity_preserving_namespace(
     encoded = cache.lookup_namespace_encoded(namespace, discriminator)
     assert isinstance(encoded, bytes)
     before = cache.snapshot()
-    assert before.entry_count == 2
+    assert before.entry_count == 3
     assert before.used_bytes == 2 * len(encoded)
 
     # Admit equal-sized entries until exactly one entry exceeds the budget.

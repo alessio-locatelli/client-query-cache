@@ -51,7 +51,7 @@ async def filter_examples(cursors: Binding) -> Binding:
         return view.database.manager.snapshot().hits > before
 
     await wait_until_async(ready)
-    view.database.manager.cache_core.clear_namespace(view._namespace())
+    view.database.manager._cache.clear_namespace(view._namespace())
     cursors["commands"].commands.clear()
     return cursors
 
@@ -99,7 +99,7 @@ async def test_scalar_permutations_match_native_and_reuse_one_payload(
         command for command in filter_examples["commands"].commands if "find" in command
     )
     assert tuple(cold_find["filter"].items()) == tuple(filter_document.items())
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     before = core.snapshot()
     assert before.entry_count == 1
     filter_examples["commands"].commands.clear()
@@ -132,7 +132,7 @@ async def test_declined_filters_keep_ordered_identity_and_exact_hits(
     view = filter_examples["view"]
     expected = await materialize(native_filters.find(filter_document).sort("_id"))
     await materialize(view.find(filter_document).sort("_id"))
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     before = core.snapshot()
     filter_examples["commands"].commands.clear()
     assert await materialize(view.find(filter_document).sort("_id")) == expected

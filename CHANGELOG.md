@@ -13,6 +13,20 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 
 ## Unreleased
 
+### Breaking changes
+
+- `CacheCoreConfig` is renamed to `CacheConfig`; update imports and `cache_config=CacheConfig(...)` arguments.
+- `register_cache_metrics(meter, manager)` accepts only a process-local or shared manager, and its second parameter is named `manager`. Pass the manager instead of its cache core.
+- `CacheManager.cache_core`, `CacheCore`, `ChangeStreamCoordinator` and `DatabaseStreamSupervisor` are no longer public. Use the manager's `snapshot()`, `stream_cost_snapshot()`, `stream_health_snapshot()` and `active_stream_cost_databases()` for diagnostics.
+- `SharedCacheManager` no longer exposes `cache_core`, `endpoint`, `keys`, `local`, `observation` or `max_entry_bytes`. Use `snapshot()` and `owner_snapshot()` for diagnostics.
+- `UnsupportedCacheRequestError` is no longer exported. Cached reads do not raise it: a read whose key cannot be cached runs through PyMongo and records an `uncanonicalizable_key` bypass.
+- `CacheSnapshot.entry_count` now includes unique-key aliases, so it can be compared directly with `max_entries`, and `alias_count` is removed.
+- `BypassReason.UNSPECIFIED` is removed. Cached reads never recorded it; every bypass names a specific reason.
+- `CacheSnapshot.retention_declines`, `RetentionDeclineCount`, `RetentionDeclineReason` and `RetentionRecordKind` are replaced by the `key_size_declines` and `entry_capacity_declines` counters.
+- `CacheSnapshot.lifecycle`, `max_entry_bytes` and `max_key_bytes` are removed. A cached read after close raises `CacheClosedError`, but local diagnostics such as `snapshot()` still work after close. `oversized_bypasses` and the decline counters show the effect of the per-entry limits.
+- `StreamCostSnapshot` now contains only `database`, `stream_polls`, `logical_event_bytes` and `invalidations`. Use the `client_query_cache.stream.invalidation_lag` OpenTelemetry gauge for invalidation lag, and `CacheSnapshot.used_bytes` for resident bytes.
+- `reset_stream_cost_statistics()` and `CacheConfig.lag_capture_window_config` are removed. Stream-cost counters are cumulative; subtract an earlier snapshot to measure an interval. Invalidation-lag percentiles use each database's most recent 1,000 samples.
+
 ### Bug fixes
 
 - A shared view's `estimated_document_count()` no longer raises an error when the collection's codec options include an unhashable `tzinfo`. The read runs through PyMongo and records an `uncanonicalizable_key` bypass, as process-local views already did.

@@ -30,6 +30,7 @@ from development.benchmarks.stream_cost.calibration import (
     PeriodicCalibrationSampler,
 )
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
+from development.benchmarks.stream_cost.lag_capture import LagCaptureWindowConfig
 from development.benchmarks.stream_cost.measurement import scalar_latency_distribution
 from development.benchmarks.stream_cost.multiprocess_run import (
     WireCommands,
@@ -223,7 +224,6 @@ def owner_config(
         max_entry_bytes=cast("int", registration.raw["max_entry_bytes"]),
         max_await_time_ms=cast("int", registration.raw["max_await_time_ms"]),
         limits=registration.limits(),
-        lag_capture=_lag_capture(registration),
         shared_index=registration.shared_index() if path == "shared-index" else None,
     )
 
@@ -290,7 +290,10 @@ class ProcessGroup:
         )
         self._owner_config = config
         parent, child = self._context.Pipe()
-        self.owner = self._context.Process(target=owner_main, args=(config, child))
+        self.owner = self._context.Process(
+            target=owner_main,
+            args=(config, child, LagCaptureWindowConfig(*_lag_capture(registration))),
+        )
         self.owner.start()
         child.close()
         self.owner_control = parent
@@ -440,7 +443,7 @@ def _verify_ready(
             < workload.expected_entries
         ):
             raise BenchmarkSetupError("shared index did not publish the working set")
-        group.owner_request({"op": "reset"}, deadline)
+        group.owner_request({"op": "capture-lag"}, deadline)
     per_worker = 1 if cell.path == "independent" else 0
     if any(_count(sample, "streams") != per_worker for sample in ready):
         raise BenchmarkSetupError("worker stream ownership differs from its path")

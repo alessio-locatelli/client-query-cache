@@ -155,7 +155,7 @@ subsequent identity and write phases needed 128 origin reads versus 0/0/1 in
 unrestricted controls. The original-query repeat cost rose about 0.4–0.5 µs
 where namespace fallback replaced alias resolution. Capacity tuning must account
 for that lost reuse, not only the number of resident values. The
-[API contract](../../../user/reference/api.md#optional-retention-limits) owns
+[architecture guide](../../architecture.md#low-level-design) owns
 pair admission, alias reclamation and fallback semantics.
 
 ### Cost of key sizing

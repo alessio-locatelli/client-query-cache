@@ -493,8 +493,7 @@ async def checked_lifespan(app: FastAPI) -> AsyncGenerator[None]:
     repository = cast("CatalogueRepository", app.state.repository)
     snapshot = repository.manager.snapshot()
     if (
-        snapshot.lifecycle != "closed"
-        or snapshot.entry_count != 0
+        snapshot.entry_count != 0
         or snapshot.used_bytes != 0
         or repository.manager.stream_health_snapshot(DATABASE_NAME).status
         is not StreamHealthStatus.CLOSED

@@ -19,7 +19,6 @@ from annotated_types import Ge, Le
 
 from client_query_cache._core.config import CacheConfig
 from client_query_cache._core.errors import CacheClosedError, CacheConfigurationError
-from client_query_cache._core.stream_cost import DEFAULT_LAG_CAPTURE_WINDOW_CONFIG
 from client_query_cache._shared.attachment import AttachmentConfig
 from client_query_cache._shared.coordinator import (
     OwnerConfig,
@@ -229,11 +228,6 @@ class SharedCacheServer:
             max_entry_bytes=config.max_entry_bytes,
             max_await_time_ms=100,
             limits=limits,
-            lag_capture=(
-                DEFAULT_LAG_CAPTURE_WINDOW_CONFIG.window_count,
-                DEFAULT_LAG_CAPTURE_WINDOW_CONFIG.events_per_window,
-                DEFAULT_LAG_CAPTURE_WINDOW_CONFIG.min_separation_events,
-            ),
             shared_index=SharedIndexLimits(
                 slots=config.slots,
                 arena_bytes=config.arena_bytes,

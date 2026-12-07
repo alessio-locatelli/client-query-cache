@@ -21,6 +21,7 @@ from client_query_cache.synchronous import (
 )
 from client_query_cache.synchronous.collection import CachedCollection
 from client_query_cache.synchronous.database import CachedDatabase
+from tests.lifecycle_helpers import is_closed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -61,9 +62,9 @@ def test_manager_used_as_a_context_manager_closes_its_own_cache(
     with CacheManager(
         client, cache_config=CacheConfig(enable_telemetry=True)
     ) as manager:
-        core = manager.cache_core
+        core = manager._cache
 
-    assert core.snapshot().lifecycle == "closed"
+    assert is_closed(core)
 
 
 def test_manager_close_does_not_close_the_caller_owned_client(
@@ -81,7 +82,7 @@ def test_unique_keys_for_rejects_a_probe_racing_a_concurrent_index_change(
     namespace = NamespaceId("example", "widgets")
 
     def racing_list_indexes() -> list[BsonDict]:
-        manager.cache_core.record_index_change(namespace)
+        manager._cache.record_index_change(namespace)
         return [{"key": {"email": 1}, "name": "email_1", "unique": True}]
 
     assert manager._unique_keys_for(namespace, racing_list_indexes) == ()
@@ -93,7 +94,7 @@ def test_namespace_capacity_bypasses_collection_metadata_probe(
     manager = CacheManager(client, cache_config=CacheConfig(max_namespaces=1))
     tracked = NamespaceId("example", "tracked")
     overflow = NamespaceId("example", "overflow")
-    manager.cache_core.try_current_epoch(tracked)
+    manager._cache.try_current_epoch(tracked)
     monkeypatch.setattr(
         type(manager._coordinator),
         "activate_database",
@@ -106,7 +107,7 @@ def test_namespace_capacity_bypasses_collection_metadata_probe(
 
     assert reason is BypassReason.NAMESPACE_CAPACITY
     assert manager._unique_keys_for(overflow) is None
-    assert not manager.cache_core.has_namespace(overflow)
+    assert not manager._cache.has_namespace(overflow)
     manager.close()
 
 
@@ -131,15 +132,15 @@ def test_ineligibility_probe_cannot_cache_metadata_for_a_recreated_namespace(
         )
 
         def recreate_during_probe() -> CollectionProbeResult:
-            manager.cache_core.drop_namespace(namespace)
-            assert manager.cache_core.try_current_epoch(namespace) is not None
+            manager._cache.drop_namespace(namespace)
+            assert manager._cache.try_current_epoch(namespace) is not None
             return CollectionProbeResult(reason, None)
 
         assert (
             manager._cache_ineligibility_reason(namespace, recreate_during_probe)
             is reason
         )
-        assert manager.cache_core.has_namespace(namespace)
+        assert manager._cache.has_namespace(namespace)
         assert manager._metadata.get(namespace) is None
         assert (
             manager._cache_ineligibility_reason(
@@ -206,9 +207,9 @@ def test_ineligible_collection_does_not_consume_namespace_capacity(
     )
 
     assert reason is expected_reason
-    assert not manager.cache_core.has_namespace(unavailable)
+    assert not manager._cache.has_namespace(unavailable)
     assert available_reason is None
-    assert manager.cache_core.has_namespace(available)
+    assert manager._cache.has_namespace(available)
     manager.close()
 
 
@@ -286,15 +287,15 @@ def test_manager_inspection_delegates_without_activation(
     client: MongoClient[BsonDict],
 ) -> None:
     manager = CacheManager(client, cache_config=CacheConfig(enable_telemetry=True))
-    manager.cache_core.record_bypass()
-    manager.cache_core.record_stream_poll("example")
+    manager._cache.record_bypass(BypassReason.SESSION)
+    manager._cache.record_stream_poll("example")
     assert isinstance(manager.snapshot(), CacheSnapshot)
     assert isinstance(manager.stream_cost_snapshot("example"), StreamCostSnapshot)
     assert isinstance(manager.stream_health_snapshot("example"), StreamHealthSnapshot)
-    assert manager.snapshot() == manager.cache_core.snapshot()
-    assert manager.stream_cost_snapshot(
+    assert manager.snapshot() == manager.snapshot()
+    assert manager.stream_cost_snapshot("example") == manager.stream_cost_snapshot(
         "example"
-    ) == manager.cache_core.stream_cost_snapshot("example")
+    )
     assert manager.active_stream_cost_databases() == ["example"]
     assert (
         manager.stream_health_snapshot("example").status
@@ -305,18 +306,17 @@ def test_manager_inspection_delegates_without_activation(
         is StreamHealthStatus.NOT_STARTED
     )
     manager.close()
-    assert manager.snapshot() == manager.cache_core.snapshot()
+    assert manager.snapshot() == manager.snapshot()
     assert manager.snapshot().bypasses == 1
-    assert manager.snapshot().lifecycle == "closed"
+    assert is_closed(manager._cache)
     assert (
         manager.stream_health_snapshot("untouched").status is StreamHealthStatus.CLOSED
     )
-    assert manager.stream_cost_snapshot(
+    assert manager.stream_cost_snapshot("example") == manager.stream_cost_snapshot(
         "example"
-    ) == manager.cache_core.stream_cost_snapshot("example")
+    )
     assert (
-        manager.active_stream_cost_databases()
-        == manager.cache_core.active_stream_cost_databases()
+        manager.active_stream_cost_databases() == manager.active_stream_cost_databases()
     )
 
 

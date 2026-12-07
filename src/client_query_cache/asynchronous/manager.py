@@ -80,10 +80,6 @@ class CacheManager[DocumentType: Mapping[str, Any]]:
         return self._client
 
     @property
-    def cache_core(self) -> CacheCore:
-        return self._cache
-
-    @property
     def enable_telemetry(self) -> bool:
         return self._cache.enable_telemetry
 

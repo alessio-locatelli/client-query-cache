@@ -120,7 +120,6 @@ def _config(socket_directory: Path, **changes: object) -> OwnerConfig:
         max_entry_bytes=64 * 1024,
         max_await_time_ms=100,
         limits=LIMITS,
-        lag_capture=(1, 1, 0),
         enable_telemetry=True,
     )
     return replace(config, **changes)  # type: ignore[arg-type]

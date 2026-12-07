@@ -36,7 +36,7 @@ async def measure(model: str) -> list[dict[str, object]]:
         with MongoClient(connect=False) as client:
             with client_query_cache.CacheManager(client) as manager:
                 checkpoints.append(checkpoint("constructed"))
-                checkpoints[-1]["implementation"] = implementation(manager.cache_core)
+                checkpoints[-1]["implementation"] = implementation(manager._cache)  # noqa: SLF001 - Record the core the manager loaded.
             checkpoints.append(checkpoint("closed"))
     else:
         from client_query_cache.asynchronous import CacheManager  # noqa: PLC0415 - Resolve the requested API after the shared import boundary.
@@ -44,9 +44,7 @@ async def measure(model: str) -> list[dict[str, object]]:
         async with AsyncMongoClient(connect=False) as async_client:
             async with CacheManager(async_client) as async_manager:
                 checkpoints.append(checkpoint("constructed"))
-                checkpoints[-1]["implementation"] = implementation(
-                    async_manager.cache_core
-                )
+                checkpoints[-1]["implementation"] = implementation(async_manager._cache)  # noqa: SLF001 - Record the core the manager loaded.
             checkpoints.append(checkpoint("closed"))
     assert all(
         Path(checkpoints[-2]["implementation"][field]).is_relative_to(sys.prefix)

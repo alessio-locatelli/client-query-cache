@@ -59,7 +59,7 @@ def test_the_oversized_result_workload_measures_both_costs_from_one_run(
     collection = database[persistent_collection_name]
     collection.raw.insert_many(_oversized_documents())
 
-    before = small_max_entry_cache_manager.cache_core.snapshot()
+    before = small_max_entry_cache_manager.snapshot()
     measurement = measure_oversized_result_workload(
         lambda: list(collection.find({})),
         max_entry_bytes=_MAX_ENTRY_BYTES,
@@ -67,7 +67,7 @@ def test_the_oversized_result_workload_measures_both_costs_from_one_run(
         repetitions=MINIMUM_ENCODER_REPETITIONS,
         acceptable_savings_threshold_seconds=0.0,
     )
-    after = small_max_entry_cache_manager.cache_core.snapshot()
+    after = small_max_entry_cache_manager.snapshot()
 
     verify_oversized_primed(before, after, variant_name="oversized-result")
     assert measurement.end_to_end_cost_seconds >= 0

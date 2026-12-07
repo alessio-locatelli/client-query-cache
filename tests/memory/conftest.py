@@ -3,7 +3,8 @@ from typing import TYPE_CHECKING, NewType
 import pytest
 from faker import Faker
 
-from client_query_cache import CacheConfig, CacheCore
+from client_query_cache import CacheConfig
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

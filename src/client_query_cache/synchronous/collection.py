@@ -89,6 +89,7 @@ type _CollationIn = Collation | Mapping[str, Any]
 
 class CachedCollection[DocumentType: Mapping[str, Any]]:
     __slots__ = (
+        "_cache",
         "_codec_identity",
         "_collection",
         "_count_limit_enabled",
@@ -106,7 +107,8 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
         collection: Collection[DocumentType],
     ) -> None:
         self._database = database
-        self._count_limit_enabled = database.manager.cache_core.max_entries is not None
+        self._cache = database.manager._cache  # noqa: SLF001 - Manager owns the cache core.
+        self._count_limit_enabled = self._cache.max_entries is not None
         self._collection = collection
         self._namespace_id = NamespaceId(database.name, collection.name)
         self._selective_policy = collection_policy(
@@ -214,7 +216,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
                 collation=collation,
             )
         namespace = self._namespace()
-        cache = self._database.manager.cache_core
+        cache = self._cache
         known_keys = self._database.manager._unique_keys_for(namespace)  # noqa: SLF001 - Manager owns namespace index metadata.
         unique_key_match = (
             match_unique_key(filter_query, known_keys, effective_collation)
@@ -322,7 +324,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
                 **kwargs,
             )
         namespace = self._namespace()
-        cache = self.database.manager.cache_core
+        cache = self._cache
         lookup = cache.lookup_namespace(
             namespace, discriminator, codec_options=codec_options
         )
@@ -382,7 +384,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
                 self._record_bypass(reason)
             return self._collection.count_documents(filter, session=session, **kwargs)
         namespace = self._namespace()
-        cache = self._database.manager.cache_core
+        cache = self._cache
         lookup_result = cache.lookup_namespace(
             namespace, discriminator, codec_options=codec_options
         )
@@ -434,7 +436,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
             return self._collection.estimated_document_count(**kwargs)
         namespace = self._namespace()
         discriminator = ("estimated_document_count",)
-        cache = self._database.manager.cache_core
+        cache = self._cache
         codec_options = self._collection.codec_options
         lookup_result = cache.lookup_namespace(
             namespace, discriminator, codec_options=codec_options
@@ -488,7 +490,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
                 **native_options,
             )
         namespace = self._namespace()
-        cache = self._database.manager.cache_core
+        cache = self._cache
         lookup_result = cache.lookup_namespace(
             namespace, discriminator, codec_options=codec_options
         )
@@ -522,7 +524,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
         collation: _CollationIn | None,
     ) -> DocumentType | None:
         namespace = self._namespace()
-        cache = self._database.manager.cache_core
+        cache = self._cache
         codec_options = self._collection.codec_options
         cache_identity = normalize_identity_for_cache_key(
             identity, codec_options, self._database.manager.client.codec_options
@@ -575,7 +577,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
         collation: _CollationIn | None,
     ) -> DocumentType | None:
         namespace = self._namespace()
-        cache = self._database.manager.cache_core
+        cache = self._cache
         codec_options = self._collection.codec_options
         alias = canonical_alias_key(
             key_definition.fields, key_values, key_definition.collation
@@ -651,7 +653,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
         previous_identity: object | None = None,
     ) -> DocumentType | None:
         namespace = self._namespace()
-        cache = self._database.manager.cache_core
+        cache = self._cache
         codec_options = self._collection.codec_options
         capture = cache.capture_namespace_generation(namespace)
         server_projection, exclude_id = ensure_id_present_for_resolution(projection)
@@ -714,7 +716,7 @@ class CachedCollection[DocumentType: Mapping[str, Any]]:
         )
 
     def _record_bypass(self, reason: BypassReason) -> None:
-        self._database.manager.cache_core.record_bypass(reason)
+        self._cache.record_bypass(reason)
 
     def _forced_collection_handle(self) -> Collection[DocumentType]:
         if self._forced_collection is None:

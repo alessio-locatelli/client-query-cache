@@ -53,6 +53,7 @@ from development.benchmarks.stream_cost.client import (
     WireCompressor,
 )
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
+from development.benchmarks.stream_cost.lag_capture import InvalidationLagCapture
 from development.benchmarks.stream_cost.proxy import (
     DirectPathByteProxy,
     DirectPathProxyConfig,
@@ -257,7 +258,8 @@ async def run_window(
             collection = manager[database_name]["measured"]
             await _invoke(collection.find_one, {"_id": 0})
             await asyncio.sleep(configuration["warmup_seconds"])
-            before = manager.cache_core.stream_cost_snapshot(database_name)
+            before = manager.stream_cost_snapshot(database_name)
+            capture = resources.enter_context(InvalidationLagCapture(manager._cache))
             boundary = (
                 await _idle_start(replica, proxy, listener, candidate)
                 if workload == "idle"
@@ -300,9 +302,7 @@ async def run_window(
                     issue_offsets.append(actual)
                 await _wait_for(
                     lambda: (
-                        manager.cache_core.stream_cost_snapshot(
-                            database_name
-                        ).invalidations
+                        manager.stream_cost_snapshot(database_name).invalidations
                         - before.invalidations
                         == len(issue_offsets)
                     ),
@@ -319,7 +319,7 @@ async def run_window(
                 )
             end = time.monotonic()
             deltas = _capture_deltas(replica, proxy, boundary, start, end)
-            after = manager.cache_core.stream_cost_snapshot(database_name)
+            after = manager.stream_cost_snapshot(database_name)
             commands = tuple(
                 command
                 for command in listener.snapshot()[first_index:]
@@ -329,7 +329,7 @@ async def run_window(
                     or command.completed_seconds >= start
                 )
             )
-            healthy = manager.cache_core.is_database_available(database_name)
+            healthy = manager._cache.is_database_available(database_name)
             if not healthy or any(command.failed for command in commands):
                 raise BenchmarkSetupError(
                     "stream health or command failure during measured window"
@@ -337,9 +337,7 @@ async def run_window(
             lag = tuple(
                 reading.monotonic_seconds - start - issued
                 for reading, issued in zip(
-                    after.invalidation_apply_readings[
-                        len(before.invalidation_apply_readings) :
-                    ],
+                    capture.snapshot(database_name).apply_readings,
                     issue_offsets,
                     strict=True,
                 )

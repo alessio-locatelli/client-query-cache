@@ -120,7 +120,7 @@ async def cursors(
             return view.database.manager.snapshot().hits > before
 
         await wait_until_async(warm)
-        view.database.manager.cache_core.clear_namespace(view._namespace())
+        view.database.manager._cache.clear_namespace(view._namespace())
         commands.commands.clear()
         yield {"view": view, "commands": commands, "documents": documents}
         dropped = view.raw.database.client.drop_database(cached_database_name)

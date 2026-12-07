@@ -73,9 +73,7 @@ def test_controlled_run_closes_resources_on_failure(
 
 def test_controlled_run_fails_if_stream_delivery_does_not_settle() -> None:
     manager = MagicMock()
-    manager.cache_core.stream_cost_snapshot.return_value = SimpleNamespace(
-        invalidations=0
-    )
+    manager.stream_cost_snapshot.return_value = SimpleNamespace(invalidations=0)
     outcome = SimpleNamespace(writes_issued=1)
     with (
         patch(

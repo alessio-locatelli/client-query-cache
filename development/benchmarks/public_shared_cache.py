@@ -349,7 +349,7 @@ def _checkpoint(
 
 def _implementation(manager: object) -> dict[str, str]:
     core = (
-        manager.cache_core
+        manager._cache
         if isinstance(manager, (CacheManager, AsyncCacheManager))
         else manager
     )
@@ -494,7 +494,7 @@ def _endpoint_snapshot(window: Window, manager: object) -> dict[str, NonNegative
         and window.diagnostics
         and isinstance(manager, (SharedCacheManager, AsyncSharedCacheManager))
     ):
-        return asdict(manager.endpoint.counters)
+        return asdict(manager._endpoint.counters)
     return {}
 
 
@@ -597,11 +597,7 @@ def _counts(
 ) -> ReadCounts | None:
     if not manager.enable_telemetry:
         return None
-    snapshot = (
-        manager.snapshot()
-        if isinstance(manager, (SharedCacheManager, AsyncSharedCacheManager))
-        else manager.cache_core.snapshot()
-    )
+    snapshot = manager.snapshot()
     return ReadCounts(snapshot.hits, snapshot.misses, snapshot.bypasses)
 
 
@@ -769,7 +765,7 @@ def _measure_sync(window: Window) -> Observation:
             _validate_checkpoint(window, checkpoints[-1])
         implementation = _implementation(observed_manager) if window.validate else {}
         requests_before = (
-            manager.endpoint.counters.requests
+            manager._endpoint.counters.requests
             if window.path == "shared" and window.enable_telemetry
             else 0
         )
@@ -863,7 +859,7 @@ def _measure_sync(window: Window) -> Observation:
                     window, manager if window.path == "shared" else None
                 ).items()
             },
-            owner_requests=manager.endpoint.counters.requests - requests_before
+            owner_requests=manager._endpoint.counters.requests - requests_before
             if window.path == "shared" and window.enable_telemetry
             else 0,
             origin_commands=origin,
@@ -1021,7 +1017,7 @@ async def _measure_async(
             _validate_checkpoint(window, checkpoints[-1])
         implementation = _implementation(observed_manager) if window.validate else {}
         requests_before = (
-            manager.endpoint.counters.requests
+            manager._endpoint.counters.requests
             if window.path == "shared" and window.enable_telemetry
             else 0
         )
@@ -1115,7 +1111,7 @@ async def _measure_async(
                     window, manager if window.path == "shared" else None
                 ).items()
             },
-            owner_requests=manager.endpoint.counters.requests - requests_before
+            owner_requests=manager._endpoint.counters.requests - requests_before
             if window.path == "shared" and window.enable_telemetry
             else 0,
             origin_commands=origin,

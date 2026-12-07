@@ -19,8 +19,8 @@ from tests.call_counting import count_current_thread_calls
 if TYPE_CHECKING:
     from faker import Faker
 
-    from client_query_cache import CacheCore
     from client_query_cache._core.keys import NamespaceId
+    from client_query_cache._shared_index import LocalCacheCore as CacheCore
 
 pytestmark = pytest.mark.unit
 

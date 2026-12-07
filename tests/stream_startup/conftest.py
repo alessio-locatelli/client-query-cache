@@ -7,8 +7,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from client_query_cache import CacheConfig, CacheCore, CacheManager
+from client_query_cache import CacheConfig, CacheManager
 from client_query_cache._core.errors import StreamLifecycleError
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
 from client_query_cache.asynchronous.streams import (
     ChangeStreamCoordinator as AsyncCoordinator,
@@ -51,7 +52,7 @@ async def startup(
             else CacheManager(client, cache_config=CacheConfig(enable_telemetry=True))
         )
         coordinator = owner._coordinator
-        cache = owner.cache_core
+        cache = owner._cache
     else:
         coordinator = (
             AsyncCoordinator(client, cache)

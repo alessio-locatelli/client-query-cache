@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from client_query_cache._core.stream_cost import InvalidationApplyReading
 from client_query_cache._types import (
     BsonDict,
     NonNegativeFloat,
@@ -31,6 +30,7 @@ from development.benchmarks.stream_cost.compression_matrix_runner import (
 )
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
 from development.benchmarks.stream_cost.generators import SMALL_DOCUMENT_PROFILE
+from development.benchmarks.stream_cost.lag_capture import InvalidationApplyReading
 from development.benchmarks.stream_cost.workload import OperationCounts, WorkloadKind
 
 if TYPE_CHECKING:
@@ -179,26 +179,8 @@ class _FakeSnapshot:
     misses: NonNegativeInt
 
 
-class _FakeCacheCore:
-    __slots__ = ("_active_databases", "_snapshot_calls")
-
-    def __init__(self, active_databases: list[str]) -> None:
-        self._active_databases = active_databases
-        self._snapshot_calls = 0
-
-    def snapshot(self) -> _FakeSnapshot:
-        self._snapshot_calls += 1
-        return _FakeSnapshot(hits=self._snapshot_calls, misses=self._snapshot_calls)
-
-    def active_stream_cost_databases(self) -> list[str]:
-        return self._active_databases
-
-
 class _ZeroSnapshotCacheManager:
-    __slots__ = ("cache_core",)
-
-    def __init__(self) -> None:
-        self.cache_core = self
+    __slots__ = ()
 
     # Implements the manager API with a fixed snapshot and no instance state.
     def snapshot(self) -> _FakeSnapshot:  # noqa: PLR6301
@@ -241,10 +223,19 @@ class _FakeCachedDatabase:
 
 
 class _FakeCacheManager:
-    __slots__ = ("cache_core",)
+    __slots__ = ("_active_databases", "_cache", "_snapshot_calls")
 
     def __init__(self, active_databases: list[str]) -> None:
-        self.cache_core = _FakeCacheCore(active_databases)
+        self._active_databases = active_databases
+        self._snapshot_calls = 0
+        self._cache = object()
+
+    def snapshot(self) -> _FakeSnapshot:
+        self._snapshot_calls += 1
+        return _FakeSnapshot(hits=self._snapshot_calls, misses=self._snapshot_calls)
+
+    def active_stream_cost_databases(self) -> list[str]:
+        return self._active_databases
 
     def __enter__(self) -> Self:
         return self

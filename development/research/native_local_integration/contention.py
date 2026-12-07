@@ -10,6 +10,7 @@ import statistics
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from operator import itemgetter
 from pathlib import Path
@@ -22,7 +23,6 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from client_query_cache import CacheConfig, CacheManager
-from client_query_cache._core.stream_cost import LagCaptureWindowConfig  # noqa: PLC2701 - Capture every measured invalidation's actual application timestamp.
 from client_query_cache._types import (  # noqa: PLC2701 - Use the library constraint aliases in acquisition records.
     BsonDict,
     NonNegativeFloat,
@@ -33,6 +33,10 @@ from development.benchmarks.public_shared_cache import (
     ReadCommands,
     _implementation,  # noqa: PLC2701 - Reuse the existing provenance collector.
     _seed,  # noqa: PLC2701 - Reuse the registered workload builder.
+)
+from development.benchmarks.stream_cost.lag_capture import (
+    InvalidationLagCapture,
+    LagCaptureWindowConfig,
 )
 from development.benchmarks.stream_cost.multiprocess_run import command_delta
 from development.benchmarks.stream_cost.topology import (
@@ -81,17 +85,14 @@ def _thread_worker(
     with (
         MongoClient[BsonDict](uri, event_listeners=[commands]) as client,
         CacheManager(
-            client,
-            cache_config=CacheConfig(
-                lag_capture_window_config=LagCaptureWindowConfig(4096, 1, 0),
-                enable_telemetry=True,
-            ),
+            client, cache_config=CacheConfig(enable_telemetry=True)
         ) as manager,
         ThreadPoolExecutor(max_workers=threads) as pool,
+        ExitStack() as captures,
     ):
         provenance = _implementation(manager)
         verify_core(expected, provenance, Path(sys.prefix))
-        assert manager._coordinator._cache is manager.cache_core  # noqa: SLF001 - Prove that the stream and all readers use this same core.
+        assert manager._coordinator._cache is manager._cache  # noqa: SLF001 - Prove that the stream and all readers use this same core.
         view = manager.get_cached_collection(
             client.public_shared_cache.items.with_options(
                 read_concern=ReadConcern("majority")
@@ -113,7 +114,9 @@ def _thread_worker(
             if time.monotonic() >= deadline:
                 raise TimeoutError("contention catalogue did not become fully resident")
         assert after.entry_count == _KEYS
-        manager.cache_core.reset_stream_cost_statistics()
+        capture = captures.enter_context(
+            InvalidationLagCapture(manager._cache, LagCaptureWindowConfig(4096, 1, 0))  # noqa: SLF001 - Capture every measured invalidation's application timestamp.
+        )
         gate = Barrier(threads + 1)
 
         def read(share: NonNegativeInt) -> ReaderObservation:
@@ -146,7 +149,7 @@ def _thread_worker(
                 }
             return ReaderObservation(
                 id(manager),
-                id(manager.cache_core),
+                id(manager._cache),  # noqa: SLF001 - Prove that every reader uses the manager core.
                 id(client),
                 latencies,
                 intervals,
@@ -177,7 +180,7 @@ def _thread_worker(
         assert len(writes) == _WRITES
         drain_deadline = read_ended + 30
         while True:
-            stream = manager.stream_cost_snapshot("public_shared_cache")
+            stream = capture.snapshot("public_shared_cache")
             if stream.invalidations == _WRITES:
                 break
             if time.monotonic() >= drain_deadline:
@@ -185,8 +188,8 @@ def _thread_worker(
             time.sleep(0.01)
         drain_ended = time.monotonic()
         drain_cpu = time.process_time() - cpu_ended
-        readings = [asdict(reading) for reading in stream.invalidation_apply_readings]
-        assert len(readings) == len(stream.invalidation_lag_windows) == _WRITES
+        readings = [asdict(reading) for reading in stream.apply_readings]
+        assert len(readings) == len(stream.lag_windows) == _WRITES
         starts = [observation.started for observation in observations]
         ends = [observation.ended for observation in observations]
         interval_start, interval_end = min(starts), max(ends)
@@ -207,7 +210,7 @@ def _thread_worker(
         assert overlap > 0
         assert all(
             (observation.manager, observation.core, observation.client)
-            == (id(manager), id(manager.cache_core), id(client))
+            == (id(manager), id(manager._cache), id(client))  # noqa: SLF001 - Prove that every reader uses the manager core.
             for observation in observations
         )
         counts = {

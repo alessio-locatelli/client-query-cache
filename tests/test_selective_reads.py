@@ -16,7 +16,7 @@ from pymongo.asynchronous.cursor import AsyncCursor
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import ConnectionFailure, OperationFailure
 
-from client_query_cache import CacheConfig, CacheCore, SelectiveInvalidation
+from client_query_cache import CacheConfig, SelectiveInvalidation
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.selective_invalidation import partition_scalar
 from client_query_cache._core.stream_events import route_change_event
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
     from client_query_cache._core.contracts import LocalCacheCore, NamespaceCaptureView
     from client_query_cache._core.keys import NamespaceId
+    from client_query_cache._shared_index import LocalCacheCore as CacheCore
     from tests.conftest import CollectionName, DatabaseName, MongoDbUri
     from tests.stream_helpers import StreamBarrier
 
@@ -131,7 +132,7 @@ def dormant_async_cursor(
         await view.find({"_id": "warm"}).to_list()
         namespace = view._namespace()
         reservations = tuple(
-            manager.cache_core.capture_namespace_generation(
+            manager._cache.capture_namespace_generation(
                 namespace, partition=partition_scalar(index)
             )
             for index in range(100, 1123)
@@ -139,7 +140,7 @@ def dormant_async_cursor(
         cursor = view.find({"author_id": 42})
         assert len(await cursor.to_list(length=1)) == 1
         return {
-            "core": manager.cache_core,
+            "core": manager._cache,
             "namespace": namespace,
             "cursor": cursor,
             "reservations": reservations,
@@ -223,7 +224,7 @@ async def uniquely_indexed_view(
 @pytest.fixture
 def reserved_capacity(selective_reads: SelectiveReads) -> Iterator[None]:
     view = selective_reads["view"]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     reservations = [
         core.capture_namespace_generation(
             view._namespace(), partition=partition_scalar(index)
@@ -766,7 +767,7 @@ async def test_partial_cursor_release_reclaims_last_selective_slot(
     disposal: str,
 ) -> None:
     view = selective_reads["view"]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     namespace = view._namespace()
     before = core.snapshot().entry_count
     cursor = view.find({"author_id": 42}).sort("_id")
@@ -800,7 +801,7 @@ async def test_cancelled_selective_cursor_releases_its_reservation(
     paused_cursor_start: PausedRead,
 ) -> None:
     view = selective_reads["view"]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     before = core.snapshot().entry_count  # pytriage: TR11 (before cancellation)
     cursor = view.find({"author_id": 42})
     assert isinstance(cursor, AsyncCursor)
@@ -888,7 +889,7 @@ async def test_real_lifecycle_events_reject_selective_admission(
     transition: str,
 ) -> None:
     view = selective_reads["view"]
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     namespace = view._namespace()
     query = {"author_id": 42}
     await resolved(view.count_documents(query))
@@ -933,7 +934,7 @@ async def test_selective_guards_follow_established_stream_recovery(
     manager = view.database.manager
     query = {"author_id": 42}
     await resolved(view.count_documents(query))
-    capture = manager.cache_core.capture_namespace_generation(
+    capture = manager._cache.capture_namespace_generation(
         view._namespace(), partition=partition_scalar(42)
     )
     interrupted_stream["arm"]()
@@ -942,7 +943,7 @@ async def test_selective_guards_follow_established_stream_recovery(
     await wait_until_async(
         lambda: (
             len(interrupted_stream["pipelines"]) == expected_watches
-            and manager.cache_core.is_database_available(view.database.name)
+            and manager._cache.is_database_available(view.database.name)
         )
     )
     await drain(view, stream_barrier)
@@ -951,7 +952,7 @@ async def test_selective_guards_follow_established_stream_recovery(
         for pipeline in interrupted_stream["pipelines"]
     )
     assert (
-        manager.cache_core.admit_namespace(capture, "late", 1)
+        manager._cache.admit_namespace(capture, "late", 1)
         is AdmissionOutcome.DECLINED_UNAVAILABLE
     )
     before = manager.snapshot().hits
@@ -1092,7 +1093,7 @@ async def test_count_error_releases_selective_reservation(
     view = selective_reads["view"]
     with pytest.raises(TypeError, match="collation"):
         await resolved(view.count_documents({"author_id": 42}, collation=17))
-    core = view.database.manager.cache_core
+    core = view.database.manager._cache
     capture = core.capture_namespace_generation(
         view._namespace(), partition=partition_scalar(10000)
     )

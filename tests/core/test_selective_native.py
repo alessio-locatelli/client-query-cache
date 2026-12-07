@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 import pytest
 
-from client_query_cache import CacheConfig, CacheCore, SelectiveInvalidation
+from client_query_cache import CacheConfig, SelectiveInvalidation
 from client_query_cache._core.canonical import canonicalize
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.find_reads import PreparedFindRead
@@ -32,6 +32,7 @@ from client_query_cache._core.selective_invalidation import (
     normalize_invalidation,
     partition_scalar,
 )
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import NonNegativeInt, PositiveInt
 
 pytestmark = pytest.mark.unit

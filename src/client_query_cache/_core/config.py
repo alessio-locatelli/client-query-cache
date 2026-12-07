@@ -3,10 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from client_query_cache._core.errors import CacheConfigurationError
-from client_query_cache._core.stream_cost import (
-    DEFAULT_LAG_CAPTURE_WINDOW_CONFIG,
-    LagCaptureWindowConfig,
-)
 from client_query_cache._types import PositiveInt
 
 DEFAULT_BUDGET_BYTES = 64 * 1024 * 1024
@@ -18,9 +14,6 @@ DEFAULT_MAX_NAMESPACES = 1024
 class CacheConfig:
     budget_bytes: PositiveInt = DEFAULT_BUDGET_BYTES
     max_entry_bytes: PositiveInt = DEFAULT_MAX_ENTRY_BYTES
-    lag_capture_window_config: LagCaptureWindowConfig = (
-        DEFAULT_LAG_CAPTURE_WINDOW_CONFIG
-    )
     max_namespaces: PositiveInt = DEFAULT_MAX_NAMESPACES
     max_entries: PositiveInt | None = None
     max_key_bytes: PositiveInt | None = None

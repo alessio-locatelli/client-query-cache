@@ -92,9 +92,9 @@ def test_scalar_latency_distribution_computes_percentiles() -> None:
 
 def test_read_latency_labels_an_uncached_bypass() -> None:
     snapshot = SimpleNamespace(hits=0, misses=0)
-    cache_core = Mock(snapshot=Mock(side_effect=[snapshot, snapshot]))
+    manager = Mock(snapshot=Mock(side_effect=[snapshot, snapshot]))
     cache_collection = Mock(
-        database=Mock(manager=Mock(cache_core=cache_core)),
+        database=Mock(manager=manager),
         find_one=Mock(return_value={"_id": 1}),
     )
     raw_collection = Mock(find_one=Mock(return_value={"_id": 1}))

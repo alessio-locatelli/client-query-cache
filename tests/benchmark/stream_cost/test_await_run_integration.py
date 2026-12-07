@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from client_query_cache import CacheCore
+from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from development.benchmarks.stream_cost.await_configuration import (
     load_await_configuration,
 )
