@@ -16,10 +16,7 @@ from client_query_cache import BypassReason, CacheConfig, CacheManager
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.errors import CacheConfigurationError
 from client_query_cache._core.keys import NamespaceId, canonical_alias_key
-from client_query_cache._shared.adapters import (
-    AsyncSharedCacheManager,
-    SharedCacheManager,
-)
+from client_query_cache._server import SharedCacheConnection
 from client_query_cache._shared.attachment import (
     AsyncEndpoint,
     AttachmentConfig,
@@ -28,7 +25,11 @@ from client_query_cache._shared.attachment import (
 from client_query_cache._shared.diagnostics import SharedBypassReason
 from client_query_cache._types import BsonDict, Probability
 from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
+from client_query_cache.asynchronous._shared import (
+    SharedCacheManager as AsyncSharedCacheManager,
+)
 from client_query_cache.otel import register_cache_metrics
+from client_query_cache.synchronous._shared import SharedCacheManager
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -391,20 +392,19 @@ async def shared_manager(
         rpc_deadline_seconds=0.05,
         frame_limit=65_537,
     )
+    connection = SharedCacheConnection(config)
     if request.param == "sync":
-        with MongoClient[BsonDict](connect=False) as client:
-            manager = SharedCacheManager(
-                client, SyncEndpoint(config, require_owner=False)
-            )
+        with (
+            MongoClient[BsonDict](connect=False) as client,
+            SharedCacheManager(client, connection) as manager,
+        ):
             yield manager
-            manager.close()
     else:
-        async with AsyncMongoClient[BsonDict](connect=False) as async_client:
-            async_manager = AsyncSharedCacheManager(
-                async_client, await AsyncEndpoint.attach(config, require_owner=False)
-            )
+        async with (
+            AsyncMongoClient[BsonDict](connect=False) as async_client,
+            AsyncSharedCacheManager(async_client, connection) as async_manager,
+        ):
             yield async_manager
-            await async_manager.close()
 
 
 def test_shared_managers_export_worker_counters_without_contacting_the_owner(
@@ -487,18 +487,13 @@ async def disabled_source(
         monkeypatch.setattr(SyncEndpoint, "request", forbidden_request)
         monkeypatch.setattr(AsyncEndpoint, "request", forbidden_request)
         if request.param == "shared-sync":
-            manager = SharedCacheManager(
-                client, SyncEndpoint(attachment, require_owner=False)
+            yield stack.enter_context(
+                SharedCacheManager(client, SharedCacheConnection(attachment))
             )
-            stack.callback(manager.close)
-            yield manager
         else:
-            async_manager = AsyncSharedCacheManager(
-                async_client,
-                await AsyncEndpoint.attach(attachment, require_owner=False),
+            yield await stack.enter_async_context(
+                AsyncSharedCacheManager(async_client, SharedCacheConnection(attachment))
             )
-            stack.push_async_callback(async_manager.close)
-            yield async_manager
 
 
 def test_disabled_registration_creates_no_instruments(disabled_source: Source) -> None:

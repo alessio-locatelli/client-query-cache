@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack
 from dataclasses import replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -31,8 +31,6 @@ from client_query_cache._shared.adapters import (
     METADATA_REFRESH,
     OWNER_UNAVAILABLE,
     UNPORTABLE_KEY,
-    AsyncSharedCacheManager,
-    SharedCacheManager,
 )
 from client_query_cache._shared.attachment import (
     AsyncEndpoint,
@@ -56,6 +54,16 @@ from client_query_cache._shared.wire import (
 )
 from client_query_cache._shared_index import OwnerIndex
 from client_query_cache._types import BsonDict, NonNegativeInt
+from client_query_cache.asynchronous._shared import (
+    SharedCachedCollection as AsyncSharedCachedCollection,
+)
+from client_query_cache.asynchronous._shared import (
+    SharedCacheManager as AsyncSharedCacheManager,
+)
+from client_query_cache.synchronous._shared import (
+    SharedCachedCollection,
+    SharedCacheManager,
+)
 from tests.call_counting import count_current_thread_calls
 from tests.codec_helpers import Decimal128ToDecimalDecoder
 from tests.cursor_helpers import materialize
@@ -79,10 +87,6 @@ if TYPE_CHECKING:
 
     from faker import Faker
 
-    from client_query_cache._shared.adapters import (
-        AsyncSharedCachedCollection,
-        SharedCachedCollection,
-    )
     from tests.conftest import MongoDbUri
     from tests.shared_cache.conftest import Owner
 
@@ -231,7 +235,7 @@ def test_complete_namespace_results_are_reused(
     client: MongoClient[BsonDict],
     start_owner: Callable[..., Owner],
     seeded_database: str,
-    read: Callable[[SharedCachedCollection[BsonDict, Any]], object],
+    read: Callable[[SharedCachedCollection[BsonDict]], object],
 ) -> None:
     owner = start_owner()
     manager = open_manager(client, owner)
@@ -324,13 +328,23 @@ def test_owner_snapshot_reports_a_stalled_stream_and_its_recovery(
 @pytest.mark.parametrize(
     "telemetry_enabled", [False, True], indirect=True, ids=["disabled", "enabled"]
 )
+@pytest.mark.parametrize("local", [True, False], ids=["local-index", "socket-only"])
 def test_exhausted_captures_leave_reads_native(
     open_manager: Callable[..., SharedCacheManager[BsonDict]],
     client: MongoClient[BsonDict],
     start_owner: Callable[..., Owner],
     seeded_database: str,
     mongodb_uri: MongoDbUri,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    local: bool,
 ) -> None:
+    if not local:
+        unavailable = FileNotFoundError("the local index mapping is unavailable")
+        monkeypatch.setattr(LocalIndex, "attach", Mock(side_effect=unavailable))
+        monkeypatch.setattr(
+            AsyncLocalIndex, "attach", AsyncMock(side_effect=unavailable)
+        )
     owner = start_owner(captures=1)
     manager = open_manager(client, owner)
     collection = manager[seeded_database][COLLECTION]
@@ -357,8 +371,7 @@ def test_exhausted_captures_leave_reads_native(
     assert len(documents) == 3
     assert asyncio.run(asynchronous()) is not None
     if owner.config.enable_telemetry:
-        assert owner.counters()["capture_limit_misses"] == 7
-        assert owner.counters()["admitted"] == 0
+        assert owner.counters()["capture_limit_misses"] == (5 if local else 7)
 
 
 def test_failed_native_reads_release_their_captures(
@@ -373,13 +386,17 @@ def test_failed_native_reads_release_their_captures(
     ready(manager, seeded_database)
 
     with pytest.raises(OperationFailure):
-        manager[seeded_database][COLLECTION].find_one({"_id": 24}, _INVALID_PROJECTION)
+        manager[seeded_database][COLLECTION].find(
+            {"_id": 24}, _INVALID_PROJECTION
+        ).to_list()
 
     async def asynchronous() -> None:
         async with async_shared_manager(owner, mongodb_uri) as async_manager:
             with pytest.raises(OperationFailure):
-                await async_manager[seeded_database][COLLECTION].find_one(
-                    {"_id": 24}, _INVALID_PROJECTION
+                await (
+                    async_manager[seeded_database][COLLECTION]
+                    .find({"_id": 24}, _INVALID_PROJECTION)
+                    .to_list()
                 )
 
     asyncio.run(asynchronous())
@@ -529,7 +546,7 @@ def test_connections_of_finished_threads_are_released(
     assert endpoint.counters.failures == 0
 
 
-@pytest.fixture(params=("sync", "async", "sync-native-key", "async-native-key"))
+@pytest.fixture(params=("sync", "async"))
 async def shared_find_view(
     request: pytest.FixtureRequest,
     client: MongoClient[BsonDict],
@@ -538,28 +555,22 @@ async def shared_find_view(
     mongodb_uri: MongoDbUri,
 ) -> AsyncIterator[
     tuple[
-        SharedCachedCollection[BsonDict, Any]
-        | AsyncSharedCachedCollection[BsonDict, Any],
+        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
         Owner,
     ]
 ]:
-    local = request.param.endswith("native-key")
-    owner = start_owner(shared_index=_SHARED_INDEX if local else None)
+    owner = start_owner(shared_index=_SHARED_INDEX)
     async with AsyncExitStack() as stack:
-        if request.param.startswith("sync"):
-            manager = SharedCacheManager(
-                client,
-                SyncEndpoint(owner.attachment()),
-                LocalIndex.attach(owner.attachment()) if local else None,
+        if request.param == "sync":
+            manager = stack.enter_context(
+                SharedCacheManager(client, owner.connection())
             )
-            stack.callback(manager.close)
             view: (
-                SharedCachedCollection[BsonDict, Any]
-                | AsyncSharedCachedCollection[BsonDict, Any]
+                SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict]
             ) = manager[seeded_database][COLLECTION]
         else:
             async_manager = await stack.enter_async_context(
-                async_shared_manager(owner, mongodb_uri, local=local)
+                async_shared_manager(owner, mongodb_uri)
             )
             view = async_manager[seeded_database][COLLECTION]
 
@@ -586,8 +597,7 @@ async def shared_find_view(
 )
 async def test_shared_find_reuses_prepared_family(
     shared_find_view: tuple[
-        SharedCachedCollection[BsonDict, Any]
-        | AsyncSharedCachedCollection[BsonDict, Any],
+        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
         Owner,
     ],
     raw_key_traversals: list[NonNegativeInt],
@@ -623,23 +633,19 @@ class _SharedReads:
 
     def __init__(self, model: str, owner: Owner, uri: str, database: str) -> None:
         self._database = database
-        config = owner.attachment()
+        connection = owner.connection()
         self._client: MongoClient[BsonDict] | None = None
         self._async_client: AsyncMongoClient[BsonDict] | None = None
         self._runner: asyncio.Runner | None = None
         self.manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict]
         if model == "sync":
             self._client = MongoClient[BsonDict](uri)
-            self.manager = SharedCacheManager(
-                self._client, SyncEndpoint(config), LocalIndex.attach(config)
-            )
+            self.manager = SharedCacheManager(self._client, connection)
         else:
             self._runner = asyncio.Runner()
             self._async_client = AsyncMongoClient[BsonDict](uri)
-            self.manager = AsyncSharedCacheManager(
-                self._async_client,
-                self._run(AsyncEndpoint.attach(config)),
-                self._run(AsyncLocalIndex.attach(config)),
+            self.manager = self._run(
+                AsyncSharedCacheManager.attach(self._async_client, connection)
             )
         self.ready()
 
@@ -647,12 +653,25 @@ class _SharedReads:
         assert self._runner is not None
         return self._runner.run(coroutine)
 
+    def _collection(
+        self, name: str = COLLECTION
+    ) -> SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict]:
+        manager = self.manager
+        if isinstance(manager, SharedCacheManager):
+            return manager[self._database][name]
+
+        async def resolve() -> AsyncSharedCachedCollection[BsonDict]:  # noqa: RUF029 - The manager resolves views only on its event loop.
+            return manager[self._database][name]
+
+        return self._run(resolve())
+
     def ready(self) -> None:
         manager = self.manager
         if isinstance(manager, SharedCacheManager):
             ready(manager, self._database)
             return
-        collection = manager[self._database][COLLECTION]
+        collection = self._collection()
+        assert isinstance(collection, AsyncSharedCachedCollection)
         wait_for(lambda: self._run(collection._cache_ineligibility_reason()) is None)
 
     def find_one(
@@ -662,14 +681,26 @@ class _SharedReads:
         *,
         projection: Mapping[str, object] | None = None,
     ) -> BsonDict | None:
-        manager = self.manager
-        if isinstance(manager, SharedCacheManager):
-            return manager[self._database][collection].find_one(
-                {"_id": key}, projection
-            )
-        return self._run(
-            manager[self._database][collection].find_one({"_id": key}, projection)
-        )
+        view = self._collection(collection)
+        if isinstance(view, SharedCachedCollection):
+            return view.find_one({"_id": key}, projection)
+        return self._run(view.find_one({"_id": key}, projection))
+
+    def find_sorted(self, limit: int) -> list[BsonDict]:
+        view = self._collection()
+        if isinstance(view, SharedCachedCollection):
+            return view.find({}, **_SORTED, limit=limit).to_list()
+
+        async def read() -> list[BsonDict]:
+            return await view.find({}, **_SORTED, limit=limit).to_list()
+
+        return self._run(read())
+
+    def count(self) -> int:
+        view = self._collection()
+        if isinstance(view, SharedCachedCollection):
+            return view.count_documents({})
+        return self._run(view.count_documents({}))
 
     def request(self, message: attachment.Message) -> attachment.Message | None:
         endpoint = self.manager._endpoint
@@ -697,19 +728,17 @@ class _SharedReads:
                 slot,
                 metadata.checked_epoch,
                 encode_key(key),
-                encode_key(
-                    self.manager[self._database][COLLECTION]._find_one_default_shape
-                ),
+                encode_key(self._collection()._find_one_default_shape),
             )
             is not None
         )
 
     def find_concurrently(self, key: object, count: int) -> list[BsonDict | None]:
-        manager = self.manager
-        if isinstance(manager, SharedCacheManager):
+        if isinstance(self.manager, SharedCacheManager):
             with ThreadPoolExecutor(max_workers=count) as pool:
                 return list(pool.map(self.find_one, [key] * count))
-        collection = manager[self._database][COLLECTION]
+        collection = self._collection()
+        assert isinstance(collection, AsyncSharedCachedCollection)
 
         async def gather() -> list[BsonDict | None]:
             return await asyncio.gather(
@@ -789,6 +818,71 @@ def open_reads(
         reads.close()
 
 
+@pytest.fixture
+def open_socket_reads(
+    open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]]:
+    unavailable = FileNotFoundError("the local index mapping is unavailable")
+    monkeypatch.setattr(LocalIndex, "attach", Mock(side_effect=unavailable))
+    monkeypatch.setattr(AsyncLocalIndex, "attach", AsyncMock(side_effect=unavailable))
+
+    def open_socket_reads(limits: SharedIndexLimits) -> tuple[Owner, _SharedReads]:
+        owner, reads = open_reads(limits)
+        assert reads.manager._local is None
+        return owner, reads
+
+    return open_socket_reads
+
+
+@pytest.mark.parametrize(
+    "telemetry_enabled", [False, True], indirect=True, ids=["disabled", "enabled"]
+)
+def test_managers_without_a_local_index_read_through_the_owner(
+    open_socket_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
+) -> None:
+    owner, reads = open_socket_reads(_SHARED_INDEX)
+
+    with pytest.raises(OperationFailure):
+        reads.find_one(1, projection=_INVALID_PROJECTION)
+    first = reads.find_one(1)
+    sorted_first = reads.find_sorted(3)
+    counted = reads.count()
+    second = reads.find_one(1)
+    sorted_second = reads.find_sorted(3)
+    recounted = reads.count()
+
+    assert second == first
+    assert sorted_second == sorted_first
+    assert [document["_id"] for document in sorted_second] == [0, 1, 2]
+    assert counted == recounted == DOCUMENTS
+    if owner.config.enable_telemetry:
+        assert owner.counters()["hits"] == 3
+        assert owner.counters()["admitted"] == 3
+        assert owner.observation()["captures"] == 0
+
+
+@pytest.mark.parametrize(
+    "telemetry_enabled", [False, True], indirect=True, ids=["disabled", "enabled"]
+)
+def test_oversized_socket_admissions_preserve_the_data_channel(
+    open_socket_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
+    client: MongoClient[BsonDict],
+    seeded_database: str,
+) -> None:
+    owner, reads = open_socket_reads(_SHARED_INDEX)
+    document: BsonDict = {"_id": "large", "payload": "x" * owner.config.frame_limit}
+    client[seeded_database][COLLECTION].insert_one(document)
+    reads.manager._max_entry_bytes = owner.config.frame_limit * 2
+
+    assert reads.find_one("large") == document
+
+    if owner.config.enable_telemetry:
+        assert reads.manager._endpoint.counters.dropped_one_way == 1
+        assert owner.counters()["admissions"] == 0
+    assert reads.manager._endpoint.connected
+
+
 def _admitted(owner: Owner, count: int) -> None:
     wait_for(lambda: owner.counters()["admitted"] == count)
 
@@ -813,21 +907,13 @@ def test_admitted_identity_hits_are_served_locally(
     assert not reads.detached
 
 
-@pytest.mark.parametrize("native_queue", [False, True], ids=("socket", "native-queue"))
 @pytest.mark.parametrize(
     "telemetry_enabled", [False, True], indirect=True, ids=["disabled", "enabled"]
 )
 def test_local_misses_read_through_without_selection_or_capture_handles(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
-    native_queue: bool,
 ) -> None:
-    owner, reads = open_reads(
-        replace(
-            _SHARED_INDEX,
-            local_miss_admission=True,
-            native_admission_queue=native_queue,
-        )
-    )
+    owner, reads = open_reads(_SHARED_INDEX)
     requests = (
         reads.manager._endpoint.counters.requests
         if owner.config.enable_telemetry
@@ -843,15 +929,13 @@ def test_local_misses_read_through_without_selection_or_capture_handles(
     if owner.config.enable_telemetry:
         assert local_observation(reads.manager).hits == DOCUMENTS
         assert local_observation(reads.manager).misses == DOCUMENTS
-        assert reads.manager._endpoint.counters.native_admissions == (
-            DOCUMENTS if native_queue else 0
-        )
+        assert reads.manager._endpoint.counters.native_admissions == DOCUMENTS
 
 
 def test_failed_locally_captured_reads_need_no_discard(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
 ) -> None:
-    owner, reads = open_reads(replace(_SHARED_INDEX, local_miss_admission=True))
+    owner, reads = open_reads(_SHARED_INDEX)
     requests = reads.manager._endpoint.counters.requests
     with pytest.raises(OperationFailure):
         reads.find_one(0, projection=_INVALID_PROJECTION)
@@ -860,18 +944,10 @@ def test_failed_locally_captured_reads_need_no_discard(
     assert owner.observation()["captures"] == 0
 
 
-@pytest.mark.parametrize("native_queue", [False, True], ids=("socket", "native-queue"))
-def test_local_misses_in_new_threads_connect_only_for_socket_admission(
+def test_local_misses_in_new_threads_need_no_connection(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
-    native_queue: bool,
 ) -> None:
-    owner, reads = open_reads(
-        replace(
-            _SHARED_INDEX,
-            local_miss_admission=True,
-            native_admission_queue=native_queue,
-        )
-    )
+    owner, reads = open_reads(_SHARED_INDEX)
     requests = reads.manager._endpoint.counters.requests
     connects = reads.manager._endpoint.counters.connects
 
@@ -879,42 +955,28 @@ def test_local_misses_in_new_threads_connect_only_for_socket_admission(
     _admitted(owner, 1)
 
     assert first == [reads.find_one(0)]
-    new_thread = isinstance(reads.manager, SharedCacheManager) and not native_queue
-    assert reads.manager._endpoint.counters.requests == requests + new_thread
-    assert reads.manager._endpoint.counters.connects == connects + new_thread
+    assert reads.manager._endpoint.counters.requests == requests
+    assert reads.manager._endpoint.counters.connects == connects
     assert local_observation(reads.manager).hits == 1
-    assert reads.manager._endpoint.counters.native_admissions == native_queue
+    assert reads.manager._endpoint.counters.native_admissions == 1
 
 
-@pytest.mark.parametrize("native_queue", [False, True], ids=("socket", "native-queue"))
-def test_local_misses_use_the_control_queue_or_reconnect_after_data_channel_loss(
+def test_local_misses_use_the_control_queue_after_data_channel_loss(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
-    native_queue: bool,
 ) -> None:
-    owner, reads = open_reads(
-        replace(
-            _SHARED_INDEX,
-            local_miss_admission=True,
-            native_admission_queue=native_queue,
-        )
-    )
+    owner, reads = open_reads(_SHARED_INDEX)
     endpoint = reads.manager._endpoint
     requests = endpoint.counters.requests
     connects = endpoint.counters.connects
     reads.disconnect_data()
 
-    wait_for(
-        lambda: (
-            reads.find_one(0) is not None
-            and (native_queue or endpoint.counters.connects > connects)
-        )
-    )
+    wait_for(lambda: reads.find_one(0) is not None)
     _admitted(owner, 1)
 
     assert reads.find_one(0) is not None
-    assert endpoint.counters.requests == requests + int(not native_queue)
-    assert endpoint.counters.connects == connects + int(not native_queue)
-    assert endpoint.counters.native_admissions == native_queue
+    assert endpoint.counters.requests == requests
+    assert endpoint.counters.connects == connects
+    assert endpoint.counters.native_admissions == 1
     assert local_observation(reads.manager).hits == 1
     assert not reads.detached
 
@@ -944,9 +1006,7 @@ def test_only_active_queue_recovery_makes_disconnected_misses_reconnect(
     expected_native_admission_drops: NonNegativeInt,
     expected_reconnects: NonNegativeInt,
 ) -> None:
-    _owner, reads = open_reads(
-        replace(_SHARED_INDEX, local_miss_admission=True, native_admission_queue=True)
-    )
+    _owner, reads = open_reads(_SHARED_INDEX)
     endpoint = reads.manager._endpoint
     counters = endpoint._counters
     before = (counters.requests, counters.connects) if counters is not None else None
@@ -1000,9 +1060,7 @@ def capacity_reads(
 ) -> Iterator[tuple[Owner, _SharedReads]]:
     owner = start_owner(
         connections=2,
-        shared_index=replace(
-            _SHARED_INDEX, local_miss_admission=True, native_admission_queue=True
-        ),
+        shared_index=_SHARED_INDEX,
     )
     reads = _SharedReads(request.param, owner, mongodb_uri, seeded_database)
     reads.disconnect_data()
@@ -1119,12 +1177,9 @@ def test_failed_socket_recovery_admits_during_capacity_refusal_and_cooldown(
 def test_closed_endpoints_drop_native_admissions(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
 ) -> None:
-    _owner, reads = open_reads(
-        replace(_SHARED_INDEX, local_miss_admission=True, native_admission_queue=True)
-    )
+    _owner, reads = open_reads(_SHARED_INDEX)
     local = reads.manager._local
     assert local is not None
-    assert local.reader.admissions_enabled
     reads.close_endpoint()
 
     reads.manager._endpoint.send({"op": "discard", "handle": 0}, local.reader)
@@ -1147,7 +1202,7 @@ def test_oversized_local_frames_preserve_the_data_channel(
     )
     document: BsonDict = {"_id": identity}
     client[seeded_database][COLLECTION].insert_one(document)
-    owner, reads = open_reads(replace(_SHARED_INDEX, local_miss_admission=True))
+    owner, reads = open_reads(_SHARED_INDEX)
 
     assert reads.find_one(identity) == document
     assert reads.find_one(identity) == document
@@ -1163,7 +1218,7 @@ def test_oversized_local_frames_preserve_the_data_channel(
 def test_oversized_local_reads_need_no_discard(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
 ) -> None:
-    owner, reads = open_reads(replace(_SHARED_INDEX, local_miss_admission=True))
+    owner, reads = open_reads(_SHARED_INDEX)
     reads.manager._max_entry_bytes = 1
     requests = reads.manager._endpoint.counters.requests
     assert reads.find_one(0) is not None
@@ -1178,8 +1233,8 @@ async def test_cancelling_a_local_miss_retains_no_owner_capture(
     seeded_database: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    owner = start_owner(shared_index=replace(_SHARED_INDEX, local_miss_admission=True))
-    async with async_shared_manager(owner, mongodb_uri, local=True) as manager:
+    owner = start_owner(shared_index=_SHARED_INDEX)
+    async with async_shared_manager(owner, mongodb_uri) as manager:
         collection = manager[seeded_database][COLLECTION]
 
         async def eligible() -> bool:
@@ -1210,7 +1265,7 @@ async def test_cancelling_a_local_miss_retains_no_owner_capture(
 @pytest.mark.parametrize(
     "telemetry_enabled", [False, True], indirect=True, ids=["disabled", "enabled"]
 )
-def test_unpublished_entries_fall_back_to_owner_hits(
+def test_unpublished_identity_entries_read_through_without_owner_requests(
     open_reads: Callable[[SharedIndexLimits], tuple[Owner, _SharedReads]],
 ) -> None:
     owner, reads = open_reads(_TINY_ARENA)
@@ -1226,8 +1281,8 @@ def test_unpublished_entries_fall_back_to_owner_hits(
 
     assert second == first
     if requests is not None:
-        assert reads.manager._endpoint.counters.requests == requests + 1
-        assert local_observation(reads.manager).hits == 1
+        assert reads.manager._endpoint.counters.requests == requests
+        assert local_observation(reads.manager).hits == 0
         assert owner.observation()["shared_index"]["published"] == 0
 
 
@@ -1238,7 +1293,7 @@ def test_namespaces_without_a_slot_bypass_with_bounded_owner_state(
 ) -> None:
     client[seeded_database][_OTHER].insert_one({"_id": 1, "payload": "other"})
     owner, reads = open_reads(replace(_SHARED_INDEX, namespaces=1))
-    view = reads.manager[seeded_database][_OTHER]
+    view = reads._collection(_OTHER)
     assert (
         adapters._local_select(view, (b"identity", b"shape")) is adapters.NO_LOCAL_HIT
     )
@@ -1272,7 +1327,7 @@ def test_namespaces_without_a_slot_skip_the_collection_probe(
 ) -> None:
     client[seeded_database][_OTHER].insert_one({"_id": 1, "payload": "other"})
     _owner, reads = open_reads(replace(_SHARED_INDEX, namespaces=1))
-    collection = reads.manager[seeded_database][_OTHER]
+    collection = reads._collection(_OTHER)
     if isinstance(reads.manager, SharedCacheManager):
         probe = Mock(wraps=collection._probe_collection)
     else:
@@ -1565,7 +1620,7 @@ def test_handshakes_accept_two_descriptors_from_one_reply(
 @pytest.fixture
 def handshake_descriptors() -> Iterator[list[int]]:
     index = OwnerIndex(64, 4096, 1, 1, _INCARNATION, 10**9)
-    ring = index.session_ring(4)
+    ring = index.session_ring(4, 64)
     reader = index.reader_descriptor()
     yield [reader, ring.descriptor()]
     os.close(reader)

@@ -218,15 +218,11 @@ class FaultTrial:
         probes = self.workers("prime")
         observation = self.observe()
         keys = self.registration.number("hot_keys")
-        complete = _count(observation, "cache", "entry_count") >= keys
-        if self.cell.path == "shared-index":
-            complete = (
-                complete
-                and _count(observation, "shared_index", "published") >= keys
-                and all(probe["resident_keys"] == keys for probe in probes)
-            )
-        else:
-            complete = complete and all(probe["all_hits"] for probe in probes)
+        complete = (
+            _count(observation, "cache", "entry_count") >= keys
+            and _count(observation, "shared_index", "published") >= keys
+            and all(probe["resident_keys"] == keys for probe in probes)
+        )
         if complete:
             self.events["rewarming"] = time.monotonic()
         return complete
@@ -260,13 +256,7 @@ class FaultTrial:
         def fenced() -> bool:
             probes = self.workers("detect")
             safe = all(
-                not probe["hit"]
-                and (
-                    probe["resident_keys"] == 0
-                    if self.cell.path == "shared-index"
-                    else probe["bypass"]
-                )
-                for probe in probes
+                not probe["hit"] and probe["resident_keys"] == 0 for probe in probes
             )
             if safe:
                 self.events["detection"] = max(_timestamp(probe) for probe in probes)
@@ -346,7 +336,7 @@ class FaultTrial:
         control.close()
         self.events["recovery"] = time.monotonic()
         self.attachment = self.group.start_owner(
-            self.registration, self.uri, self.deadline, self.cell.path
+            self.registration, self.uri, self.deadline
         )
 
     def replace_worker(self, index: NonNegativeInt) -> None:
@@ -641,9 +631,6 @@ class FaultTrial:
         return observations
 
     def stress(self) -> None:
-        _require(
-            self.cell.path == "shared-index", "torn-read-stress requires shared-index"
-        )
         endpoint = SyncEndpoint(self.attachment)
         try:
             namespace = [
@@ -778,7 +765,7 @@ def _execute_fault_window(
             )
         )
         deadline = time.monotonic() + registration.number("startup_seconds")
-        attachment = group.start_owner(registration, replica.uri, deadline, cell.path)
+        attachment = group.start_owner(registration, replica.uri, deadline)
         for index in range(cell.workers):
             group.start_worker(
                 _spec(

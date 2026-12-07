@@ -233,8 +233,6 @@ class SharedCacheServer:
                 arena_bytes=config.arena_bytes,
                 namespaces=config.namespaces,
                 ring_tokens=4096,
-                local_miss_admission=True,
-                native_admission_queue=True,
             ),
         )
         self.connection = SharedCacheConnection(

@@ -120,6 +120,7 @@ def _config(socket_directory: Path, **changes: object) -> OwnerConfig:
         max_entry_bytes=64 * 1024,
         max_await_time_ms=100,
         limits=LIMITS,
+        shared_index=_SHARED_INDEX,
         enable_telemetry=True,
     )
     return replace(config, **changes)  # type: ignore[arg-type]
@@ -208,9 +209,6 @@ def polling_loop(
         _config(
             socket_directory,
             enable_telemetry=owner_telemetry,
-            shared_index=replace(
-                _SHARED_INDEX, local_miss_admission=True, native_admission_queue=True
-            ),
         )
     )
     parent, child = multiprocessing.Pipe()
@@ -523,7 +521,6 @@ def policy_owner(
         _config(
             socket_directory,
             enable_telemetry=request.param,
-            shared_index=_SHARED_INDEX,
         )
     )
 
@@ -1052,7 +1049,6 @@ def session(
     controls: Callable[[SharedCacheOwner], ControlAttachment],
 ) -> _Session:
     _activate(shared_owner)
-    assert shared_owner._index is not None
     shared_owner._index.set_progress(0, time.monotonic_ns() + _HOUR_NS)
     endpoint = endpoints(shared_owner)
     metadata = _metadata(endpoint)
@@ -1220,14 +1216,6 @@ def test_an_rpc_hit_never_returns_a_reused_block(
     assert reused == [AdmissionOutcome.ADMITTED]
     assert core.lookup_identity_encoded(_NAMESPACE, 1, _SHAPE) is None
     assert reply["r"] == "miss" or reply["value"] == value
-
-
-@pytest.mark.parametrize(
-    "owner_telemetry", [False, True], indirect=True, ids=["disabled", "enabled"]
-)
-def test_control_attachments_need_a_shared_index(owner: SharedCacheOwner) -> None:
-    with pytest.raises(AttachmentConfigurationError, match="shared-index-disabled"):
-        control_handshake(attachment_for(owner.config))
 
 
 def test_control_connections_carry_no_requests(session: _Session) -> None:
@@ -1796,13 +1784,15 @@ def test_metadata_uses_collection_probe_bypass_even_when_owner_admits(
     probe_result: CollectionProbeResult | None,
     expected: BypassReason,
 ) -> None:
-    assert adapters._metadata({"r": "ok"}, probe_result) is expected
+    assert adapters.metadata_from_reply({"r": "ok"}, probe_result) is expected
 
 
 def test_metadata_reply_translates_owner_unavailability_and_capacity() -> None:
-    assert adapters._metadata(None, None) == adapters.OWNER_UNAVAILABLE
+    assert adapters.metadata_from_reply(None, None) == adapters.OWNER_UNAVAILABLE
     assert (
-        adapters._metadata({"r": "bypass", "reason": "namespace_capacity"}, None)
+        adapters.metadata_from_reply(
+            {"r": "bypass", "reason": "namespace_capacity"}, None
+        )
         == "namespace_capacity"
     )
 
@@ -1812,7 +1802,7 @@ def test_metadata_probe_token_parser_rejects_invalid_values(
     token: object,
 ) -> None:
     with pytest.raises(ProtocolError, match="metadata probe token"):
-        adapters._metadata_probe_token({"probe_token": token})
+        adapters.metadata_probe_token({"probe_token": token})
 
 
 @pytest.mark.parametrize(
@@ -1969,9 +1959,6 @@ def test_forked_children_never_read_an_inherited_index(local_index: LocalIndex) 
 
 @pytest.fixture
 def local_miss(session: _Session, faker: Faker) -> Message:
-    index = session.owner._index
-    assert index is not None
-    index.enable_capture(enabled=True)
     token = session.control.reader.capture(
         session.slot[0], session.slot[1], session.epoch
     )
@@ -1989,17 +1976,12 @@ def local_miss(session: _Session, faker: Faker) -> Message:
     }
 
 
-@pytest.mark.parametrize(
-    "shared_owner",
-    [{}, {"local_miss_admission": True, "native_admission_queue": True}],
-    indirect=True,
-    ids=("socket", "native-queue"),
-)
+@pytest.mark.parametrize("queued", [False, True], ids=("socket", "native-queue"))
 def test_a_local_miss_needs_no_owner_selection(
-    session: _Session, local_miss: Message
+    session: _Session, local_miss: Message, *, queued: bool
 ) -> None:
     requests = session.owner.counters.requests
-    session.endpoint.send(local_miss, session.control.reader)
+    session.endpoint.send(local_miss, session.control.reader if queued else None)
     wait_for(lambda: session.owner.counters.admitted == 1)
     reply = session.endpoint.request({"op": "observe"})
     assert reply is not None
@@ -2012,11 +1994,6 @@ def test_a_local_miss_needs_no_owner_selection(
 
 @pytest.mark.parametrize(
     "owner_telemetry", [False, True], indirect=True, ids=["disabled", "enabled"]
-)
-@pytest.mark.parametrize(
-    "shared_owner",
-    [{"local_miss_admission": True, "native_admission_queue": True}],
-    indirect=True,
 )
 def test_nonempty_admission_drains_extend_fast_polling(
     session: _Session, local_miss: Message
@@ -2034,11 +2011,6 @@ def test_nonempty_admission_drains_extend_fast_polling(
     assert owner._admission_poll_until > first_deadline
 
 
-@pytest.mark.parametrize(
-    "shared_owner",
-    [{"local_miss_admission": True, "native_admission_queue": True}],
-    indirect=True,
-)
 @pytest.mark.parametrize(
     "frame",
     [
@@ -2073,11 +2045,6 @@ def test_malformed_queued_frames_detach_only_the_control_peer(
     assert endpoints(shared_owner).request({"op": "observe"}) is not None
 
 
-@pytest.mark.parametrize(
-    "shared_owner",
-    [{"local_miss_admission": True, "native_admission_queue": True}],
-    indirect=True,
-)
 def test_damaged_queue_positions_detach_only_the_control_peer(
     shared_owner: SharedCacheOwner,
     writable_control: tuple[ControlAttachment, NonNegativeInt],
@@ -2124,7 +2091,6 @@ def test_obsolete_local_misses_cannot_populate_the_owner(
     session: _Session, local_miss: Message, mutation: str
 ) -> None:
     owner = session.owner
-    assert owner._index is not None
     match mutation:
         case "write":
             owner.core.record_write(_NAMESPACE, 0)
@@ -2280,7 +2246,6 @@ def full_admission_queue(
     session: _Session, local_miss: Message
 ) -> Iterator[tuple[ReaderIndex, SessionRing]]:
     index = session.owner._index
-    assert index is not None
     frame = encode_frame({**local_miss, "v": 1, "id": 0})
     # Fit exactly one complete record, including its native length word.
     queue_bytes = (1 + (len(frame) + 7) // 8) * 8

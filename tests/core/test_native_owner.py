@@ -29,12 +29,13 @@ from client_query_cache._core.keys import (
 )
 from client_query_cache._shared import coordinator as shared_coordinator
 from client_query_cache._shared_index import LocalCacheCore as NativeCacheCore
-from client_query_cache._shared_index import OwnerIndex, SharedOwnerCore
-from client_query_cache._types import BsonDict, NonNegativeInt
+from client_query_cache._shared_index import SharedOwnerCore
+from client_query_cache._types import BsonDict, NonNegativeInt, PositiveInt
 from client_query_cache.asynchronous import CacheManager as AsyncManager
 from client_query_cache.synchronous import CacheManager as SyncManager
 from tests.core.conftest import evict_by_pressure
 from tests.lifecycle_helpers import is_closed
+from tests.shared_owner_helpers import shared_owner_core
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -50,7 +51,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 _NAMESPACE = NamespaceId("native_owner", "values")
 _COLLISION_HASH = 137
-_EXPIRY_NS = 60 * 10**9
 _PROBE_TTL_SECONDS = 30.0
 
 
@@ -794,20 +794,20 @@ _DECLINED = frozenset(
 _BUDGET_BYTES = 128
 
 
-def _shared_owner(
-    config: CacheConfig, index: OwnerIndex | None = None
-) -> LocalCacheCore:
-    return SharedOwnerCore(
-        config, index, [_NAMESPACE.database], config.max_namespaces, _PROBE_TTL_SECONDS
+def _shared_owner(config: CacheConfig, arena_bytes: PositiveInt) -> LocalCacheCore:
+    return shared_owner_core(
+        config,
+        [_NAMESPACE.database],
+        config.max_namespaces,
+        _PROBE_TTL_SECONDS,
+        arena_bytes=arena_bytes,
     )
 
 
 _CANDIDATE_CORES: dict[str, Callable[[CacheConfig], LocalCacheCore]] = {
     "local": NativeCacheCore,
-    "shared": _shared_owner,
-    "arena": lambda config: _shared_owner(
-        config, OwnerIndex(64, 64 * 1024, 1, config.max_namespaces, 1, _EXPIRY_NS)
-    ),
+    "spilled": lambda config: _shared_owner(config, 64),
+    "arena": lambda config: _shared_owner(config, 64 * 1024),
 }
 
 

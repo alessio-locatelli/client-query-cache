@@ -5,26 +5,23 @@ import multiprocessing
 import time
 from collections.abc import Awaitable
 from contextlib import AsyncExitStack, asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 from bson.codec_options import CodecOptions, TypeRegistry
 from pymongo import AsyncMongoClient, MongoClient
 
-from client_query_cache._shared.adapters import (
-    AsyncSharedCacheManager,
-    SharedCachedCollection,
-    SharedCacheManager,
-)
-from client_query_cache._shared.attachment import (
-    AsyncEndpoint,
-    AsyncLocalIndex,
-    LocalIndex,
-    SyncEndpoint,
-)
+from client_query_cache._server import SharedCacheConnection
 from client_query_cache._shared.diagnostics import SharedBypassReason
 from client_query_cache._shared.shared_index import SharedIndexLimits
 from client_query_cache._types import BsonDict
+from client_query_cache.asynchronous._shared import (
+    SharedCacheManager as AsyncSharedCacheManager,
+)
+from client_query_cache.synchronous._shared import (
+    SharedCachedCollection,
+    SharedCacheManager,
+)
 from development.benchmarks.stream_cost.multiprocess_run import reclaim_workers
 from tests.codec_helpers import Decimal128ToDecimalDecoder
 from tests.cursor_helpers import advance, close_cursor, materialize
@@ -36,10 +33,10 @@ if TYPE_CHECKING:
     from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
 
-    from client_query_cache._shared.adapters import (
-        AsyncSharedCachedCollection,
-    )
     from client_query_cache._shared.attachment import AttachmentConfig
+    from client_query_cache.asynchronous._shared import (
+        SharedCachedCollection as AsyncSharedCachedCollection,
+    )
     from tests.conftest import MongoDbUri
     from tests.shared_cache.conftest import Owner
 
@@ -53,26 +50,22 @@ _LIMIT = 8
 async def _attached_view(
     uri: str, attachment: AttachmentConfig, database: str, model: str
 ) -> AsyncGenerator[
-    SharedCachedCollection[BsonDict, Any] | AsyncSharedCachedCollection[BsonDict, Any]
+    SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict]
 ]:
     async with AsyncExitStack() as stack:
         if model == "sync":
             client = stack.enter_context(MongoClient[BsonDict](uri))
-            manager = SharedCacheManager(
-                client, SyncEndpoint(attachment), LocalIndex.attach(attachment)
+            manager = stack.enter_context(
+                SharedCacheManager(client, SharedCacheConnection(attachment))
             )
-            stack.callback(manager.close)
             yield manager[database][COLLECTION]
         else:
             async_client = await stack.enter_async_context(
                 AsyncMongoClient[BsonDict](uri)
             )
-            async_manager = AsyncSharedCacheManager(
-                async_client,
-                await AsyncEndpoint.attach(attachment),
-                await AsyncLocalIndex.attach(attachment),
+            async_manager = await stack.enter_async_context(
+                AsyncSharedCacheManager(async_client, SharedCacheConnection(attachment))
             )
-            stack.push_async_callback(async_manager.close)
             yield async_manager[database][COLLECTION]
 
 
@@ -90,8 +83,7 @@ async def sorted_view(
     mongodb_uri: MongoDbUri,
 ) -> AsyncIterator[
     tuple[
-        SharedCachedCollection[BsonDict, Any]
-        | AsyncSharedCachedCollection[BsonDict, Any],
+        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
         Owner,
     ]
 ]:
@@ -186,8 +178,7 @@ def spawn_sorted_reader(
 @pytest.mark.parametrize("reader_model", ["sync", "async"])
 async def test_a_separate_worker_reads_a_published_sorted_result_without_rpc(
     sorted_view: tuple[
-        SharedCachedCollection[BsonDict, Any]
-        | AsyncSharedCachedCollection[BsonDict, Any],
+        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
         Owner,
     ],
     spawn_sorted_reader: Callable[[Owner, str, str], Connection],
@@ -211,8 +202,7 @@ async def test_a_separate_worker_reads_a_published_sorted_result_without_rpc(
 )
 async def test_sorted_hits_are_local_isolated_and_invalidated(
     sorted_view: tuple[
-        SharedCachedCollection[BsonDict, Any]
-        | AsyncSharedCachedCollection[BsonDict, Any],
+        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
         Owner,
     ],
     query: BsonDict,
@@ -251,8 +241,7 @@ async def test_sorted_hits_are_local_isolated_and_invalidated(
 )
 async def test_interrupted_sorted_capture_is_never_published(
     sorted_view: tuple[
-        SharedCachedCollection[BsonDict, Any]
-        | AsyncSharedCachedCollection[BsonDict, Any],
+        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
         Owner,
     ],
     writer: MongoClient[BsonDict],
@@ -278,8 +267,7 @@ async def test_interrupted_sorted_capture_is_never_published(
 @pytest.mark.integration
 async def test_unportable_bounded_find_preserves_native_results(
     sorted_view: tuple[
-        SharedCachedCollection[BsonDict, Any]
-        | AsyncSharedCachedCollection[BsonDict, Any],
+        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
         Owner,
     ],
 ) -> None:
@@ -288,8 +276,7 @@ async def test_unportable_bounded_find_preserves_native_results(
         type_registry=TypeRegistry([Decimal128ToDecimalDecoder()])
     )
     custom_view: (
-        SharedCachedCollection[BsonDict, Any]
-        | AsyncSharedCachedCollection[BsonDict, Any]
+        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict]
     )
     if isinstance(view, SharedCachedCollection):
         custom_view = view._shared.get_cached_collection(

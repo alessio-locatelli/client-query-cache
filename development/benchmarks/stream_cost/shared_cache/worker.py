@@ -11,17 +11,7 @@ from pymongo import AsyncMongoClient, MongoClient, ReadPreference
 from pymongo.read_concern import ReadConcern
 
 from client_query_cache import CacheConfig
-from client_query_cache._shared.adapters import (
-    AsyncSharedCacheManager,
-    SharedCacheManager,
-)
-from client_query_cache._shared.attachment import (
-    AsyncEndpoint,
-    AsyncLocalIndex,
-    AttachmentConfig,
-    LocalIndex,
-    SyncEndpoint,
-)
+from client_query_cache._server import SharedCacheConnection
 from client_query_cache._types import (
     BsonDict,
     MaxAwaitTimeMs,
@@ -31,7 +21,11 @@ from client_query_cache._types import (
     PositiveInt,
 )
 from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
+from client_query_cache.asynchronous._shared import (
+    SharedCacheManager as AsyncSharedCacheManager,
+)
 from client_query_cache.synchronous import CacheManager
+from client_query_cache.synchronous._shared import SharedCacheManager
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
 from development.benchmarks.stream_cost.lag_capture import (
     InvalidationLagCapture,
@@ -63,6 +57,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from multiprocessing.connection import Connection
 
+    from client_query_cache._shared.attachment import AttachmentConfig
     from development.benchmarks.stream_cost.shared_cache.protocol import (
         Cell,
         KeyAssignment,
@@ -304,11 +299,7 @@ def _shared_sync(
 ) -> SharedCacheManager[BsonDict]:
     attachment = spec.attachment
     assert attachment is not None
-    return SharedCacheManager(
-        client,
-        SyncEndpoint(attachment),
-        LocalIndex.attach(attachment) if spec.cell.path == "shared-index" else None,
-    )
+    return SharedCacheManager(client, SharedCacheConnection(attachment))
 
 
 async def _shared_async(
@@ -316,12 +307,8 @@ async def _shared_async(
 ) -> AsyncSharedCacheManager[BsonDict]:
     attachment = spec.attachment
     assert attachment is not None
-    return AsyncSharedCacheManager(
-        client,
-        await AsyncEndpoint.attach(attachment),
-        await AsyncLocalIndex.attach(attachment)
-        if spec.cell.path == "shared-index"
-        else None,
+    return await AsyncSharedCacheManager.attach(
+        client, SharedCacheConnection(attachment)
     )
 
 

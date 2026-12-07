@@ -269,14 +269,12 @@ class LocalIndex:
         "__weakref__",
         "_sock",
         "_watcher",
-        "admissions_enabled",
         "incarnation",
         "reader",
     )
 
     def __init__(self, control: ControlAttachment) -> None:
         self.reader = control.reader
-        self.admissions_enabled = control.reader.admissions_enabled
         self.incarnation = control.reader.incarnation
         self._sock = control.sock
         self._sock.settimeout(None)
@@ -320,7 +318,6 @@ class AsyncLocalIndex:
         "_sock",
         "_watcher",
         "_writer",
-        "admissions_enabled",
         "incarnation",
         "reader",
     )
@@ -333,7 +330,6 @@ class AsyncLocalIndex:
         sock: socket.socket,
     ) -> None:
         self.reader = reader
-        self.admissions_enabled = reader.admissions_enabled
         self.incarnation = reader.incarnation
         self._sock = sock
         self._writer = writer
@@ -575,7 +571,7 @@ class SyncEndpoint:
                 self._counters.dropped_one_way += 1
             return
         prepared = None
-        if reader is not None and reader.admissions_enabled:
+        if reader is not None:
             prepared = _one_way_frame(
                 message, self.config, self._counters, reader, self.admission_recovery
             )
@@ -848,7 +844,7 @@ class AsyncEndpoint:
                 self._counters.dropped_one_way += 1
             return
         prepared = None
-        if reader is not None and reader.admissions_enabled:
+        if reader is not None:
             prepared = _one_way_frame(
                 message, self.config, self._counters, reader, self.admission_recovery
             )
@@ -876,7 +872,7 @@ class AsyncEndpoint:
         ):
             if self._counters is not None:
                 self._counters.dropped_one_way += 1
-            if reader is not None and reader.admissions_enabled:
+            if reader is not None:
                 if self._counters is not None:
                     self._counters.native_admission_drops += 1
                 self.admission_recovery.dropped()

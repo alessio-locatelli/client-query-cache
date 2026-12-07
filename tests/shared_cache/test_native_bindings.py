@@ -39,6 +39,8 @@ _LAYOUT = (8, 4096, 1, 1)
 _INCARNATION = 41
 _EXPIRY_NS = 60 * 10**9
 _PROBE_TTL_SECONDS = 30.0
+_ADMISSION_BYTES = 64
+_ADMISSION_HEADER_BYTES = 24
 _USIZE_MAX = 2 * sys.maxsize + 1
 _NAMESPACE = NamespaceId("native", "values")
 
@@ -47,7 +49,6 @@ _NAMESPACE = NamespaceId("native", "values")
 def native_owner() -> OwnerIndex:
     owner = OwnerIndex(*_LAYOUT, _INCARNATION, _EXPIRY_NS)
     owner.set_progress(0, monotonic_ns())
-    owner.enable_capture(enabled=True)
     return owner
 
 
@@ -83,10 +84,10 @@ def index_descriptor(native_owner: OwnerIndex) -> Iterator[NonNegativeInt]:
 @pytest.fixture
 def open_ring(
     native_owner: OwnerIndex,
-) -> Iterator[Callable[[PositiveInt, NonNegativeInt], SessionRing]]:
+) -> Iterator[Callable[[PositiveInt, PositiveInt], SessionRing]]:
     with ExitStack() as resources:
 
-        def create(tokens: PositiveInt, admission_bytes: NonNegativeInt) -> SessionRing:
+        def create(tokens: PositiveInt, admission_bytes: PositiveInt) -> SessionRing:
             ring = native_owner.session_ring(tokens, admission_bytes)
             resources.callback(ring.close_descriptor)
             return ring
@@ -96,9 +97,9 @@ def open_ring(
 
 @pytest.fixture
 def native_ring(
-    open_ring: Callable[[PositiveInt, NonNegativeInt], SessionRing],
+    open_ring: Callable[[PositiveInt, PositiveInt], SessionRing],
 ) -> SessionRing:
-    return open_ring(8, 64)
+    return open_ring(8, _ADMISSION_BYTES)
 
 
 @pytest.fixture
@@ -161,8 +162,8 @@ def test_rejects_an_out_of_range_progress_update(native_owner: OwnerIndex) -> No
 @pytest.mark.parametrize(
     ("tokens", "admission_bytes", "message"),
     [
-        (0, 0, "invalid ring capacity"),
-        (_USIZE_MAX, 0, "invalid ring capacity"),
+        (0, 64, "invalid ring capacity"),
+        (_USIZE_MAX, 64, "invalid ring capacity"),
         (8, 8, "invalid admission capacity"),
         (_USIZE_MAX - 4, 64, "invalid admission capacity"),
     ],
@@ -221,13 +222,13 @@ def test_rejects_invalid_descriptor_contents(
 
 def test_rejects_an_incomplete_admission_queue(
     index_descriptor: NonNegativeInt,
-    open_ring: Callable[[PositiveInt, NonNegativeInt], SessionRing],
+    native_ring: SessionRing,
     mapped_descriptor: Callable[[bytes], NonNegativeInt],
 ) -> None:
-    ring = open_ring(8, 0)
-    contents = os.pread(ring.descriptor(), os.fstat(ring.descriptor()).st_size, 0)
+    descriptor = native_ring.descriptor()
+    contents = os.pread(descriptor, os.fstat(descriptor).st_size, 0)
     with pytest.raises(ValueError, match="holds no admission queue"):
-        ReaderIndex(index_descriptor, mapped_descriptor(contents + bytes(8)))
+        ReaderIndex(index_descriptor, mapped_descriptor(contents[:-8]))
 
 
 def test_ring_descriptor_close_is_idempotent(native_ring: SessionRing) -> None:
@@ -244,7 +245,6 @@ def test_detached_reader_never_reads_or_enqueues(
 ) -> None:
     epoch = current_epoch(shared_core, _NAMESPACE)
     assert native_reader.incarnation == _INCARNATION
-    assert native_reader.admissions_enabled
     assert (native_reader.detached,) == (False,)
     assert native_reader.capture(*assigned_slot, epoch) is not None
     native_reader.detach()
@@ -253,17 +253,6 @@ def test_detached_reader_never_reads_or_enqueues(
     assert native_reader.lookup(*assigned_slot, epoch, b"identity", b"shape") is None
     assert native_reader.capture(*assigned_slot, epoch) is None
     assert not native_reader.enqueue_admission(b"frame")
-
-
-def test_ring_without_admissions_reports_an_empty_queue(
-    open_ring: Callable[[PositiveInt, NonNegativeInt], SessionRing],
-    index_descriptor: NonNegativeInt,
-) -> None:
-    ring = open_ring(8, 0)
-    reader = ReaderIndex(index_descriptor, ring.descriptor())
-    assert not reader.admissions_enabled
-    assert not reader.enqueue_admission(b"frame")
-    assert ring.drain_admissions() == []
 
 
 @pytest.mark.parametrize(
@@ -300,9 +289,12 @@ def test_published_payloads_are_read_by_identity_and_withdrawn_by_a_write(
 
 def test_damaged_admission_queue_reports_a_binding_error(
     native_ring: SessionRing,
-    open_ring: Callable[[PositiveInt, NonNegativeInt], SessionRing],
 ) -> None:
-    queue_start = os.fstat(open_ring(8, 0).descriptor()).st_size
+    queue_start = (
+        os.fstat(native_ring.descriptor()).st_size
+        - _ADMISSION_HEADER_BYTES
+        - _ADMISSION_BYTES
+    )
     # Publish one word whose frame length is still zero, as in a damaged peer queue.
     os.pwrite(native_ring.descriptor(), struct.pack("<QQ", 0, 1), queue_start)
     with pytest.raises(ValueError, match="damaged admission queue"):
@@ -313,8 +305,8 @@ def test_damaged_admission_queue_reports_a_binding_error(
     "operation",
     [
         lambda _owner: OwnerIndex(1 << 57, 4096, 1, 1, _INCARNATION, _EXPIRY_NS),
-        lambda owner: owner.session_ring(1 << 60),
-        lambda owner: owner.session_ring(1 << 61),
+        lambda owner: owner.session_ring(1 << 60, _ADMISSION_BYTES),
+        lambda owner: owner.session_ring(1 << 61, _ADMISSION_BYTES),
     ],
     ids=(
         "index-file-offset-overflow",
@@ -344,7 +336,7 @@ def _descriptor_allocation_failure(operation: DescriptorOperation) -> None:
     owner = OwnerIndex(*_LAYOUT, _INCARNATION, _EXPIRY_NS)
     operations: dict[DescriptorOperation, Callable[[], object]] = {
         "owner": lambda: OwnerIndex(*_LAYOUT, _INCARNATION, _EXPIRY_NS),
-        "ring": lambda: owner.session_ring(8),
+        "ring": lambda: owner.session_ring(8, _ADMISSION_BYTES),
         "descriptor": owner.reader_descriptor,
     }
     with _exhausted_descriptors(), pytest.raises(OSError, match="Too many open files"):

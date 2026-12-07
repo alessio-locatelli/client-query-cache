@@ -442,7 +442,7 @@ class SharedIndex:
         require(condition=slot is not None, reason="owner assigned no shared slot")
         assert slot is not None
         self.slot = slot
-        self.ring = self.index.session_ring(RING_TOKENS)
+        self.ring = self.index.session_ring(RING_TOKENS, ADMISSION_QUEUE_BYTES)
         self.reader = attached_reader(self.index, self.ring)
         self.index.set_progress(DATABASE, time.monotonic_ns())
         if admitted:

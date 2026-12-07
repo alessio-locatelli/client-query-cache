@@ -53,7 +53,7 @@ if TYPE_CHECKING:
     from development.benchmarks.stream_cost.shared_cache.protocol import Cell, PathKind
 
 _CONFIG = Path(
-    "development/benchmarks/stream_cost/shared_cache/fixtures/v4/config.json"
+    "development/benchmarks/stream_cost/shared_cache/fixtures/v5/config.json"
 )
 _CEILING_FAMILY = "primary"
 _NATIVE_DISTRIBUTION = "client-query-cache"

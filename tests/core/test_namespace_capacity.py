@@ -25,6 +25,7 @@ from client_query_cache._core.unique_keys import (
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._shared_index import SharedOwnerCore
 from client_query_cache._types import NonNegativeInt, PositiveFloat, PositiveInt
+from tests.shared_owner_helpers import shared_owner_core
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -117,9 +118,8 @@ def make_owner() -> Iterator[Callable[..., SharedOwnerCore]]:
         namespaces: PositiveInt = 1,
         probe_ttl_seconds: PositiveFloat = _PROBE_TTL_SECONDS,
     ) -> SharedOwnerCore:
-        owner = SharedOwnerCore(
+        owner = shared_owner_core(
             CacheConfig(max_namespaces=namespaces),
-            None,
             list(databases or ("catalogue",)),
             namespaces,
             probe_ttl_seconds,

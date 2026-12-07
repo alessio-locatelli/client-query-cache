@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import bson
 
 from client_query_cache._core.keys import NamespaceId
-from client_query_cache._shared.adapters import _STALE
+from client_query_cache._shared.adapters import STALE_METADATA
 from client_query_cache._shared.wire import encode_key
 from client_query_cache._types import NonNegativeFloat, NonNegativeInt
 from development.benchmarks.stream_cost.shared_cache.safety import local_key
@@ -16,13 +16,13 @@ from development.benchmarks.stream_cost.shared_cache.safety import local_key
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
 
-    from client_query_cache._shared.adapters import (
-        AsyncSharedCacheManager,
-        LocalObservation,
-        SharedCacheManager,
-    )
+    from client_query_cache._shared.adapters import LocalObservation
     from client_query_cache._shared_index import ReaderIndex
     from client_query_cache._types import BsonDict
+    from client_query_cache.asynchronous._shared import (
+        SharedCacheManager as AsyncSharedCacheManager,
+    )
+    from client_query_cache.synchronous._shared import SharedCacheManager
     from development.benchmarks.stream_cost.shared_cache.worker import (
         Payload,
         WorkerSpec,
@@ -193,8 +193,6 @@ def snapshot(
     *,
     eligible: bool,
     hits_before: NonNegativeInt,
-    bypasses_before: NonNegativeInt,
-    reads: NonNegativeInt,
     exhaustive: bool,
     evidence: ReadEvidence,
 ) -> Payload:
@@ -208,11 +206,9 @@ def snapshot(
         "hit_at": evidence.first_hit,
         "last_hit_at": evidence.last_hit,
         "unsafe_hit": evidence.unsafe_hit,
-        "all_hits": observation(manager).hits - hits_before == reads,
         "resident_keys": local_snapshot(manager, spec)["resident_keys"]
         if exhaustive
         else None,
-        "bypass": sum(observation(manager).bypasses.values()) > bypasses_before,
         "detached": local is not None and local.reader.detached,
         "incarnation": manager._endpoint.incarnation,
         "late_replies": manager._endpoint.counters.late_replies,
@@ -243,7 +239,7 @@ def worker_eligible(
     metadata = manager._metadata.find(namespace)
     if metadata is None:
         return False
-    return metadata is not _STALE and metadata.bypass_reason is None
+    return metadata is not STALE_METADATA and metadata.bypass_reason is None
 
 
 def verify_document(document: BsonDict | None, revision: NonNegativeInt) -> None:
@@ -324,7 +320,6 @@ def sync_fault_worker(
             connection.send({"kind": "sent"})
             continue
         hits = observation(manager).hits
-        bypasses = sum(observation(manager).bypasses.values())
         evidence = ReadEvidence()
         eligible = False
         keys = probe_keys(spec, request)
@@ -339,8 +334,6 @@ def sync_fault_worker(
                 spec,
                 eligible=eligible,
                 hits_before=hits,
-                bypasses_before=bypasses,
-                reads=len(keys),
                 exhaustive=operation in {"prime", "detect"},
                 evidence=evidence,
             )
@@ -390,7 +383,6 @@ async def async_fault_worker(
             connection.send({"cancelled": True, "late_replies_before": before})
             continue
         hits = observation(manager).hits
-        bypasses = sum(observation(manager).bypasses.values())
         evidence = ReadEvidence()
         eligible = False
         keys = probe_keys(spec, request)
@@ -407,8 +399,6 @@ async def async_fault_worker(
                 spec,
                 eligible=eligible,
                 hits_before=hits,
-                bypasses_before=bypasses,
-                reads=len(keys),
                 exhaustive=operation in {"prime", "detect"},
                 evidence=evidence,
             )

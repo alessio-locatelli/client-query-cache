@@ -22,14 +22,14 @@ from pymongo.monitoring import CommandListener
 
 from client_query_cache import (
     SharedCacheConfig,
+    SharedCachedCollection,
     SharedCacheManager,
     SharedCacheServer,
 )
-from client_query_cache._shared.adapters import (
-    AsyncSharedCachedCollection,
-    SharedCachedCollection,
-)
 from client_query_cache._types import BsonDict, NonNegativeInt
+from client_query_cache.asynchronous import (
+    SharedCachedCollection as AsyncSharedCachedCollection,
+)
 from client_query_cache.asynchronous import (
     SharedCacheManager as AsyncSharedCacheManager,
 )
@@ -63,9 +63,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-type View = (
-    SharedCachedCollection[BsonDict, Any] | AsyncSharedCachedCollection[BsonDict, Any]
-)
+type View = SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict]
 type Method = Literal[
     "find_one",
     "identity",

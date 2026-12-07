@@ -47,7 +47,7 @@ type CellKey = (
 type Statistics = Callable[[JsonDict], dict[str, float]]
 
 _CONFIG = Path(
-    "development/benchmarks/stream_cost/shared_cache/fixtures/v4/config.json"
+    "development/benchmarks/stream_cost/shared_cache/fixtures/v5/config.json"
 )
 
 
@@ -409,17 +409,11 @@ class InferenceSettings:
         cls, registration: Registration, blocks: NonNegativeInt, *, inference: bool
     ) -> InferenceSettings:
         settings = registration.section("inference")
-        candidates = registration.candidates
         return cls(
-            candidates=candidates,
+            candidates=registration.candidates,
             blocks=blocks,
             inference=inference,
-            confidence=cast(
-                "float",
-                settings[
-                    "confidence" if len(candidates) == 1 else "two_candidate_confidence"
-                ],
-            ),
+            confidence=cast("float", settings["confidence"]),
             draws=cast("int", settings["draws"]),
             seeds=tuple(cast("list[int]", settings["seeds"])),
             leave_one_out_draws=cast("int", settings["leave_one_out_draws"]),
