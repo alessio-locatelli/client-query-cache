@@ -437,7 +437,7 @@ class SyncEndpoint:
         "incarnation",
     )
 
-    def __init__(self, config: AttachmentConfig, *, require_owner: bool = True) -> None:
+    def __init__(self, config: AttachmentConfig) -> None:
         self.config = config
         self._pid = os.getpid()
         self._local = threading.local()
@@ -447,12 +447,7 @@ class SyncEndpoint:
         self._counters = EndpointCounters() if config.enable_telemetry else None
         self.admission_recovery = AdmissionRecovery()
         self.incarnation: object = None
-        deadline = (
-            _ATTACH_DEADLINE_SECONDS if require_owner else config.rpc_deadline_seconds
-        )
-        if self._connect(time.monotonic() + deadline) is None and require_owner:
-            message = "shared cache owner is not reachable"
-            raise AttachmentConfigurationError(message)
+        self._connect(time.monotonic() + config.rpc_deadline_seconds)
 
     @property
     def counters(self) -> EndpointCounters:
@@ -648,23 +643,13 @@ class AsyncEndpoint:
         self.next_id = 1
 
     @classmethod
-    async def attach(
-        cls, config: AttachmentConfig, *, require_owner: bool = True
-    ) -> AsyncEndpoint:
+    async def attach(cls, config: AttachmentConfig) -> AsyncEndpoint:
         endpoint = cls(config)
-        deadline = (
-            _ATTACH_DEADLINE_SECONDS if require_owner else config.rpc_deadline_seconds
-        )
         try:
-            async with asyncio.timeout(deadline):
-                connected = await endpoint._connect()
+            async with asyncio.timeout(config.rpc_deadline_seconds):
+                await endpoint._connect()
         except TimeoutError:
-            if require_owner:
-                raise
-            connected = endpoint._unreachable()
-        if not connected and require_owner:
-            message = "shared cache owner is not reachable"
-            raise AttachmentConfigurationError(message)
+            endpoint._unreachable()
         return endpoint
 
     @property

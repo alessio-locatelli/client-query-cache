@@ -648,8 +648,7 @@ def test_the_connection_limit_rejects_extra_attachments(
     owner = start_owner(connections=1)
     open_endpoint(owner)
 
-    with pytest.raises(AttachmentConfigurationError, match="not reachable"):
-        SyncEndpoint(owner.attachment())
+    assert not open_endpoint(owner).connected
     assert owner.counters()["connections_rejected"] == 1
 
 

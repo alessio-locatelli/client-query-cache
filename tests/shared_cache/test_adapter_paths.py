@@ -457,7 +457,7 @@ def test_sync_endpoints_drop_one_way_messages_without_a_connection(
 @pytest.mark.parametrize(
     "telemetry_enabled", [False, True], indirect=True, ids=["disabled", "enabled"]
 )
-def test_async_endpoints_report_unreachable_or_conflicting_owners(
+def test_async_endpoints_reject_conflicting_owners_and_detach_from_missing_ones(
     start_owner: Callable[..., Owner],
 ) -> None:
     owner = start_owner()
@@ -465,11 +465,10 @@ def test_async_endpoints_report_unreachable_or_conflicting_owners(
     async def scenario() -> None:
         with pytest.raises(AttachmentConfigurationError, match="configuration"):
             await AsyncEndpoint.attach(owner.attachment(budget_bytes=1))
-        with pytest.raises(AttachmentConfigurationError, match="not reachable"):
-            await AsyncEndpoint.attach(
-                owner.attachment(socket_path=owner.config.socket_path + ".missing")
-            )
-        detached = AsyncEndpoint(owner.attachment())
+        detached = await AsyncEndpoint.attach(
+            owner.attachment(socket_path=owner.config.socket_path + ".missing")
+        )
+        assert not detached.connected
         detached.send({"op": "discard", "handle": 1})
         await detached.close()
         if owner.config.enable_telemetry:

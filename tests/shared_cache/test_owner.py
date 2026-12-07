@@ -877,6 +877,15 @@ def test_an_owner_lost_during_the_handshake_leaves_requests_native(
     assert endpoint.counters.connects == 0
 
 
+def _with_short_deadline[Endpoint: (SyncEndpoint, AsyncEndpoint)](
+    endpoint: Endpoint,
+) -> Endpoint:
+    endpoint.config = replace(
+        endpoint.config, rpc_deadline_seconds=_RPC_DEADLINE_SECONDS
+    )
+    return endpoint
+
+
 @pytest.fixture
 def owner_reply_sent(
     owner: SharedCacheOwner, monkeypatch: pytest.MonkeyPatch
@@ -898,12 +907,11 @@ def owner_reply_sent(
 def test_a_reply_delivered_after_its_deadline_is_counted_as_late(
     owner: SharedCacheOwner, owner_reply_sent: threading.Event
 ) -> None:
-    config = replace(
-        attachment_for(owner.config), rpc_deadline_seconds=_RPC_DEADLINE_SECONDS
-    )
-
     async def scenario() -> tuple[Message | None, EndpointCounters | None]:
-        endpoint = await AsyncEndpoint.attach(config)
+        endpoint = _with_short_deadline(
+            await AsyncEndpoint.attach(attachment_for(owner.config))
+        )
+        assert endpoint.connected
         owner_reply_sent.clear()
         expiry = time.monotonic() + _RPC_DEADLINE_SECONDS
         request = asyncio.create_task(
@@ -954,13 +962,13 @@ def faulted_endpoint(
     disconnected_transport: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[SyncEndpoint]:
-    config = attachment_for(owner.config)
+    endpoint = SyncEndpoint(attachment_for(owner.config))
+    assert endpoint.connected
     if disconnected_transport:
         fault: tuple[str, object] = ("_send", staticmethod(_reset_send))
     else:
-        config = replace(config, rpc_deadline_seconds=_RPC_DEADLINE_SECONDS)
+        _with_short_deadline(endpoint)
         fault = ("_handle_request", _delayed_request)
-    endpoint = SyncEndpoint(config)
     monkeypatch.setattr(type(owner), *fault)
     yield endpoint
     endpoint.close()
@@ -992,8 +1000,7 @@ def test_connection_capacity_keeps_the_attached_peer_usable(
     endpoints: Callable[[SharedCacheOwner], SyncEndpoint],
 ) -> None:
     endpoint = endpoints(owner)  # pytriage: TR5 - Attach before testing capacity.
-    with pytest.raises(AttachmentConfigurationError, match="not reachable"):
-        SyncEndpoint(attachment_for(owner.config))
+    assert not endpoints(owner).connected
     assert len(owner._connections) == 1
     assert _metadata(endpoint) is not None
 
