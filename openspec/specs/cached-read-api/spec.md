@@ -968,7 +968,7 @@ Every public member of the synchronous and asyncio managers SHALL appear in the 
 #### Scenario: A caller inspects the manager's public members
 
 - **WHEN** a caller lists the public attributes of a manager
-- **THEN** that list equals the documented set: `client`, `cache_core`, `get_cached_collection`, `snapshot`, `stream_health_snapshot`, `stream_cost_snapshot`, `active_stream_cost_databases`, and `close`
+- **THEN** that list equals the documented set: `client`, `get_cached_collection`, `enable_telemetry`, `snapshot`, `stream_health_snapshot`, `stream_cost_snapshot`, `active_stream_cost_databases`, and `close`
 - **AND** an asyncio manager exposes the same names
 
 #### Scenario: A caller looks for an eligibility probe

@@ -54,7 +54,7 @@ The adapter SHALL expose hits, misses, evictions, bypasses, oversized bypasses, 
 
 ### Requirement: Point-in-time cache state is exposed as observable gauges
 
-The adapter SHALL register an OpenTelemetry `ObservableGauge` for entry count and one for the manager's shared resident-byte usage. Each gauge's reported value SHALL equal the corresponding snapshot field's current value at collection time, and SHALL NOT be treated as a monotonic or cumulative quantity.
+The adapter SHALL register an OpenTelemetry `ObservableGauge` for entry count, described as the records that occupy `max_entries` capacity including unique-key aliases, and one for the manager's shared resident-byte usage. Each gauge's reported value SHALL equal the corresponding snapshot field's current value at collection time, and SHALL NOT be treated as a monotonic or cumulative quantity.
 
 #### Scenario: Resident bytes decreases between collection cycles
 
@@ -70,37 +70,14 @@ The adapter SHALL report resident cache bytes once as a manager-wide gauge witho
 - **WHEN** the manager has stream-cost telemetry active for more than one database
 - **THEN** the resident-bytes gauge reports one manager-wide observation, not one observation per active database
 
-### Requirement: Stream-cost observations discover active databases
-
-At each collection cycle, the adapter SHALL discover active stream-cost databases and label per-database observations with `db.namespace`.
-
-#### Scenario: A new database begins reporting stream-cost telemetry
-
-- **WHEN** a database that previously had no stream-cost telemetry begins having its change stream tracked
-- **THEN** subsequent collection cycles include that database's observations, each carrying its database name under the `db.namespace` attribute, without any reconfiguration of the adapter
-
-#### Scenario: A database's stream-cost telemetry is reset
-
-- **WHEN** a database's stream-cost statistics are reset and no telemetry currently exists for it
-- **THEN** the adapter's collection callbacks omit observations for that database rather than reporting a stale or fabricated zero value tied to it
-
-### Requirement: Invalidation-delivery lag is exposed as derived percentile gauges
-
-The adapter SHALL expose the invalidation-delivery-lag distribution as one or more `ObservableGauge` instruments computed, at each collection cycle, from the manager's currently retained lag capture windows for each database — never as a synchronous per-event `Histogram`, since OpenTelemetry defines no observable or asynchronous Histogram instrument.
-
-#### Scenario: A percentile gauge is computed from retained capture windows
-
-- **WHEN** a metrics collection cycle runs while a database has retained invalidation-lag capture windows
-- **THEN** the adapter computes the configured percentile(s) from the currently retained windows and reports them as gauge values
-
 ### Requirement: Percentile gauges carry the clock-skew limitation
 
-Each reported percentile gauge's description or attributes SHALL carry the same clock-skew limitation already defined for the underlying raw lag distribution, so a consumer of the metric sees the same caveat the manager's own snapshot carries.
+Each reported percentile gauge's description SHALL state the clock-skew limitation of the underlying raw lag measurement, so a consumer of the metric sees that caveat.
 
 #### Scenario: A percentile gauge's description states the clock-skew limitation
 
 - **WHEN** a metrics collection cycle reports a percentile gauge value
-- **THEN** its description carries the same clock-skew limitation label as the manager's raw invalidation-lag snapshot
+- **THEN** its description states that the lag compares the MongoDB server's clock with the application host's clock
 
 ### Requirement: A percentile gauge without retained samples is omitted, not fabricated
 
@@ -113,12 +90,12 @@ When a database has no retained lag samples at collection time, the adapter SHAL
 
 ### Requirement: Metrics collection never mutates cache or stream-cost state
 
-Registering or invoking the adapter's instrument callbacks SHALL be read-only with respect to the manager's cache and stream-cost statistics: it SHALL NOT reset, clear, or otherwise alter any counter, gauge source, or capture window it reads.
+Registering or invoking the adapter's instrument callbacks SHALL be read-only with respect to the manager's cache and stream-cost statistics: it SHALL NOT reset, clear, or otherwise alter any counter, gauge source, or retained lag sample it reads.
 
 #### Scenario: Repeated metrics collection does not reset counters
 
 - **WHEN** an OpenTelemetry metrics collection cycle runs any number of times
-- **THEN** the manager's own `cache_core.snapshot()` and `stream_cost_snapshot()` results are unaffected by that collection, including their cumulative counters and retained capture windows
+- **THEN** the manager's `snapshot()` and `stream_cost_snapshot()` results and its retained lag samples are unaffected by that collection
 
 ### Requirement: Exposed metrics carry no application data
 
@@ -137,20 +114,6 @@ The adapter SHALL validate every caller-supplied lag percentile before registeri
 
 - **WHEN** a caller supplies a lag percentile that is negative, greater than `1.0`, `NaN`, or infinite
 - **THEN** registration fails immediately with an actionable configuration error, and no instrument is registered
-
-### Requirement: Metrics registration accepts manager inspection
-
-The optional metrics bridge SHALL accept either execution model's manager as its statistics source, while preserving calls using the existing advanced cache-statistics object, including the existing keyword parameter name. Registration and collection SHALL remain local and read-only, and SHALL preserve existing instrument names, values, attributes, optional dependency behavior, and caller ownership of telemetry configuration.
-
-#### Scenario: An application registers a manager
-
-- **WHEN** an application supplies a synchronous or asyncio manager and its own meter
-- **THEN** the bridge exposes the manager's existing cache and stream measurements without creating a telemetry provider or performing database I/O
-
-#### Scenario: An advanced application keeps its existing registration
-
-- **WHEN** an application supplies the existing advanced statistics source positionally or by the existing keyword name
-- **THEN** registration continues to work with the same existing instrument identities
 
 ### Requirement: Bypass reasons have bounded metric cardinality
 
@@ -202,3 +165,35 @@ Registering a shared manager SHALL NOT create capacity, entry, resident-byte or 
 
 - **WHEN** a collection cycle runs for a registered shared manager whose owner is stopped
 - **THEN** no owner request is attempted and no capacity or stream observation is reported
+
+### Requirement: Metrics registration accepts managers only
+
+The optional metrics bridge SHALL accept a process-local or shared manager of either execution model, passed as its `manager` parameter, and no other statistics source. Registration and collection SHALL remain local and read-only, and SHALL preserve existing instrument names, attributes, optional dependency behavior, and caller ownership of telemetry configuration.
+
+#### Scenario: An application registers a manager
+
+- **WHEN** an application supplies a synchronous or asyncio manager and its own meter
+- **THEN** the bridge exposes the manager's cache and stream measurements without creating a telemetry provider or performing database I/O
+
+#### Scenario: An application passes a manager by keyword
+
+- **WHEN** an application calls `register_cache_metrics(meter, manager=manager)`
+- **THEN** registration succeeds with the same instrument identities as a positional call
+
+### Requirement: Stream-cost observations follow the manager's active databases
+
+At each collection cycle, the adapter SHALL discover the manager's databases with stream-cost telemetry and label per-database observations with `db.namespace`.
+
+#### Scenario: A new database begins reporting stream-cost telemetry
+
+- **WHEN** a database that previously had no stream-cost telemetry begins having its change stream tracked
+- **THEN** subsequent collection cycles include that database's observations, each carrying its database name under the `db.namespace` attribute, without any reconfiguration of the adapter
+
+### Requirement: Invalidation-delivery lag is exposed as percentile gauges over retained samples
+
+The adapter SHALL expose the invalidation-delivery-lag distribution as one or more `ObservableGauge` instruments computed, at each collection cycle, from the manager's currently retained lag samples for each database — never as a synchronous per-event `Histogram`, since OpenTelemetry defines no observable or asynchronous Histogram instrument.
+
+#### Scenario: A percentile gauge is computed from retained samples
+
+- **WHEN** a metrics collection cycle runs while a database has retained invalidation-lag samples
+- **THEN** the adapter computes the configured percentile(s) from the currently retained samples and reports them as gauge values

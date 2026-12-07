@@ -8,7 +8,7 @@ This capability provides bounded, process-local cache primitives that can safely
 
 ### Requirement: Cache storage has a shared bounded budget
 
-Each cache manager SHALL enforce one configurable weighted BSON memory budget, `CacheCoreConfig.budget_bytes`, shared by its collections. It SHALL evict least-recently-used entries as needed and SHALL reject entries larger than its maximum entry size.
+Each cache manager SHALL enforce one configurable weighted BSON memory budget, `CacheConfig.budget_bytes`, shared by its collections. It SHALL evict least-recently-used entries as needed and SHALL reject entries larger than its maximum entry size.
 
 #### Scenario: A new value exceeds the budget
 
@@ -288,13 +288,13 @@ A namespace-guarded entry SHALL use a namespace-prefixed key encoding every outp
 
 ### Requirement: Cache health is inspectable
 
-With telemetry enabled, the manager SHALL expose immutable health, capacity (including the configured `budget_bytes`), hit, miss, eviction, and bypass observations through publicly importable result types, without returning document values, queries, credentials, or resume tokens.
+With telemetry enabled, the manager SHALL expose immutable capacity (including the configured `budget_bytes`), hit, miss, eviction, and bypass observations through publicly importable result types, without returning document values, queries, credentials, or resume tokens.
 
 #### Scenario: An application inspects the manager
 
 - **GIVEN** telemetry is enabled
 - **WHEN** an application requests a cache inspection snapshot
-- **THEN** it receives immutable lifecycle, capacity (including the configured `budget_bytes`), hit, miss, eviction, and bypass observations in publicly importable result types, without document values, queries, credentials, or resume tokens
+- **THEN** it receives immutable capacity (including the configured `budget_bytes`), hit, miss, eviction, and bypass observations in publicly importable result types, without document values, queries, credentials, or resume tokens
 
 ### Requirement: Manager inspection is synchronous and read-only
 
@@ -310,46 +310,7 @@ With telemetry enabled, both execution models SHALL provide synchronous, local m
 
 - **GIVEN** telemetry is enabled
 - **WHEN** an application inspects a manager repeatedly, including after close
-- **THEN** inspection exposes the available lifecycle/statistics observations without reopening streams or resetting cumulative counters
-
-### Requirement: Advanced cache inspection remains available
-
-With telemetry enabled, the advanced cache inspection interface SHALL remain available with measurements equivalent to manager inspection.
-
-#### Scenario: An advanced caller inspects the cache
-
-- **GIVEN** telemetry is enabled
-- **WHEN** a caller uses the advanced cache inspection interface
-- **THEN** it exposes equivalent cache measurements for the same underlying state
-
-### Requirement: Bypass recording has fixed safe reasons
-
-Every ordinary bypass recording SHALL increment the existing ordinary aggregate count and exactly one count from a fixed, publicly typed reason vocabulary.
-
-#### Scenario: A caller inspects the reason vocabulary
-
-- **WHEN** a caller inspects the public bypass reason type
-- **THEN** it distinguishes session-bound reads, incompatible read profiles, unsupported options, unsafe filters, unsafe projections, unsafe pipelines, uncanonicalizable keys, missing collections, views, time-series collections, unavailable metadata, unavailable streams, invalidated admissions, and unspecified advanced recording
-
-#### Scenario: A missing collection produces a bypass
-
-- **WHEN** an otherwise eligible read targets a collection that does not exist
-- **THEN** its ordinary bypass recording is classified as a missing collection rather than as an unhealthy stream or incompatible read profile
-
-#### Scenario: A read has several bypass conditions
-
-- **WHEN** a read is session-bound and also has unsupported options
-- **THEN** its facade-level bypass recording has one session reason according to the documented precedence, rather than counting both conditions
-
-#### Scenario: An admission loses continuity
-
-- **WHEN** a previously eligible admission is declined because its availability generation changed while the database is currently available
-- **THEN** the existing bypass recording is classified as an invalidated admission without claiming that the stream is currently unavailable
-
-#### Scenario: Advanced callers record an unspecified bypass
-
-- **WHEN** an advanced caller uses the existing explicit bypass-recording interface without providing a reason
-- **THEN** the call remains supported and increments the ordinary aggregate and the unspecified reason
+- **THEN** inspection exposes the available statistics observations without reopening streams or resetting cumulative counters
 
 ### Requirement: Bypass counts retain recording-event semantics
 
@@ -380,12 +341,12 @@ Oversized-result recordings SHALL NOT increment the ordinary bypass aggregate or
 
 ### Requirement: Manager access preserves stream-cost inspection
 
-Both manager execution models SHALL expose the existing per-database stream-cost snapshots and active-database discovery through synchronous, read-only manager accessors. Their measurement scope, cumulative counts, bounded lag samples, and clock limitations SHALL remain unchanged.
+Both manager execution models SHALL expose per-database stream-cost snapshots and discovery of the databases with stream-cost telemetry through synchronous, read-only manager accessors. A snapshot SHALL report the database name and cumulative stream polls, logical event bytes, and invalidations for that database's change stream.
 
 #### Scenario: A caller reads stream measurements through a manager
 
 - **WHEN** a caller requests stream-cost measurements or active measurement databases through the manager
-- **THEN** the observations agree with the existing advanced inspection source for the same underlying state, without additional database requests or state mutation
+- **THEN** the observations reflect the manager's change streams without additional database requests or state mutation
 
 ### Requirement: Find limit compatibility preserves physical key separation
 
@@ -605,7 +566,7 @@ Read key preparation SHALL retain the existing order of request-level bypass con
 
 ### Requirement: Process-local retention limits are optional
 
-`CacheCoreConfig` SHALL expose `max_entries` and `max_key_bytes`, each defaulting to `None` (disabled) and otherwise accepting only a positive exact built-in integer. Invalid input SHALL raise `CacheConfigurationError` naming the field. Limits SHALL apply independently across all collections of one process-local manager in both execution models.
+`CacheConfig` SHALL expose `max_entries` and `max_key_bytes`, each defaulting to `None` (disabled) and otherwise accepting only a positive exact built-in integer. Invalid input SHALL raise `CacheConfigurationError` naming the field. Limits SHALL apply independently across all collections of one process-local manager in both execution models.
 
 #### Scenario: Existing admission defaults are preserved
 
@@ -634,7 +595,7 @@ After each completed mutation, resident values plus retained unique-key aliases 
 #### Scenario: One identity has many aliases
 
 - **WHEN** publishing an additional unique-key alias would exceed the record limit
-- **THEN** that alias is not retained, the native result and any admitted identity value remain available, and one alias retention decline with reason `entry_capacity` is recorded
+- **THEN** that alias is not retained, the native result and any admitted identity value remain available, and one entry-capacity decline is recorded
 
 #### Scenario: Replacement and concurrent mutation
 
@@ -657,7 +618,7 @@ With `max_key_bytes` enabled, each value or alias SHALL have a per-record charge
 
 ### Requirement: Key-size declines preserve native delivery
 
-A candidate whose key charge exceeds `max_key_bytes` SHALL NOT be retained. Equality SHALL be admitted if other checks pass. A sizing failure SHALL decline retention. These decisions SHALL preserve native results, errors and cursor delivery, leave existing valid entries intact, and record respectively `key_size_limit` or `key_size_unavailable` once per declined value or alias publication.
+A candidate whose key charge exceeds `max_key_bytes` SHALL NOT be retained. Equality SHALL be admitted if other checks pass. A sizing failure SHALL decline retention. These decisions SHALL preserve native results, errors and cursor delivery, leave existing valid entries intact, and record one key-size decline per declined value or alias publication.
 
 #### Scenario: A large query returns a small result
 
@@ -676,7 +637,7 @@ A candidate whose key charge exceeds `max_key_bytes` SHALL NOT be retained. Equa
 
 ### Requirement: Retention accounting follows current ownership
 
-Eviction, alias removal, invalidation, replacement, namespace reclamation and close SHALL release the corresponding retention capacity. In-flight captures SHALL retain their existing generation and availability guards. Dropping an alias for capacity SHALL NOT invalidate its identity value. A closed manager SHALL report zero retained values and aliases.
+Eviction, alias removal, invalidation, replacement, namespace reclamation and close SHALL release the corresponding retention capacity. In-flight captures SHALL retain their existing generation and availability guards. Dropping an alias for capacity SHALL NOT invalidate its identity value. A closed manager SHALL report zero entries.
 
 #### Scenario: A capture outlives its resident entry
 
@@ -688,28 +649,14 @@ Eviction, alias removal, invalidation, replacement, namespace reclamation and cl
 - **WHEN** the existing lifecycle rules reclaim values or aliases
 - **THEN** released records cease consuming capacity and later admission can reuse it
 
-### Requirement: Retention inspection separates values and aliases
-
-Cache snapshots SHALL expose `max_entries`, `max_key_bytes` and `alias_count`, retaining `entry_count` as the count of resident values and `used_bytes` as stored BSON bytes. Alias reclamation SHALL NOT increment value eviction counts. Inspection SHALL remain local and read-only without exposing keys.
-
-#### Scenario: A miss admits a value but declines its alias
-
-- **WHEN** alias capacity or key size prevents publication
-- **THEN** inspection shows the retained value, no new alias and one matching retention decline, without changing bypass or oversized counts or reclassifying the original miss
-
-#### Scenario: Repeated inspection
-
-- **WHEN** either manager API or its advanced core is inspected repeatedly
-- **THEN** equivalent snapshots expose the configured limits and counts without traversing retained keys or changing counters
-
 ### Requirement: Retention declines have separate recording semantics
 
-Snapshots SHALL expose immutable cumulative `retention_declines` counts by record kind (`namespace_value`, `identity_value`, `alias`) and reason (`key_size_limit`, `key_size_unavailable`, `entry_capacity`). Each declined candidate SHALL record once. Unused alternative representations, aliases skipped after an identity-key failure and reclaimed old records SHALL NOT count as declines. These events SHALL NOT increment bypass or oversized counters.
+Snapshots SHALL expose cumulative `key_size_declines` (key over `max_key_bytes` or unsizable) and `entry_capacity_declines` (no room under `max_entries`), without distinguishing the kind of record declined. Each declined candidate SHALL record once. Unused alternative representations, aliases skipped after an identity-key failure and reclaimed old records SHALL NOT count as declines. These events SHALL NOT increment bypass or oversized counters.
 
 #### Scenario: A value fits but its alias does not
 
 - **WHEN** admission retains a value and declines its alias due to key size or count capacity
-- **THEN** exactly one matching alias decline is recorded and the read's hit/miss and bypass observations retain their existing meanings
+- **THEN** exactly one matching decline is recorded and the read's hit/miss and bypass observations retain their existing meanings
 
 #### Scenario: Existing telemetry is collected
 
@@ -725,7 +672,7 @@ With `max_entries` enabled, unique-key admission SHALL prefer an identity value 
 
 - **WHEN** an empty cache has `max_entries=1` and all candidate keys and value payloads individually fit
 - **THEN** only the namespace value is retained and repeated original queries can hit
-- **AND** one alias `entry_capacity` decline is recorded for the impossible pair without sizing its keys
+- **AND** one entry-capacity decline is recorded for the impossible pair without sizing its keys
 
 #### Scenario: Two records fit
 
@@ -813,12 +760,12 @@ Count-enabled unique-key admission SHALL record one blocking pair decline plus a
 #### Scenario: A pair fails but its fallback succeeds
 
 - **WHEN** the alias is blocked by key size or count capacity and namespace fallback is admitted
-- **THEN** one matching alias decline is recorded, with no decline for the uncommitted identity value or successful fallback
+- **THEN** one matching decline is recorded for the alias, with no decline for the uncommitted identity value or successful fallback
 
 #### Scenario: Both useful representations fail
 
 - **WHEN** the identity key fails, preventing an alias attempt, and the fallback namespace key also fails
-- **THEN** the identity-key and namespace-key declines are recorded once each, with no alias decline
+- **THEN** two key-size declines are recorded, one for the identity key and one for the namespace key, and none for the alias
 
 ### Requirement: Key sizing adds no warm-hit traversal
 
@@ -828,3 +775,41 @@ Key-size accounting SHALL occur only for prospective retention, reuse its result
 
 - **WHEN** repeated reads hit an already resident value or compatible source
 - **THEN** no key-sizing pass is performed
+
+### Requirement: Snapshots report occupied entry slots
+
+Cache snapshots SHALL report `entry_count` as the number of records that occupy `max_entries` capacity, counting resident values and retained unique-key aliases alike, together with `used_bytes` as stored BSON bytes, the configured `budget_bytes`, and the configured `max_entries`. Alias reclamation SHALL NOT increment eviction counts. Inspection SHALL remain local and read-only without exposing keys or the split between values and aliases.
+
+#### Scenario: An operator checks whether the record limit is reached
+
+- **WHEN** a manager with `max_entries` configured is inspected
+- **THEN** `entry_count` can be compared directly with `max_entries`
+
+#### Scenario: A miss admits a value but declines its alias
+
+- **WHEN** alias capacity or key size prevents alias publication
+- **THEN** inspection counts the retained value and one matching retention decline, without changing bypass or oversized counts or reclassifying the original miss
+
+### Requirement: Every bypass recording names a fixed safe reason
+
+Every ordinary bypass recording SHALL increment the existing ordinary aggregate count and exactly one count from a fixed, publicly typed reason vocabulary.
+
+#### Scenario: A caller inspects the reason vocabulary
+
+- **WHEN** a caller inspects the public bypass reason type
+- **THEN** it distinguishes session-bound reads, incompatible read profiles, unsupported options, unsafe filters, unsafe projections, unsafe pipelines, uncanonicalizable keys, missing collections, views, time-series collections, unavailable metadata, unavailable streams, and invalidated admissions
+
+#### Scenario: A missing collection produces a bypass
+
+- **WHEN** an otherwise eligible read targets a collection that does not exist
+- **THEN** its ordinary bypass recording is classified as a missing collection rather than as an unhealthy stream or incompatible read profile
+
+#### Scenario: A read has several bypass conditions
+
+- **WHEN** a read is session-bound and also has unsupported options
+- **THEN** its facade-level bypass recording has one session reason according to the documented precedence, rather than counting both conditions
+
+#### Scenario: An admission loses continuity
+
+- **WHEN** a previously eligible admission is declined because its availability generation changed while the database is currently available
+- **THEN** the existing bypass recording is classified as an invalidated admission without claiming that the stream is currently unavailable
