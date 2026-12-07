@@ -11,13 +11,13 @@ from client_query_cache import CacheConfig, CacheManager
 from client_query_cache._core.errors import StreamLifecycleError
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
-from client_query_cache.asynchronous.streams import (
+from client_query_cache.asynchronous._streams import (
     ChangeStreamCoordinator as AsyncCoordinator,
 )
-from client_query_cache.asynchronous.streams import (
+from client_query_cache.asynchronous._streams import (
     DatabaseStreamSupervisor as AsyncSupervisor,
 )
-from client_query_cache.synchronous.streams import (
+from client_query_cache.synchronous._streams import (
     ChangeStreamCoordinator,
     DatabaseStreamSupervisor,
 )

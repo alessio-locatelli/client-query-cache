@@ -64,12 +64,12 @@ def inject_routing_failure(
 
 
 def worker_failures(
-    caplog: pytest.LogCaptureFixture, streams_module: str
+    caplog: pytest.LogCaptureFixture, streams_logger: str
 ) -> list[BaseException | None]:
     return [
         None if record.exc_info is None else record.exc_info[1]
         for record in caplog.records
-        if record.name == streams_module and record.levelno == logging.ERROR
+        if record.name == streams_logger and record.levelno == logging.ERROR
     ]
 
 

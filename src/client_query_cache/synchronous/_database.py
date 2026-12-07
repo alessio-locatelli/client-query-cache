@@ -9,10 +9,10 @@ from client_query_cache._core.traversal import (
     declared_attribute_names,
     ensure_subcollection_name,
 )
-from client_query_cache.synchronous.collection import CachedCollection
+from client_query_cache.synchronous._collection import CachedCollection
 
 if TYPE_CHECKING:
-    from client_query_cache.synchronous.manager import CacheManager
+    from client_query_cache.synchronous._manager import CacheManager
 
 
 _DATABASE_ATTRIBUTE_NAMES = declared_attribute_names(Database)

@@ -18,7 +18,7 @@ from client_query_cache._types import (
     PositiveFloat,
     PositiveInt,
 )
-from client_query_cache.asynchronous.streams import DatabaseStreamSupervisor
+from client_query_cache.asynchronous._streams import DatabaseStreamSupervisor
 from tests.stream_helpers import (
     assert_lag_matches_write_interval,
 )

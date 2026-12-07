@@ -20,7 +20,7 @@ from client_query_cache._types import (
     PositiveFloat,
     PositiveInt,
 )
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous import CacheManager
 from development.benchmarks.stream_cost.calibration import validate_cadence
 from development.benchmarks.stream_cost.errors import (
     BenchmarkConfigurationError,

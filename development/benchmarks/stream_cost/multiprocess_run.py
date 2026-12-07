@@ -41,8 +41,8 @@ from client_query_cache._types import (
     PositiveFloat,
     PositiveInt,
 )
-from client_query_cache.asynchronous.manager import CacheManager as AsyncCacheManager
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
+from client_query_cache.synchronous import CacheManager
 from development.benchmarks.stream_cost.calibration import (
     CalibrationSeries,
     PeriodicCalibrationSampler,

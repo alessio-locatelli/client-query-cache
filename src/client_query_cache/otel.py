@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
-from client_query_cache._core.errors import require_telemetry
+from client_query_cache._core.errors import require_telemetry as _require_telemetry
 
 try:
     from opentelemetry.metrics import Observation
@@ -14,12 +14,16 @@ except ImportError as error:
     )
     raise ImportError(_message) from error
 
-from client_query_cache._core.errors import CacheConfigurationError
-from client_query_cache._shared.adapters import (
-    AsyncSharedCacheManager,
-    SharedCacheManager,
+from client_query_cache._core.errors import (
+    CacheConfigurationError as _CacheConfigurationError,
 )
-from client_query_cache._types import Probability
+from client_query_cache._shared.adapters import (
+    AsyncSharedCacheManager as _AsyncSharedCacheManager,
+)
+from client_query_cache._shared.adapters import (
+    SharedCacheManager as _SharedCacheManager,
+)
+from client_query_cache._types import Probability as _Probability
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -27,18 +31,18 @@ if TYPE_CHECKING:
     from opentelemetry.metrics import CallbackOptions, Meter
 
     from client_query_cache._core.contracts import LocalCacheCore
-    from client_query_cache.asynchronous.manager import (
+    from client_query_cache.asynchronous._manager import (
         CacheManager as AsyncCacheManager,
     )
-    from client_query_cache.synchronous.manager import CacheManager
+    from client_query_cache.synchronous._manager import CacheManager
 
 __all__ = ["register_cache_metrics"]
 
 _DB_NAMESPACE_ATTRIBUTE = "db.namespace"
 
-type LocalManager = CacheManager[Any] | AsyncCacheManager[Any]
-type SharedManager = SharedCacheManager[Any] | AsyncSharedCacheManager[Any]
-type CounterSource = LocalCacheCore | SharedManager
+type _LocalManager = CacheManager[Any] | AsyncCacheManager[Any]
+type _SharedManager = _SharedCacheManager[Any] | _AsyncSharedCacheManager[Any]
+type _CounterSource = LocalCacheCore | _SharedManager
 
 _CACHE_COUNTER_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("client_query_cache.cache.hits", "hits", "Cumulative cache hits."),
@@ -93,13 +97,13 @@ _LAG_GAUGE_DESCRIPTION = (
 )
 
 
-def _percentile(sorted_samples: list[float], percentile: Probability) -> float:
+def _percentile(sorted_samples: list[float], percentile: _Probability) -> float:
     index = round(percentile * (len(sorted_samples) - 1))
     return sorted_samples[index]
 
 
 def _make_cache_counter_callback(
-    cache_core: CounterSource, field: str
+    cache_core: _CounterSource, field: str
 ) -> Callable[[CallbackOptions], Iterable[Observation]]:
     def callback(_options: CallbackOptions) -> Iterable[Observation]:
         yield Observation(getattr(cache_core.snapshot(), field))
@@ -108,7 +112,7 @@ def _make_cache_counter_callback(
 
 
 def _make_bypass_reason_callback(
-    cache_core: CounterSource,
+    cache_core: _CounterSource,
 ) -> Callable[[CallbackOptions], Iterable[Observation]]:
     def callback(_options: CallbackOptions) -> Iterable[Observation]:
         for record in cache_core.snapshot().bypass_reasons:
@@ -121,7 +125,7 @@ def _make_bypass_reason_callback(
 
 def _register_cache_counters(
     meter: Meter,
-    cache_core: CounterSource,
+    cache_core: _CounterSource,
     fields: tuple[tuple[str, str, str], ...],
 ) -> None:
     for name, field, description in fields:
@@ -184,7 +188,7 @@ def _register_stream_counters(meter: Meter, cache_core: LocalCacheCore) -> None:
 
 
 def _make_lag_percentile_callback(
-    cache_core: LocalCacheCore, lag_percentiles: tuple[Probability, ...]
+    cache_core: LocalCacheCore, lag_percentiles: tuple[_Probability, ...]
 ) -> Callable[[CallbackOptions], Iterable[Observation]]:
     def callback(_options: CallbackOptions) -> Iterable[Observation]:
         for database in cache_core.active_stream_cost_databases():
@@ -204,7 +208,7 @@ def _make_lag_percentile_callback(
 
 
 def _register_lag_gauges(
-    meter: Meter, cache_core: LocalCacheCore, lag_percentiles: tuple[Probability, ...]
+    meter: Meter, cache_core: LocalCacheCore, lag_percentiles: tuple[_Probability, ...]
 ) -> None:
     meter.create_observable_gauge(
         "client_query_cache.stream.invalidation_lag",
@@ -221,10 +225,10 @@ def _validate_lag_percentiles(lag_percentiles: tuple[float, ...]) -> None:
                 f"lag_percentiles values must be finite numbers in [0.0, 1.0]; "
                 f"got {percentile!r}"
             )
-            raise CacheConfigurationError(message)
+            raise _CacheConfigurationError(message)
 
 
-def _register_bypass_reasons(meter: Meter, cache_core: CounterSource) -> None:
+def _register_bypass_reasons(meter: Meter, cache_core: _CounterSource) -> None:
     meter.create_observable_counter(
         "client_query_cache.cache.bypasses.by_reason",
         callbacks=[_make_bypass_reason_callback(cache_core)],
@@ -237,13 +241,13 @@ def _register_bypass_reasons(meter: Meter, cache_core: CounterSource) -> None:
 
 def register_cache_metrics(
     meter: Meter,
-    manager: LocalManager | SharedManager,
+    manager: _LocalManager | _SharedManager,
     *,
-    lag_percentiles: tuple[Probability, ...] = (0.5, 0.95, 1.0),
+    lag_percentiles: tuple[_Probability, ...] = (0.5, 0.95, 1.0),
 ) -> None:
-    require_telemetry(enabled=manager.enable_telemetry)
+    _require_telemetry(enabled=manager.enable_telemetry)
     _validate_lag_percentiles(lag_percentiles)
-    if isinstance(manager, (SharedCacheManager, AsyncSharedCacheManager)):
+    if isinstance(manager, (_SharedCacheManager, _AsyncSharedCacheManager)):
         _register_cache_counters(meter, manager, _WORKER_COUNTER_FIELDS)
         _register_bypass_reasons(meter, manager)
         return

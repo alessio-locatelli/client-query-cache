@@ -16,7 +16,7 @@ from client_query_cache._types import (
     NonNegativeInt,
     PositiveInt,
 )
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous._manager import CacheManager
 from development.benchmarks.stream_cost import consolidated_stream
 from development.benchmarks.stream_cost.consolidated_stream import (
     MINIMUM_REPEATED_PAIRS,

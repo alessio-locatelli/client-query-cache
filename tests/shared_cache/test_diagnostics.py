@@ -9,9 +9,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from client_query_cache._core.snapshots import BypassReason
+from client_query_cache._server import SharedCacheConfig, SharedCacheServer
 from client_query_cache._shared.adapters import LocalObservation
 from client_query_cache._shared.diagnostics import SharedBypassReason
-from client_query_cache.shared import SharedCacheConfig, SharedCacheServer
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

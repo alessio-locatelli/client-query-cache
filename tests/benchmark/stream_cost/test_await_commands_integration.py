@@ -10,7 +10,7 @@ from pymongo import MongoClient
 from client_query_cache import CacheConfig
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict
-from client_query_cache.synchronous.streams import DatabaseStreamSupervisor
+from client_query_cache.synchronous._streams import DatabaseStreamSupervisor
 from development.benchmarks.stream_cost.await_commands import AwaitCommandListener
 from development.benchmarks.stream_cost.await_run import _wait_for
 

@@ -16,7 +16,7 @@ from client_query_cache._core.stream_events import CHANGE_STREAM_HISTORY_LOST_CO
 from client_query_cache._shared.coordinator import SharedCacheOwner
 from client_query_cache._shared.wire import decode_key
 from client_query_cache._types import NonNegativeFloat, NonNegativeInt, PositiveFloat
-from client_query_cache.synchronous import streams as sync_streams
+from client_query_cache.synchronous import _streams as sync_streams
 from development.benchmarks.stream_cost.client import (
     BenchmarkClientTopologyConfig,
     WireCompressor,
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
         OwnerConfig,
         _Connection,
     )
-    from client_query_cache.synchronous.streams import DatabaseStreamSupervisor
+    from client_query_cache.synchronous._streams import DatabaseStreamSupervisor
 
 TOPOLOGY = BenchmarkClientTopologyConfig(
     tls_enabled=False,

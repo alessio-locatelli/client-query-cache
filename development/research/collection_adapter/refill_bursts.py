@@ -17,10 +17,10 @@ from pymongo import AsyncMongoClient, MongoClient
 from pymongo.asynchronous.collection import AsyncCollection
 
 from client_query_cache import CacheManager
-from client_query_cache._core.stream_events import (  # noqa: PLC2701 - Synchronize observed writes with the cache stream.
+from client_query_cache._core.stream_events import (
     route_change_event,
 )
-from client_query_cache._types import (  # noqa: PLC2701 - Use the package's constrained numeric annotations.
+from client_query_cache._types import (
     BsonDict,
     NonEmptyStr,
     NonNegativeFloat,
@@ -30,8 +30,8 @@ from client_query_cache._types import (  # noqa: PLC2701 - Use the package's con
 )
 from client_query_cache.asynchronous import CachedCollection as AsyncCachedCollection
 from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
-from client_query_cache.asynchronous import streams as async_streams
-from client_query_cache.synchronous import streams as sync_streams
+from client_query_cache.asynchronous import _streams as async_streams
+from client_query_cache.synchronous import _streams as sync_streams
 from development.research.collection_adapter.live_error import fixture as replica_set
 from tests.cursor_fixtures import ReadCommands
 from tests.stream_helpers import StreamBarrier

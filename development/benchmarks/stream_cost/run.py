@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 from client_query_cache import CacheConfig
 from client_query_cache._types import BsonDict
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous import CacheManager
 from development.benchmarks.stream_cost.client import (
     BenchmarkClientTopologyConfig,
     WireCompressor,
@@ -64,7 +64,7 @@ if TYPE_CHECKING:
     from pymongo import MongoClient
     from pymongo.synchronous.collection import Collection
 
-    from client_query_cache.synchronous.collection import CachedCollection
+    from client_query_cache.synchronous import CachedCollection
 
 
 def _revision() -> str:

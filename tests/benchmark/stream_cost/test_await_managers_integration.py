@@ -10,8 +10,8 @@ from pymongo import AsyncMongoClient, MongoClient
 from client_query_cache import CacheConfig
 from client_query_cache._core.stream_options import DEFAULT_MAX_AWAIT_TIME_MS
 from client_query_cache._types import BsonDict, MaxAwaitTimeMs, NonEmptyStr
-from client_query_cache.asynchronous.manager import CacheManager as AsyncCacheManager
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.asynchronous._manager import CacheManager as AsyncCacheManager
+from client_query_cache.synchronous._manager import CacheManager
 from development.benchmarks.stream_cost.await_commands import AwaitCommandListener
 from development.benchmarks.stream_cost.await_run import _invoke, _wait_for
 

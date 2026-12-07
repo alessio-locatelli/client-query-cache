@@ -31,8 +31,7 @@ if TYPE_CHECKING:
     from pymongo.synchronous.collection import Collection
 
     from client_query_cache._core.snapshots import CacheSnapshot
-    from client_query_cache.synchronous.collection import CachedCollection
-    from client_query_cache.synchronous.manager import CacheManager
+    from client_query_cache.synchronous import CachedCollection, CacheManager
 
 _WARMUP_READ_REPEATS = 2
 _STREAM_SETTLE_TIMEOUT_SECONDS = 15.0

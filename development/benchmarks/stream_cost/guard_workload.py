@@ -14,8 +14,8 @@ from pymongo.monitoring import CommandListener
 import client_query_cache
 from client_query_cache._core.stream_events import route_change_event
 from client_query_cache._types import BsonDict, NonNegativeFloat, NonNegativeInt
-from client_query_cache.asynchronous.manager import CacheManager as AsyncCacheManager
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
+from client_query_cache.synchronous import CacheManager
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
 from development.benchmarks.stream_cost.generators import (
     MEDIUM_DOCUMENT_PROFILE,
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
     from client_query_cache import CacheConfig
     from client_query_cache._core.snapshots import CacheSnapshot
-    from client_query_cache.synchronous.collection import CachedCollection
+    from client_query_cache.synchronous import CachedCollection
 
 PROFILES: tuple[DocumentSizeProfile, ...] = (
     SMALL_DOCUMENT_PROFILE,

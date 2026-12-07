@@ -20,7 +20,7 @@ Observed state on `main` at planning time (`8355a0d4`):
 
 **Non-Goals:**
 
-- Renaming implementation submodules, adding deprecation machinery, or adding public API surface.
+- Adding deprecation machinery or public API surface.
 - README or landing-page repositioning; the version number, classifier, and release notes carry the stability signal.
 - Automated enforcement of documented exports. A text-matching test would show only that a name is mentioned, not that its contract is documented, and documentation review already owns that responsibility.
 - Changing how releases are tagged, verified, or published.
@@ -31,8 +31,10 @@ The user chose D1–D5. For every alternative below, nothing remains unknown, an
 
 ### D1: Public boundary is `__all__` of four packages
 
-- Alternative: every non-underscore module and name is public. Pros: one mechanical rule, matching a common Python convention. Cons: freezes `.synchronous.streams`, `.collection`, `.cursors`, `.manager`, `.shared`, and unlisted helpers such as the type aliases in `.otel`, or forces wide renames before `1.0.0`.
-- `client_query_cache.shared` stays private: `client_query_cache` re-exports its public names, and no guide imports from it.
+Implementation modules and unlisted helpers carry underscore names (`synchronous._streams`, `._collection`, `._cursors`, `._database`, `._manager`, `._shared`, the asyncio counterparts, `client_query_cache._server`, and the internal names that `.otel` defines or imports), so the module layout shows the boundary without a reader consulting the compatibility guide. The user chose the renames after the `declutter-public-api` follow-up review, because they cost only churn before `1.0.0`, while IDE completion, documentation generators, and readers otherwise present these modules as public. Users configure logging by logger name, so every logger keeps its name (`client_query_cache.synchronous.streams`, `client_query_cache.shared`, and the like) instead of following the renamed modules.
+
+- Alternative: `__all__` alone marks the boundary and modules keep their names. Pros: no renames. Cons: tools and readers see public-looking modules whose status only prose explains.
+- `client_query_cache._server` holds the owner-side classes so that importing the package root does not load the worker adapters; `client_query_cache` re-exports its public names.
 
 ### D2: Remove the stream classes from the package namespaces
 

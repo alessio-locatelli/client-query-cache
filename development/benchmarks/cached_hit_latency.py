@@ -15,7 +15,7 @@ from client_query_cache._types import (
     PositiveFloat,
     PositiveInt,
 )
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous import CacheManager
 from development.benchmarks.stream_cost.generators import (
     SMALL_DOCUMENT_PROFILE,
     generate_seeded_documents,

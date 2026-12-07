@@ -8,7 +8,7 @@ Defines which names and behaviors of the `client-query-cache` package form its p
 
 ### Requirement: The public API boundary is explicit
 
-The public API SHALL consist of the names listed in `__all__` of `client_query_cache`, `client_query_cache.synchronous`, `client_query_cache.asynchronous`, and `client_query_cache.otel`, with their documented parameters, attributes, return contracts, and behavior. Names absent from those lists, other modules, and underscore-prefixed names SHALL be private, even when importable.
+The public API SHALL consist of the names listed in `__all__` of `client_query_cache`, `client_query_cache.synchronous`, `client_query_cache.asynchronous`, and `client_query_cache.otel`, with their documented parameters, attributes, return contracts, and behavior. Names absent from those lists and underscore-prefixed names SHALL be private, even when importable.
 
 #### Scenario: A user imports a documented class
 
@@ -17,13 +17,27 @@ The public API SHALL consist of the names listed in `__all__` of `client_query_c
 
 #### Scenario: A user imports from an implementation module
 
-- **WHEN** a user imports a name from an underscore-prefixed module or from a submodule of a public package, such as its stream-supervision module
+- **WHEN** a user imports a name from an underscore-prefixed module, such as a public package's stream-supervision module
 - **THEN** the compatibility policy does not cover that import, and any release may change or remove it
 
 #### Scenario: A user imports an unlisted name from a public package
 
-- **WHEN** a user imports a name that a public package defines but does not list in its `__all__`, such as a type alias of the OpenTelemetry module
+- **WHEN** a user imports a name that a public package does not list in its `__all__`, such as a type alias of the OpenTelemetry module
 - **THEN** the compatibility policy does not cover that import
+
+### Requirement: Private implementation has private names
+
+Every module of the package other than the four public packages SHALL carry an underscore-prefixed name, as SHALL every module-level name that a public package defines itself without listing it in its `__all__`.
+
+#### Scenario: A user browses the package's modules
+
+- **WHEN** a user or tool lists the modules of the installed package
+- **THEN** every module without an underscore-prefixed name is one of the four public packages
+
+#### Scenario: A user inspects an unlisted definition of a public package
+
+- **WHEN** a user lists the names that a public package defines but omits from its `__all__`, such as the type aliases of the OpenTelemetry module
+- **THEN** each of those names is underscore-prefixed
 
 ### Requirement: Documented observable contracts are public
 

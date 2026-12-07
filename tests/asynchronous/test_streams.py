@@ -31,7 +31,7 @@ from client_query_cache._types import (
     NonNegativeInt,
     PositiveFloat,
 )
-from client_query_cache.asynchronous.streams import (
+from client_query_cache.asynchronous._streams import (
     ChangeStreamCoordinator,
     DatabaseStreamSupervisor,
 )
@@ -447,7 +447,8 @@ async def test_retries_with_backoff_after_a_transient_reopen_failure(
     await _wait_until(lambda: supervisor.healthy)
 
 
-_STREAMS_MODULE = "client_query_cache.asynchronous.streams"
+_STREAMS_MODULE = "client_query_cache.asynchronous._streams"
+_STREAMS_LOGGER = "client_query_cache.asynchronous.streams"
 
 
 class _GatedStream(ScriptedStream):
@@ -476,7 +477,7 @@ async def test_a_worker_failure_fences_resident_entries_until_a_cleared_stream_r
     *,
     enable_telemetry: bool,
 ) -> None:
-    caplog.set_level(logging.ERROR, logger=_STREAMS_MODULE)
+    caplog.set_level(logging.ERROR, logger=_STREAMS_LOGGER)
     recovery_reached = asyncio.Event()
     release_recovery = asyncio.Event()
     sleep = DatabaseStreamSupervisor._interruptible_sleep
@@ -518,7 +519,7 @@ async def test_a_worker_failure_fences_resident_entries_until_a_cleared_stream_r
     )
     assert other_supervisor.healthy
     assert cache.is_database_available("other")
-    assert worker_failures(caplog, _STREAMS_MODULE) == [routing_failure]
+    assert worker_failures(caplog, _STREAMS_LOGGER) == [routing_failure]
     [record] = caplog.records
     assert record.__dict__["database"] == "db"
     assert "'db'" in record.getMessage()
@@ -621,7 +622,7 @@ async def test_stopping_during_worker_failure_recovery_stays_closed(
     routing_failure: RuntimeError,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.WARNING, logger=_STREAMS_MODULE)
+    caplog.set_level(logging.WARNING, logger=_STREAMS_LOGGER)
     cache = CacheCore()
     stream = ScriptedStream([_insert_event(f"{FAILING_MARKER}-1")])
     database = ScriptedDatabase("db", [stream])
@@ -640,7 +641,7 @@ async def test_stopping_during_worker_failure_recovery_stays_closed(
     assert len(database.watch_calls) == 1
     assert supervisor._task is not None
     assert supervisor._task.cancelled()
-    assert worker_failures(caplog, _STREAMS_MODULE) == [routing_failure]
+    assert worker_failures(caplog, _STREAMS_LOGGER) == [routing_failure]
     assert len(caplog.records) == 1
 
 
@@ -651,7 +652,7 @@ async def test_an_unrequested_worker_cancellation_withdraws_availability_on_exit
     *,
     started: bool,
 ) -> None:
-    caplog.set_level(logging.WARNING, logger=_STREAMS_MODULE)
+    caplog.set_level(logging.WARNING, logger=_STREAMS_LOGGER)
     cache = _mock_cache()
     stream = ScriptedStream([])
     transitions: list[tuple[bool, bool]] = []

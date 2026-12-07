@@ -5,9 +5,9 @@ from pymongo import MongoClient, ReadPreference
 from pymongo.synchronous.collection import Collection
 
 from client_query_cache._types import BsonDict
-from client_query_cache.synchronous.collection import CachedCollection
-from client_query_cache.synchronous.database import CachedDatabase
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous._collection import CachedCollection
+from client_query_cache.synchronous._database import CachedDatabase
+from client_query_cache.synchronous._manager import CacheManager
 
 if TYPE_CHECKING:
     from collections.abc import Callable

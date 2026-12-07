@@ -6,7 +6,7 @@ from pymongo import AsyncMongoClient
 
 from client_query_cache import CacheConfig
 from client_query_cache._types import BsonDict
-from client_query_cache.asynchronous.manager import CacheManager
+from client_query_cache.asynchronous._manager import CacheManager
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator

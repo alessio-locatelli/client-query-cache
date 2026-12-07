@@ -16,7 +16,7 @@ from testcontainers.core.container import DockerContainer
 
 from client_query_cache import CacheConfig, CachedCollection, CacheManager
 from development.benchmarks.mongodb_image import MONGODB_IMAGE
-from tests.conftest import _wait_for_mongodb_ping  # noqa: PLC2701 - Reuse the repository fixture readiness check.
+from tests.conftest import _wait_for_mongodb_ping
 
 if TYPE_CHECKING:
     from collections.abc import Generator

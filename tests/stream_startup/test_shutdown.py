@@ -9,7 +9,7 @@ from pymongo.errors import ConnectionFailure
 
 from client_query_cache import CacheManager, StreamHealthStatus
 from client_query_cache._core.errors import StreamLifecycleError
-from client_query_cache.synchronous.streams import (
+from client_query_cache.synchronous._streams import (
     DatabaseStreamSupervisor,
 )
 from tests.lifecycle_helpers import is_closed

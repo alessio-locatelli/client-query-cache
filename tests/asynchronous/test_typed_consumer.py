@@ -9,7 +9,7 @@ from client_query_cache._types import BsonDict
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from client_query_cache.asynchronous.manager import CacheManager
+    from client_query_cache.asynchronous._manager import CacheManager
     from tests.conftest import CollectionName, DatabaseName
 
 pytestmark = pytest.mark.integration

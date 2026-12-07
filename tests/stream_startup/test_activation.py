@@ -9,10 +9,10 @@ from pymongo.errors import ConnectionFailure, OperationFailure
 
 from client_query_cache import StreamHealthStatus
 from client_query_cache._core import stream_activation
-from client_query_cache.asynchronous.streams import (
+from client_query_cache.asynchronous._streams import (
     DatabaseStreamSupervisor as AsyncSupervisor,
 )
-from client_query_cache.synchronous.streams import (
+from client_query_cache.synchronous._streams import (
     DatabaseStreamSupervisor,
 )
 from tests.stream_fakes import AsyncScriptedDatabase as AsyncDatabase

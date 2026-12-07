@@ -27,9 +27,9 @@ from client_query_cache import BypassReason, CacheConfig
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import BsonDict, NonNegativeInt
-from client_query_cache.asynchronous.collection import CachedCollection
-from client_query_cache.asynchronous.manager import CacheManager
-from client_query_cache.asynchronous.streams import DatabaseStreamSupervisor
+from client_query_cache.asynchronous._collection import CachedCollection
+from client_query_cache.asynchronous._manager import CacheManager
+from client_query_cache.asynchronous._streams import DatabaseStreamSupervisor
 from tests.codec_helpers import DecodedPriceCase, decode_only_decimal_options
 from tests.cursor_helpers import materialize
 from tests.polling import wait_until_value_async
@@ -1220,7 +1220,7 @@ async def test_find_one_bypasses_when_identity_normalization_yields_an_unhashabl
 
     with (
         patch(
-            "client_query_cache.asynchronous.collection.normalize_identity_for_cache_key",
+            "client_query_cache.asynchronous._collection.normalize_identity_for_cache_key",
             return_value={1, 2, 3},
         ),
         _spy_on_driver("find_one") as spy,

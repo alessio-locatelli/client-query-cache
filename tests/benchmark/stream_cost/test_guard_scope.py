@@ -14,7 +14,7 @@ pytestmark = pytest.mark.unit
 @pytest.mark.parametrize(
     ("paths", "expected"),
     [
-        (("src/client_query_cache/synchronous/manager.py",), True),
+        (("src/client_query_cache/synchronous/_manager.py",), True),
         (("development/benchmarks/stream_cost/guard_workload.py",), True),
         (("src/shared-index/src/local_cache.rs",), True),
         (("src/shared-index/Cargo.toml",), True),

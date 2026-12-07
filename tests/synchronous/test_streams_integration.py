@@ -18,8 +18,8 @@ from client_query_cache._types import (
     PositiveFloat,
     PositiveInt,
 )
-from client_query_cache.synchronous import streams as streams_module
-from client_query_cache.synchronous.streams import DatabaseStreamSupervisor
+from client_query_cache.synchronous import _streams as streams_module
+from client_query_cache.synchronous._streams import DatabaseStreamSupervisor
 from tests.epoch_helpers import current_epoch
 from tests.stream_helpers import (
     assert_lag_matches_write_interval,

@@ -30,8 +30,8 @@ from client_query_cache._types import (
     NonNegativeInt,
     PositiveFloat,
 )
-from client_query_cache.asynchronous.manager import CacheManager as AsyncCacheManager
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.asynchronous import CacheManager as AsyncCacheManager
+from client_query_cache.synchronous import CacheManager
 from development.benchmarks.stream_cost.await_commands import AwaitCommandListener
 from development.benchmarks.stream_cost.await_configuration import (
     load_await_configuration,

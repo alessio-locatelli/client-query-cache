@@ -6,7 +6,7 @@ import pytest
 
 from client_query_cache import CacheConfig
 from client_query_cache._types import BsonDict
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous._manager import CacheManager
 from development.benchmarks.stream_cost.oversized_result import (
     MINIMUM_ENCODER_REPETITIONS,
     measure_oversized_result_workload,

@@ -62,12 +62,12 @@ from client_query_cache._shared.wire import (
     UnportableKeyError,
 )
 from client_query_cache._types import NonNegativeInt, PositiveFloat
-from client_query_cache.asynchronous import collection as async_collection
-from client_query_cache.asynchronous import cursors as async_cursors
-from client_query_cache.asynchronous import database as async_database
-from client_query_cache.synchronous import collection as sync_collection
-from client_query_cache.synchronous import cursors as sync_cursors
-from client_query_cache.synchronous import database as sync_database
+from client_query_cache.asynchronous import _collection as async_collection
+from client_query_cache.asynchronous import _cursors as async_cursors
+from client_query_cache.asynchronous import _database as async_database
+from client_query_cache.synchronous import _collection as sync_collection
+from client_query_cache.synchronous import _cursors as sync_cursors
+from client_query_cache.synchronous import _database as sync_database
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable

@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from pymongo import MongoClient
     from pymongo.synchronous.collection import Collection
 
-    from client_query_cache.shared import SharedCacheConnection
+    from client_query_cache._server import SharedCacheConnection
 
 
 class SharedCachedCollection[DocumentType: Mapping[str, Any]](

@@ -32,7 +32,7 @@ from client_query_cache._types import (
     NonNegativeInt,
     PositiveFloat,
 )
-from client_query_cache.synchronous.streams import (
+from client_query_cache.synchronous._streams import (
     ChangeStreamCoordinator,
     DatabaseStreamSupervisor,
 )
@@ -435,7 +435,8 @@ def test_retries_with_backoff_after_a_transient_reopen_failure(
     _wait_until(lambda: supervisor.healthy)
 
 
-_STREAMS_MODULE = "client_query_cache.synchronous.streams"
+_STREAMS_MODULE = "client_query_cache.synchronous._streams"
+_STREAMS_LOGGER = "client_query_cache.synchronous.streams"
 
 
 class _GatedStream(ScriptedStream):
@@ -479,7 +480,7 @@ def test_a_worker_failure_fences_resident_entries_until_a_cleared_stream_reopens
     *,
     enable_telemetry: bool,
 ) -> None:
-    caplog.set_level(logging.ERROR, logger=_STREAMS_MODULE)
+    caplog.set_level(logging.ERROR, logger=_STREAMS_LOGGER)
     failing = _GatedStream([_insert_event(f"{FAILING_MARKER}-1")])
     database = ScriptedDatabase("db", [failing, ScriptedStream([])])
     other = ScriptedDatabase("other", [ScriptedStream([])])
@@ -511,7 +512,7 @@ def test_a_worker_failure_fences_resident_entries_until_a_cleared_stream_reopens
     )
     assert other_supervisor.healthy
     assert cache.is_database_available("other")
-    assert worker_failures(caplog, _STREAMS_MODULE) == [routing_failure]
+    assert worker_failures(caplog, _STREAMS_LOGGER) == [routing_failure]
     [record] = caplog.records
     assert record.__dict__["database"] == "db"
     assert "'db'" in record.getMessage()
@@ -612,7 +613,7 @@ def test_stopping_during_worker_failure_recovery_stays_closed(
     routing_failure: RuntimeError,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.ERROR, logger=_STREAMS_MODULE)
+    caplog.set_level(logging.ERROR, logger=_STREAMS_LOGGER)
     cache = CacheCore()
     stream = ScriptedStream([_insert_event(f"{FAILING_MARKER}-1")])
     database = ScriptedDatabase("db", [stream])
@@ -629,7 +630,7 @@ def test_stopping_during_worker_failure_recovery_stays_closed(
     assert len(database.watch_calls) == 1
     assert supervisor._thread is not None
     assert not supervisor._thread.is_alive()
-    assert worker_failures(caplog, _STREAMS_MODULE) == [routing_failure]
+    assert worker_failures(caplog, _STREAMS_LOGGER) == [routing_failure]
 
 
 def test_a_stop_racing_a_successful_reopen_does_not_report_healthy(

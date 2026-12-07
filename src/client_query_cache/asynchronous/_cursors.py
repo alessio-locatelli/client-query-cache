@@ -9,9 +9,9 @@ from functools import partial
 from inspect import signature
 from typing import TYPE_CHECKING, Any, Self, override
 
-from pymongo.synchronous.aggregation import _CollectionAggregationCommand
-from pymongo.synchronous.command_cursor import CommandCursor
-from pymongo.synchronous.cursor import Cursor
+from pymongo.asynchronous.aggregation import _CollectionAggregationCommand
+from pymongo.asynchronous.command_cursor import AsyncCommandCursor
+from pymongo.asynchronous.cursor import AsyncCursor
 
 from client_query_cache._core.cursor_capture import CursorCapture
 from client_query_cache._core.find_reads import (
@@ -24,18 +24,18 @@ from client_query_cache._core.snapshots import BypassReason
 from client_query_cache._types import NonNegativeInt, PositiveInt
 
 if TYPE_CHECKING:
+    from pymongo.asynchronous.client_session import AsyncClientSession
     from pymongo.message import _GetMore, _Query
-    from pymongo.synchronous.client_session import ClientSession
 
-    from client_query_cache.synchronous.collection import CachedCollection
+    from client_query_cache.asynchronous._collection import CachedCollection
 
-_FIND_PARAMETERS = tuple(signature(Cursor).parameters)
+_FIND_PARAMETERS = tuple(signature(AsyncCursor).parameters)
 _SUPPORTED_FIND_OPTIONS = frozenset(
     {"filter", "projection", "skip", "limit", "sort", "collation", "session"}
 )
 
 
-class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
+class CachedCursor[DocumentType: Mapping[str, Any]](AsyncCursor[DocumentType]):
     def __init__(
         self, view: CachedCollection[DocumentType], *args: object, **kwargs: object
     ) -> None:
@@ -48,7 +48,7 @@ class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
         supplied = {*_FIND_PARAMETERS[1 : 1 + len(args)], *kwargs}
         self._unsupported = bool(supplied - _SUPPORTED_FIND_OPTIONS)
 
-    def _prepare(self) -> None:
+    async def _prepare(self) -> None:
         self._prepared = True
         unsupported = (
             self._unsupported
@@ -91,7 +91,7 @@ class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
             )
         metadata = None
         if reason is None:
-            eligibility = self._view._cache_eligibility()
+            eligibility = await self._view._cache_eligibility()
             if isinstance(eligibility, BypassReason):
                 reason = eligibility
             else:
@@ -142,20 +142,20 @@ class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
         self._read_preference = forced.read_preference
 
     @override
-    def _refresh(self) -> NonNegativeInt:
+    async def _refresh(self) -> NonNegativeInt:
         try:
             if not self._prepared and not self._killed:
-                self._prepare()
-            return super()._refresh()
+                await self._prepare()
+            return await super()._refresh()
         except BaseException:
-            self.close()
+            await self.close()
             raise
 
     @override
-    def _send_message(self, operation: _Query | _GetMore) -> None:
+    async def _send_message(self, operation: _Query | _GetMore) -> None:
         self._receiving = True
         try:
-            super()._send_message(operation)
+            await super()._send_message(operation)
         finally:
             self._receiving = False
 
@@ -165,10 +165,10 @@ class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
             self._capture = None
 
     @override
-    def next(self) -> DocumentType:
+    async def next(self) -> DocumentType:
         try:
-            document = super().next()
-        except StopIteration:
+            document = await super().next()
+        except StopAsyncIteration:
             self._finish_capture()
             raise
         if self._capture is not None:
@@ -177,11 +177,11 @@ class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
         return document
 
     @override
-    def _next_batch(
+    async def _next_batch(
         self, documents: list[DocumentType], total: NonNegativeInt | None = None
     ) -> bool:
         start = len(documents)
-        available = super()._next_batch(documents, total)
+        available = await super()._next_batch(documents, total)
         if self._capture is not None:
             for index in range(start, len(documents)):
                 self._capture.append(documents[index])
@@ -189,8 +189,8 @@ class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
         return available
 
     @override
-    def close(self) -> None:
-        super().close()
+    async def close(self) -> None:
+        await super().close()
         if not self._receiving:
             if self._capture is not None:
                 self._capture.abandon()
@@ -198,15 +198,17 @@ class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
             self._data.clear()
 
     @override
-    def rewind(self) -> Self:
-        super().rewind()
+    async def rewind(self) -> Self:
+        await super().rewind()
         self._prepared = False
         self._read_concern = self.collection.read_concern
         self._read_preference = None
         return self
 
     @override
-    def _clone_base(self, session: ClientSession | None) -> CachedCursor[DocumentType]:
+    def _clone_base(
+        self, session: AsyncClientSession | None
+    ) -> CachedCursor[DocumentType]:
         clone = CachedCursor(self._view, session=session)
         clone._unsupported = self._unsupported
         return clone
@@ -218,8 +220,8 @@ class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
         return self
 
     @override
-    def add_option(self, mask: int) -> Self:
-        super().add_option(mask)
+    async def add_option(self, mask: int) -> Self:
+        await super().add_option(mask)
         self._unsupported = True
         return self
 
@@ -230,7 +232,9 @@ class CachedCursor[DocumentType: Mapping[str, Any]](Cursor[DocumentType]):
         return self
 
 
-class CachedCommandCursor[DocumentType: Mapping[str, Any]](CommandCursor[DocumentType]):
+class CachedCommandCursor[DocumentType: Mapping[str, Any]](
+    AsyncCommandCursor[DocumentType]
+):
     def __init__(
         self, *args: object, capture: CursorCapture | None = None, **kwargs: object
     ) -> None:
@@ -244,42 +248,42 @@ class CachedCommandCursor[DocumentType: Mapping[str, Any]](CommandCursor[Documen
             self._capture = None
 
     @override
-    def _send_message(self, operation: _GetMore) -> None:
+    async def _send_message(self, operation: _GetMore) -> None:
         self._receiving = True
         try:
-            super()._send_message(operation)
+            await super()._send_message(operation)
         finally:
             self._receiving = False
 
     @override
-    def _refresh(self) -> NonNegativeInt:
+    async def _refresh(self) -> NonNegativeInt:
         try:
-            return super()._refresh()
+            return await super()._refresh()
         except BaseException:
-            self.close()
+            await self.close()
             raise
 
     @override
-    def _try_next(self, get_more_allowed: bool) -> DocumentType | None:
-        document = super()._try_next(get_more_allowed)
+    async def _try_next(self, get_more_allowed: bool) -> DocumentType | None:
+        document = await super()._try_next(get_more_allowed)
         if document is not None and self._capture is not None:
             self._capture.append(document)
         self._finish_capture()
         return document
 
     @override
-    def next(self) -> DocumentType:
+    async def next(self) -> DocumentType:
         try:
-            return super().next()
+            return await super().next()
         finally:
             self._finish_capture()
 
     @override
-    def _next_batch(
+    async def _next_batch(
         self, documents: list[DocumentType], total: NonNegativeInt | None = None
     ) -> bool:
         start = len(documents)
-        available = super()._next_batch(documents, total)
+        available = await super()._next_batch(documents, total)
         if self._capture is not None:
             for index in range(start, len(documents)):
                 self._capture.append(documents[index])
@@ -287,15 +291,14 @@ class CachedCommandCursor[DocumentType: Mapping[str, Any]](CommandCursor[Documen
         return available
 
     @override
-    def to_list(self, length: PositiveInt | None = None) -> list[DocumentType]:
-        # Finalize only after native to_list validation and consumption succeed.
-        documents = super().to_list(length)
+    async def to_list(self, length: PositiveInt | None = None) -> list[DocumentType]:
+        documents = await super().to_list(length)
         self._finish_capture()
         return documents
 
     @override
-    def close(self) -> None:
-        super().close()
+    async def close(self) -> None:
+        await super().close()
         if not self._receiving:
             if self._capture is not None:
                 self._capture.abandon()
@@ -303,17 +306,17 @@ class CachedCommandCursor[DocumentType: Mapping[str, Any]](CommandCursor[Documen
             self._data.clear()
 
 
-def aggregate_miss[DocumentType: Mapping[str, Any]](
+async def aggregate_miss[DocumentType: Mapping[str, Any]](
     view: CachedCollection[DocumentType],
     pipeline: Sequence[Mapping[str, Any]],
     capture: CursorCapture,
     kwargs: Mapping[str, object],
-) -> CommandCursor[DocumentType]:
+) -> AsyncCommandCursor[DocumentType]:
     # PyMongo annotates a class but only invokes it as a cursor factory.
     cursor_factory = partial(CachedCommandCursor, capture=capture)
     collection = view._forced_collection_handle()
-    with collection.database.client._tmp_session(None) as session:
-        return collection._aggregate(
+    async with collection.database.client._tmp_session(None) as session:
+        return await collection._aggregate(
             _CollectionAggregationCommand,
             pipeline,
             cursor_factory,  # type: ignore[arg-type]
@@ -328,6 +331,6 @@ def prepare_aggregate[DocumentType: Mapping[str, Any]](
     kwargs: Mapping[str, object],
 ) -> Mapping[str, Any] | None:
     command = _CollectionAggregationCommand(
-        view.raw, CommandCursor, pipeline, dict(kwargs)
+        view.raw, AsyncCommandCursor, pipeline, dict(kwargs)
     )
     return command._collation

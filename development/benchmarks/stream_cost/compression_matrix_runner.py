@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from client_query_cache import CacheConfig
 from client_query_cache._types import BsonDict, NonNegativeFloat, NonNegativeInt
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous import CacheManager
 from development.benchmarks.stream_cost.compression_matrix import (
     CompressionWindowSpec,
     WirePath,
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from pymongo.synchronous.collection import Collection
 
     from client_query_cache._core.snapshots import CacheSnapshot
-    from client_query_cache.synchronous.collection import CachedCollection
+    from client_query_cache.synchronous import CachedCollection
     from development.benchmarks.stream_cost.client import WireCompressor
     from development.benchmarks.stream_cost.compressor_preflight import (
         CompressorPreflightResult,

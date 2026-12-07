@@ -23,9 +23,9 @@ from client_query_cache._core.unique_keys import (
 )
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._types import MaxAwaitTimeMs
-from client_query_cache.synchronous.collection import CachedCollection
-from client_query_cache.synchronous.database import CachedDatabase
-from client_query_cache.synchronous.streams import ChangeStreamCoordinator
+from client_query_cache.synchronous._collection import CachedCollection
+from client_query_cache.synchronous._database import CachedDatabase
+from client_query_cache.synchronous._streams import ChangeStreamCoordinator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

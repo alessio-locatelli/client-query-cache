@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
-import threading
 from typing import TYPE_CHECKING, Any
 
 import bson
 from bson.errors import BSONError
 from pymongo.errors import OperationFailure, PyMongoError
 
+from client_query_cache._core.async_cleanup import join_cleanup
 from client_query_cache._core.errors import (
     StreamLifecycleError,
     StreamStartupError,
@@ -39,43 +40,43 @@ from client_query_cache._core.stream_options import (
     ensure_supported_server,
 )
 from client_query_cache._core.stream_startup import stream_startup_failure_message
-from client_query_cache._types import MaxAwaitTimeMs
+from client_query_cache._types import MaxAwaitTimeMs, NonNegativeFloat
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from pymongo import MongoClient
-    from pymongo.synchronous.change_stream import DatabaseChangeStream
-    from pymongo.synchronous.database import Database
+    from pymongo import AsyncMongoClient
+    from pymongo.asynchronous.change_stream import AsyncDatabaseChangeStream
+    from pymongo.asynchronous.database import AsyncDatabase
 
     from client_query_cache._core.contracts import LocalCacheCore as CacheCore
     from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
 
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("client_query_cache.asynchronous.streams")
 
 
 class DatabaseStreamSupervisor:
     __slots__ = (
         "_backoff",
         "_cache",
+        "_closed_stream",
         "_database",
         "_failure_backoff",
         "_health",
-        "_health_lock",
-        "_lifecycle_lock",
         "_max_await_time_ms",
         "_metadata_cache",
         "_pipeline",
         "_resume_token",
+        "_shutdown_task",
         "_stop_event",
         "_stream",
-        "_thread",
+        "_task",
     )
 
     def __init__(
         self,
-        database: Database[Any],
+        database: AsyncDatabase[Any],
         cache: CacheCore,
         *,
         metadata_cache: NamespaceMetadataCache[Any] | None = None,
@@ -91,9 +92,8 @@ class DatabaseStreamSupervisor:
         self._failure_backoff = copy.copy(self._backoff)
         self._max_await_time_ms = max_await_time_ms
         self._health = StreamHealth.STARTING
-        self._health_lock = threading.Lock()
-        self._lifecycle_lock = threading.RLock()
-        self._stream: DatabaseChangeStream[Any] | None = None
+        self._stream: AsyncDatabaseChangeStream[Any] | None = None
+        self._closed_stream: AsyncDatabaseChangeStream[Any] | None = None
         self._pipeline = (
             pipeline
             if pipeline is not None
@@ -102,29 +102,27 @@ class DatabaseStreamSupervisor:
             )
         )
         self._resume_token: Mapping[str, Any] | None = None
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._stop_event = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+        self._shutdown_task: asyncio.Task[None] | None = None
         self._cache.set_database_available(self._database.name, available=False)
 
     @property
     def healthy(self) -> bool:
-        with self._health_lock:
-            return self._health is StreamHealth.HEALTHY
+        return self._health is StreamHealth.HEALTHY
 
     def health_status(self) -> StreamHealthStatus:
-        with self._health_lock:
-            return public_stream_health(self._health)
+        return public_stream_health(self._health)
 
-    def start(self) -> None:
-        with self._lifecycle_lock:
-            if self._health is not StreamHealth.STARTING:
-                message = "start() may only be called once per supervisor instance"
-                raise StreamLifecycleError(message)
-            self._set_health(StreamHealth.CONNECTING)
+    async def start(self) -> None:
+        if self._health is not StreamHealth.STARTING:
+            message = "start() may only be called once per supervisor instance"
+            raise StreamLifecycleError(message)
+        self._set_health(StreamHealth.CONNECTING)
         self._clear_namespaces_for_database()
         try:
-            ensure_supported_server(self._database.client.server_info())
-            self._open_stream(resume_token=None, use_start_after=False)
+            ensure_supported_server(await self._database.client.server_info())
+            await self._open_stream(resume_token=None, use_start_after=False)
         except StreamStartupError:
             self._set_health(StreamHealth.CLOSED)
             raise
@@ -132,48 +130,75 @@ class DatabaseStreamSupervisor:
             self._set_health(StreamHealth.CLOSED)
             message = stream_startup_failure_message(self._database.name, exc)
             raise StreamStartupError(message) from exc
-        with self._lifecycle_lock:
-            stopped = self._stop_event.is_set()
-            if not stopped:
-                self._set_health(StreamHealth.HEALTHY)
-                self._thread = threading.Thread(
-                    target=self._run,
-                    name=f"client-query-cache-stream-{self._database.name}",
-                    daemon=True,
-                )
-                self._thread.start()
-        if stopped:
-            self.stop()
+        except asyncio.CancelledError:
+            await self.stop()
+            raise
+        if self._stop_event.is_set():
+            await self.stop()
             message = "stop() was called while start() was still connecting"
             raise StreamLifecycleError(message)
+        self._task = asyncio.ensure_future(self._run())
+        self._task.add_done_callback(self._worker_exited)
+        try:
+            await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            await self.stop()
+            raise
 
     def request_stop(self) -> None:
-        with self._lifecycle_lock:
-            self._stop_event.set()
-            self._set_health(StreamHealth.CLOSED)
+        self._stop_event.set()
+        self._set_health(StreamHealth.CLOSED)
+        if self._task is not None:
+            self._task.cancel()
 
-    def stop(self) -> None:
+    async def stop(self) -> None:
         self.request_stop()
-        with self._lifecycle_lock:
-            stream = self._stream
-            thread = self._thread
+        if self._shutdown_task is None or (
+            self._shutdown_task.done() and self._stream is not self._closed_stream
+        ):
+            self._shutdown_task = asyncio.create_task(self._finish_stop())
+        await join_cleanup(self._shutdown_task)
+
+    async def _finish_stop(self) -> None:
+        try:
+            await self._cancel_worker()
+        finally:
+            await self._close_stream()
+
+    async def _cancel_worker(self) -> None:
+        task = self._task
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    async def _close_stream(self) -> None:
+        stream = self._stream
         if stream is not None:
             try:
-                stream.close()
+                await stream.close()
             except PyMongoError:
                 logger.warning(
                     "change stream close failed during shutdown",
                     extra={"database": self._database.name},
                     exc_info=True,
                 )
-        if thread is not None:
-            thread.join()
-        with self._lifecycle_lock:
-            if self._stream is stream:
-                self._stream = None
-            self._set_health(StreamHealth.CLOSED)
+        self._closed_stream = stream
+        self._set_health(StreamHealth.CLOSED)
 
-    def _open_stream(
+    def _set_health(self, health: StreamHealth) -> None:
+        if self._stop_event.is_set():
+            health = StreamHealth.CLOSED
+        if health is self._health:
+            return
+        self._cache.set_database_available(
+            self._database.name, available=health is StreamHealth.HEALTHY
+        )
+        self._health = health
+
+    async def _open_stream(
         self, *, resume_token: Mapping[str, Any] | None, use_start_after: bool
     ) -> None:
         kwargs: dict[str, Any] = {
@@ -186,60 +211,65 @@ class DatabaseStreamSupervisor:
             else:
                 kwargs["resume_after"] = resume_token
         previous_stream = self._stream
-        self._stream = self._database.watch(self._pipeline, **kwargs)
+        self._stream = await self._database.watch(self._pipeline, **kwargs)
         if previous_stream is not None:
             try:
-                previous_stream.close()
+                await previous_stream.close()
             except PyMongoError:
                 pass
 
-        if self._stop_event.is_set():
-            try:
-                self._stream.close()
-            except PyMongoError:
-                pass
-            self._stream = None
-
-    def _set_health(self, health: StreamHealth) -> None:
-        with self._lifecycle_lock:
-            if self._stop_event.is_set():
-                health = StreamHealth.CLOSED
-            if health is self._health:
-                return
-            with self._health_lock:
-                self._cache.set_database_available(
-                    self._database.name, available=health is StreamHealth.HEALTHY
-                )
-                self._health = health
-
-    def _run(self) -> None:
-        recovering = False
+    async def _interruptible_sleep(self, delay: NonNegativeFloat) -> bool:
         try:
-            while not self._stop_event.is_set():
-                try:
-                    if recovering:
-                        recovering = False
-                        self._recover_after_worker_failure()
-                    self._process_events()
-                except Exception as error:  # noqa: BLE001 - Any worker failure must fail closed.
-                    self._record_worker_failure(error)
-                    recovering = True
+            await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
+        except TimeoutError:
+            return False
+        return True
+
+    async def _run(self) -> None:
+        try:
+            self._set_health(StreamHealth.HEALTHY)
+            await self._supervise()
         finally:
             self._set_health(StreamHealth.CLOSED)
 
-    def _process_events(self) -> None:
+    async def _supervise(self) -> None:
+        recovering = False
+        while not self._stop_event.is_set():
+            try:
+                if recovering:
+                    recovering = False
+                    await self._recover_after_worker_failure()
+                await self._process_events()
+            except Exception as error:  # noqa: BLE001 - Any worker failure must fail closed.
+                self._record_worker_failure(error)
+                recovering = True
+
+    def _worker_exited(self, task: asyncio.Task[None]) -> None:
+        self._set_health(StreamHealth.CLOSED)
+        if self._stop_event.is_set():
+            return
+        logger.warning(
+            "change stream worker for database %r exited without manager "
+            "shutdown; reads for this database bypass the cache until the "
+            "manager is recreated",
+            self._database.name,
+            extra={"database": self._database.name},
+            exc_info=None if task.cancelled() else task.exception(),
+        )
+
+    async def _process_events(self) -> None:
         processed = False
         while not self._stop_event.is_set():
             assert self._stream is not None
             if self._cache.enable_telemetry:
                 self._cache.record_stream_poll(self._database.name)
             try:
-                event = self._stream.next()
-            except StopIteration:
-                self._handle_stream_failure()
+                event = await self._stream.next()
+            except StopAsyncIteration:
+                await self._handle_stream_failure()
                 continue
             except PyMongoError:
-                self._handle_stream_failure()
+                await self._handle_stream_failure()
                 continue
             self._resume_token = self._stream.resume_token
             must_reopen = route_change_event(
@@ -254,7 +284,7 @@ class DatabaseStreamSupervisor:
                 processed = True
                 self._failure_backoff.reset()
             if must_reopen:
-                self._reopen_after_invalidate()
+                await self._reopen_after_invalidate()
 
     def _record_worker_failure(self, error: Exception) -> None:
         self._set_health(StreamHealth.RECONNECTING)
@@ -265,11 +295,11 @@ class DatabaseStreamSupervisor:
             exc_info=error,
         )
 
-    def _recover_after_worker_failure(self) -> None:
-        self._stop_event.wait(self._failure_backoff.next_delay())
+    async def _recover_after_worker_failure(self) -> None:
+        await self._interruptible_sleep(self._failure_backoff.next_delay())
         self._resume_token = None
         self._clear_namespaces_for_database()
-        self._reopen_with_backoff(use_start_after=False)
+        await self._reopen_with_backoff(use_start_after=False)
 
     def _record_logical_event_bytes(self, event: Mapping[str, Any]) -> None:
         try:
@@ -282,22 +312,22 @@ class DatabaseStreamSupervisor:
             return
         self._cache.record_logical_event_bytes(self._database.name, encoded_length)
 
-    def _handle_stream_failure(self) -> None:
+    async def _handle_stream_failure(self) -> None:
         if self._stop_event.is_set():
             return
         self._set_health(StreamHealth.RECONNECTING)
         if self._resume_token is None:
             self._clear_namespaces_for_database()
-        self._reopen_with_backoff(use_start_after=False)
+        await self._reopen_with_backoff(use_start_after=False)
 
-    def _reopen_after_invalidate(self) -> None:
+    async def _reopen_after_invalidate(self) -> None:
         self._set_health(StreamHealth.RECONNECTING)
-        self._reopen_with_backoff(use_start_after=True)
+        await self._reopen_with_backoff(use_start_after=True)
 
-    def _reopen_with_backoff(self, *, use_start_after: bool) -> None:
+    async def _reopen_with_backoff(self, *, use_start_after: bool) -> None:
         while not self._stop_event.is_set():
             try:
-                self._open_stream(
+                await self._open_stream(
                     resume_token=self._resume_token, use_start_after=use_start_after
                 )
             except PyMongoError as exc:
@@ -314,7 +344,7 @@ class DatabaseStreamSupervisor:
                     extra={"database": self._database.name, "delay_seconds": delay},
                     exc_info=exc,
                 )
-                if self._stop_event.wait(delay):
+                if await self._interruptible_sleep(delay):
                     return
                 continue
             else:
@@ -342,13 +372,13 @@ class ChangeStreamCoordinator:
         "_max_await_time_ms",
         "_metadata_cache",
         "_pipelines",
-        "_shutdown_complete",
+        "_shutdown_task",
         "_supervisors",
     )
 
     def __init__(
         self,
-        client: MongoClient[Any],
+        client: AsyncMongoClient[Any],
         cache: CacheCore,
         *,
         metadata_cache: NamespaceMetadataCache[Any] | None = None,
@@ -370,18 +400,18 @@ class ChangeStreamCoordinator:
         self._cache = cache
         self._metadata_cache = metadata_cache
         self._activations: dict[
-            str, StreamActivation[DatabaseStreamSupervisor, threading.Event]
+            str, StreamActivation[DatabaseStreamSupervisor, asyncio.Event]
         ] = {}
         self._supervisors: dict[str, DatabaseStreamSupervisor] = {}
         self._closed = False
         self._health_registry = (
             StreamHealthRegistry() if cache.enable_telemetry else None
         )
-        self._lock = threading.Lock()
-        self._shutdown_complete = threading.Event()
+        self._lock = asyncio.Lock()
+        self._shutdown_task: asyncio.Task[None] | None = None
 
-    def activate_database(self, name: str) -> DatabaseStreamSupervisor | None:
-        with self._lock:
+    async def activate_database(self, name: str) -> DatabaseStreamSupervisor | None:
+        async with self._lock:
             if self._closed:
                 raise StreamLifecycleError("coordinator is closed")
             try:
@@ -410,7 +440,7 @@ class ChangeStreamCoordinator:
                 max_await_time_ms=self._max_await_time_ms,
             )
             if activation is None:
-                activation = StreamActivation(supervisor, threading.Event())
+                activation = StreamActivation(supervisor, asyncio.Event())
                 self._activations[name] = activation
             else:
                 activation.supervisor = supervisor
@@ -421,9 +451,9 @@ class ChangeStreamCoordinator:
         published = False
         try:
             try:
-                supervisor.start()
+                await supervisor.start()
             except StreamStartupError:
-                with self._lock:
+                async with self._lock:
                     if not self._closed:
                         activation.retry.failed()
                         if self._health_registry is not None:
@@ -435,7 +465,7 @@ class ChangeStreamCoordinator:
                     exc_info=True,
                 )
                 return None
-            with self._lock:
+            async with self._lock:
                 if self._closed:
                     raise StreamLifecycleError("coordinator is closed")
                 self._supervisors[name] = supervisor
@@ -449,9 +479,9 @@ class ChangeStreamCoordinator:
         finally:
             if not published:
                 try:
-                    supervisor.stop()
+                    await supervisor.stop()
                 finally:
-                    with self._lock:
+                    async with self._lock:
                         if not self._closed and self._health_registry is not None:
                             self._health_registry.record_startup_failure(name)
                         activation.pending = False
@@ -464,28 +494,32 @@ class ChangeStreamCoordinator:
         assert self._health_registry is not None
         return self._health_registry.snapshot(database_name)
 
-    def close(self) -> None:
-        with self._lock:
-            owns_cleanup = not self._closed
-            if owns_cleanup:
-                self._closed = True
-                if self._health_registry is not None:
-                    self._health_registry.close()
-                supervisors = tuple(self._supervisors.values())
-                activations = tuple(self._activations.values())
-                for supervisor in supervisors:
-                    supervisor.request_stop()
-                for activation in activations:
-                    activation.supervisor.request_stop()
-                self._supervisors.clear()
-                self._activations.clear()
-        if not owns_cleanup:
-            self._shutdown_complete.wait()
-            return
-        try:
-            for activation in activations:
-                activation.completion.wait()
+    async def close(self) -> None:
+        if self._shutdown_task is None:
+            self._closed = True
+            if self._health_registry is not None:
+                self._health_registry.close()
+            supervisors = tuple(self._supervisors.values())
+            activations = tuple(self._activations.values())
             for supervisor in supervisors:
-                supervisor.stop()
-        finally:
-            self._shutdown_complete.set()
+                supervisor.request_stop()
+            for activation in activations:
+                activation.supervisor.request_stop()
+            self._shutdown_task = asyncio.create_task(
+                self._finish_close(supervisors, activations)
+            )
+        await join_cleanup(self._shutdown_task)
+
+    async def _finish_close(
+        self,
+        supervisors: tuple[DatabaseStreamSupervisor, ...],
+        activations: tuple[
+            StreamActivation[DatabaseStreamSupervisor, asyncio.Event], ...
+        ],
+    ) -> None:
+        for activation in activations:
+            await activation.completion.wait()
+        for supervisor in supervisors:
+            await supervisor.stop()
+        self._activations.clear()
+        self._supervisors.clear()

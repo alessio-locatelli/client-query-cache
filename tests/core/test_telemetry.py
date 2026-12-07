@@ -9,10 +9,10 @@ from client_query_cache import BypassReason, CacheConfig, CacheConfigurationErro
 from client_query_cache._core import native
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.stream_events import route_change_event
+from client_query_cache._server import SharedCacheConfig
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from client_query_cache._shared_index import SharedOwnerCore
 from client_query_cache._types import NonEmptyStr
-from client_query_cache.shared import SharedCacheConfig
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -12,7 +12,7 @@ from client_query_cache._types import (
     NonNegativeInt,
     PositiveFloat,
 )
-from client_query_cache.synchronous.manager import CacheManager
+from client_query_cache.synchronous._manager import CacheManager
 from development.benchmarks.stream_cost import pair_runner
 from development.benchmarks.stream_cost.calibration import TopologyChangeListener
 from development.benchmarks.stream_cost.client import (
