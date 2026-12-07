@@ -8,7 +8,7 @@
 
 - [ ] 2.1 Apply the `design.md` D1 decisions to the four `__all__` lists, managers, shared managers, and diagnostic types, including the move from `release-1-0-0` described in D6. Verify that each list of public members equals the delta specs' documented sets with a `python -c` `dir()` check.
 - [ ] 2.2 Rename `CacheCoreConfig` to `CacheConfig` everywhere (`git grep -l CacheCoreConfig`), and reshape `register_cache_metrics` per `design.md` D4.
-- [ ] 2.3 Trace every `UnsupportedCacheRequestError` raise site to its supported-read callers per `design.md` D5. Make any escaping path record an `uncanonicalizable_key` bypass, adding a regression test for each.
+- [x] 2.3 Trace every `UnsupportedCacheRequestError` raise site to its supported-read callers per `design.md` D5. Make any escaping path record an `uncanonicalizable_key` bypass, adding a regression test for each.
 - [ ] 2.4 Delete the runtime features listed in `design.md` D2 from Python, the Rust extension, and `_shared_index.pyi`, replace the stream-cost reset with a private discard of lag samples used by stream recovery, apply D3 and D7, and remove orphaned helpers, stubs, and tests of removed mechanics.
 
 ## 3. Tests and benchmarks
