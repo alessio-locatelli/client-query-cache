@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pymongo.synchronous.database import Database
 
@@ -12,23 +12,24 @@ from client_query_cache._core.traversal import (
 from client_query_cache.synchronous._collection import CachedCollection
 
 if TYPE_CHECKING:
-    from client_query_cache.synchronous._manager import CacheManager
-
+    from client_query_cache.synchronous._manager import CacheManager  # noqa: F401 - The base class names it in a forward reference.
 
 _DATABASE_ATTRIBUTE_NAMES = declared_attribute_names(Database)
 
 
-class CachedDatabase[DocumentType: Mapping[str, Any]]:
+class _Subscriptable[Collection](Protocol):
+    def __getitem__(self, name: str, /) -> Collection: ...
+
+
+class DatabaseView[DocumentType: Mapping[str, Any], Manager]:
     __slots__ = ("_database", "_manager")
 
-    def __init__(
-        self, manager: CacheManager[DocumentType], database: Database[DocumentType]
-    ) -> None:
+    def __init__(self, manager: Manager, database: Database[DocumentType]) -> None:
         self._manager = manager
         self._database = database
 
     @property
-    def manager(self) -> CacheManager[DocumentType]:
+    def manager(self) -> Manager:
         return self._manager
 
     @property
@@ -39,9 +40,17 @@ class CachedDatabase[DocumentType: Mapping[str, Any]]:
     def raw(self) -> Database[DocumentType]:
         return self._database
 
-    def __getitem__(self, name: str) -> CachedCollection[DocumentType]:
-        return CachedCollection(self, self._database[name])
-
-    def __getattr__(self, name: str) -> CachedCollection[DocumentType]:
+    def __getattr__[Collection](
+        self: _Subscriptable[Collection], name: str
+    ) -> Collection:
         ensure_subcollection_name(self, name, _DATABASE_ATTRIBUTE_NAMES)
         return self[name]
+
+
+class CachedDatabase[DocumentType: Mapping[str, Any]](
+    DatabaseView[DocumentType, "CacheManager[DocumentType]"]
+):
+    __slots__ = ()
+
+    def __getitem__(self, name: str) -> CachedCollection[DocumentType]:
+        return CachedCollection(self, self._database[name])

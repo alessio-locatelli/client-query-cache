@@ -67,6 +67,12 @@ Minor releases may cache more request kinds, which changes traffic, hit rates, s
 - Alternative: publish the aliases as a public module. Pros: examples keep the repository's alias names. Cons: adds public API that users do not need.
 - Alternative: bare `int`. Cons: violates the range-annotation requirement.
 
+### D7: Shared views are siblings of process-local views
+
+`SharedCachedDatabase` and `SharedCachedCollection` stop subclassing `CachedDatabase` and `CachedCollection`. Private generic bases in each package's `_database`, `_collection`, and `_cursors` modules hold the navigation, PyMongo handles, request classification, and cursor lifecycle that both kinds share, and are parameterized by the manager and parent view types, so `[name]` lookups, attribute access, `database`, and `manager` report each family's own types. The process-local cache algorithms stay in the process-local classes, and shared `find_one` reuses the common request classification instead of the process-local implementation.
+
+- Alternative: keep the subclassing and override `manager` with type-checker suppressions. Pros: `isinstance` against the process-local classes keeps matching shared views. Cons: the public types promise that a shared view's manager is a `CacheManager`, which it is not, so checked code such as `database.manager.stream_health_snapshot(...)` fails at runtime; freezing that under semantic versioning makes the defect permanent.
+
 ## Implementation notes
 
 - Policy guide: `docs/user/reference/compatibility.md` ("Versioning and compatibility"), last in the Reference navigation. It is linked from the opening of `docs/user/reference/api.md`, from the "Dependency upgrades" section of `docs/user/getting-started/installation.md`, and, through a repository-relative path as in existing entries, from the changelog. The README and installation guide stay concise per their existing requirements.

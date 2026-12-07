@@ -84,11 +84,26 @@ if TYPE_CHECKING:
     from pymongo.monitoring import CommandStartedEvent, CommandSucceededEvent
     from pymongo.synchronous.collection import Collection
 
-    from client_query_cache import CachedCollection
-    from client_query_cache._server import SharedCacheConnection
+    from client_query_cache import (
+        CachedCollection,
+        SharedCacheConnection,
+        SharedCachedCollection,
+    )
     from client_query_cache.asynchronous import (
         CachedCollection as AsyncCachedCollection,
     )
+    from client_query_cache.asynchronous import (
+        SharedCachedCollection as AsyncSharedCachedCollection,
+    )
+
+type _SyncView = (
+    CachedCollection[BsonDict] | SharedCachedCollection[BsonDict] | Collection[BsonDict]
+)
+type _AsyncView = (
+    AsyncCachedCollection[BsonDict]
+    | AsyncSharedCachedCollection[BsonDict]
+    | AsyncCollection[BsonDict]
+)
 
 _HOT_KEYS = 4096
 _DOCUMENT_BYTES = 4096
@@ -522,7 +537,7 @@ def _identity(window: Window, offset: NonNegativeInt) -> NonNegativeInt:
 
 
 def _read_sync(
-    view: CachedCollection[BsonDict] | Collection[BsonDict],
+    view: _SyncView,
     window: Window,
     identity: NonNegativeInt,
 ) -> object:
@@ -553,7 +568,7 @@ def _read_sync(
 
 
 async def _read_async(
-    view: AsyncCachedCollection[BsonDict] | AsyncCollection[BsonDict],
+    view: _AsyncView,
     window: Window,
     identity: NonNegativeInt,
 ) -> object:
@@ -666,7 +681,7 @@ def _measure_sync(window: Window) -> Observation:
         raw = client.public_shared_cache.items.with_options(
             read_concern=ReadConcern("majority")
         )
-        view: CachedCollection[BsonDict] | Collection[BsonDict]
+        view: _SyncView
         if window.path == "shared":
             assert window.connection is not None
             manager = resources.enter_context(
@@ -696,7 +711,7 @@ def _measure_sync(window: Window) -> Observation:
                 ).find_one({"_id": -1})
                 is None
             )
-        cold_view: CachedCollection[BsonDict] | Collection[BsonDict]
+        cold_view: _SyncView
         cold_views = []
         if window.method == "estimated_document_count" and window.workload == "cold":
             for offset in range(window.samples):
@@ -916,7 +931,7 @@ async def _measure_async(
         raw = client.public_shared_cache.items.with_options(
             read_concern=ReadConcern("majority")
         )
-        view: AsyncCachedCollection[BsonDict] | AsyncCollection[BsonDict]
+        view: _AsyncView
         if window.path == "shared":
             assert window.connection is not None
             manager = await resources.enter_async_context(
@@ -946,7 +961,7 @@ async def _measure_async(
                 ).find_one({"_id": -1})
                 is None
             )
-        cold_view: AsyncCachedCollection[BsonDict] | AsyncCollection[BsonDict]
+        cold_view: _AsyncView
         cold_views = []
         if window.method == "estimated_document_count" and window.workload == "cold":
             for offset in range(window.samples):

@@ -20,6 +20,8 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 - `CacheManager.cache_core`, `CacheCore`, `ChangeStreamCoordinator` and `DatabaseStreamSupervisor` are no longer public. Use the manager's `snapshot()`, `stream_cost_snapshot()`, `stream_health_snapshot()` and `active_stream_cost_databases()` for diagnostics.
 - `SharedCacheManager` no longer exposes `cache_core`, `endpoint`, `keys`, `local`, `observation` or `max_entry_bytes`. Use `snapshot()` and `owner_snapshot()` for diagnostics.
 - Implementation modules have underscore names, such as `client_query_cache.synchronous._manager` and `client_query_cache._server`. Import public names from `client_query_cache`, `client_query_cache.synchronous`, `client_query_cache.asynchronous` or `client_query_cache.otel`. Logger names are unchanged.
+- Shared database views no longer have a `shared` attribute. Use `manager`.
+- `SharedCachedDatabase` and `SharedCachedCollection` are no longer subclasses of `CachedDatabase` and `CachedCollection`, because a shared view's manager is not a `CacheManager`. Code that accepts both kinds of view needs a union annotation, and `isinstance` checks against the process-local classes no longer match shared views.
 - `UnsupportedCacheRequestError` is no longer exported. Cached reads do not raise it: a read whose key cannot be cached runs through PyMongo and records an `uncanonicalizable_key` bypass.
 - `CacheSnapshot.entry_count` now includes unique-key aliases, so it can be compared directly with `max_entries`, and `alias_count` is removed.
 - `BypassReason.UNSPECIFIED` is removed. Cached reads never recorded it; every bypass names a specific reason.
@@ -27,6 +29,10 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 - `CacheSnapshot.lifecycle`, `max_entry_bytes` and `max_key_bytes` are removed. A cached read after close raises `CacheClosedError`, but local diagnostics such as `snapshot()` still work after close. `oversized_bypasses` and the decline counters show the effect of the per-entry limits.
 - `StreamCostSnapshot` now contains only `database`, `stream_polls`, `logical_event_bytes` and `invalidations`. Use the `client_query_cache.stream.invalidation_lag` OpenTelemetry gauge for invalidation lag, and `CacheSnapshot.used_bytes` for resident bytes.
 - `reset_stream_cost_statistics()` and `CacheConfig.lag_capture_window_config` are removed. Stream-cost counters are cumulative; subtract an earlier snapshot to measure an interval. Invalidation-lag percentiles use each database's most recent 1,000 samples.
+
+### Features
+
+- `SharedCachedDatabase` is exported from `client_query_cache` and `client_query_cache.asynchronous`, so applications can annotate the database views that `SharedCacheManager[database]` returns. A shared view's `manager` and `database` properties, its `[name]` lookups and its attribute access report the shared types.
 
 ### Bug fixes
 

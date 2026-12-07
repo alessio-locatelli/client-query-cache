@@ -13,6 +13,8 @@ from client_query_cache import (
     CachedCollection,
     CachedDatabase,
     CacheManager,
+    SharedCachedCollection,
+    SharedCachedDatabase,
     SharedCacheManager,
 )
 from client_query_cache.asynchronous import (
@@ -23,6 +25,12 @@ from client_query_cache.asynchronous import (
 )
 from client_query_cache.asynchronous import (
     CacheManager as AsyncCacheManager,
+)
+from client_query_cache.asynchronous import (
+    SharedCachedCollection as AsyncSharedCachedCollection,
+)
+from client_query_cache.asynchronous import (
+    SharedCachedDatabase as AsyncSharedCachedDatabase,
 )
 from client_query_cache.asynchronous import (
     SharedCacheManager as AsyncSharedCacheManager,
@@ -86,6 +94,18 @@ def public_members(cls: type) -> set[str]:
         pytest.param(AsyncCachedDatabase, DATABASE_MEMBERS, id="async-database"),
         pytest.param(CachedCollection, COLLECTION_MEMBERS, id="sync-collection"),
         pytest.param(AsyncCachedCollection, COLLECTION_MEMBERS, id="async-collection"),
+        pytest.param(SharedCachedDatabase, DATABASE_MEMBERS, id="sync-shared-database"),
+        pytest.param(
+            AsyncSharedCachedDatabase, DATABASE_MEMBERS, id="async-shared-database"
+        ),
+        pytest.param(
+            SharedCachedCollection, COLLECTION_MEMBERS, id="sync-shared-collection"
+        ),
+        pytest.param(
+            AsyncSharedCachedCollection,
+            COLLECTION_MEMBERS,
+            id="async-shared-collection",
+        ),
     ],
 )
 def test_public_members_match_the_documented_surface(
@@ -148,12 +168,18 @@ import client_query_cache
 assert client_query_cache.SharedCacheServer is not None
 assert "SharedCacheManager" in dir(client_query_cache)
 assert "SharedCachedCollection" in dir(client_query_cache)
+assert "SharedCachedDatabase" in dir(client_query_cache)
 assert "client_query_cache._shared.adapters" not in sys.modules
 assert "client_query_cache.asynchronous" not in sys.modules
-from client_query_cache import SharedCachedCollection, SharedCacheManager
+from client_query_cache import (
+    SharedCachedCollection,
+    SharedCachedDatabase,
+    SharedCacheManager,
+)
 from client_query_cache.synchronous import _shared
 
 assert SharedCachedCollection is _shared.SharedCachedCollection
+assert SharedCachedDatabase is _shared.SharedCachedDatabase
 assert SharedCacheManager is _shared.SharedCacheManager
 """,
         ],

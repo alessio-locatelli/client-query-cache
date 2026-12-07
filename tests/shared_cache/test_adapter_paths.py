@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack
 from dataclasses import replace
 from functools import partial
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -231,7 +231,7 @@ def test_complete_namespace_results_are_reused(
     client: MongoClient[BsonDict],
     start_owner: Callable[..., Owner],
     seeded_database: str,
-    read: Callable[[SharedCachedCollection[BsonDict]], object],
+    read: Callable[[SharedCachedCollection[BsonDict, Any]], object],
 ) -> None:
     owner = start_owner()
     manager = open_manager(client, owner)
@@ -538,7 +538,8 @@ async def shared_find_view(
     mongodb_uri: MongoDbUri,
 ) -> AsyncIterator[
     tuple[
-        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
+        SharedCachedCollection[BsonDict, Any]
+        | AsyncSharedCachedCollection[BsonDict, Any],
         Owner,
     ]
 ]:
@@ -553,7 +554,8 @@ async def shared_find_view(
             )
             stack.callback(manager.close)
             view: (
-                SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict]
+                SharedCachedCollection[BsonDict, Any]
+                | AsyncSharedCachedCollection[BsonDict, Any]
             ) = manager[seeded_database][COLLECTION]
         else:
             async_manager = await stack.enter_async_context(
@@ -584,7 +586,8 @@ async def shared_find_view(
 )
 async def test_shared_find_reuses_prepared_family(
     shared_find_view: tuple[
-        SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict],
+        SharedCachedCollection[BsonDict, Any]
+        | AsyncSharedCachedCollection[BsonDict, Any],
         Owner,
     ],
     raw_key_traversals: list[NonNegativeInt],

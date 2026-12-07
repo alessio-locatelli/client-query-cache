@@ -44,7 +44,7 @@ from development.benchmarks.stream_cost.topology import (
 if TYPE_CHECKING:
     from multiprocessing.synchronize import Barrier
 
-    from client_query_cache._server import SharedCacheConnection
+    from client_query_cache import SharedCacheConnection
 
 _BARRIER: Barrier
 _WORKERS = 8

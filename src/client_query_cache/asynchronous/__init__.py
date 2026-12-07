@@ -40,6 +40,7 @@ __all__ = [
     "SharedCacheManager",
     "SharedCacheStatistics",
     "SharedCachedCollection",
+    "SharedCachedDatabase",
     "SharedCapacityUsage",
     "SharedDatabaseHealth",
     "SharedOwnerSnapshot",
@@ -50,11 +51,15 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from ._shared import SharedCachedCollection, SharedCacheManager
+    from ._shared import (
+        SharedCachedCollection,
+        SharedCachedDatabase,
+        SharedCacheManager,
+    )
 
 
 def __getattr__(name: str) -> object:
-    if name in {"SharedCacheManager", "SharedCachedCollection"}:
+    if name in {"SharedCacheManager", "SharedCachedCollection", "SharedCachedDatabase"}:
         from . import _shared  # noqa: PLC0415 - Resolve shared exports after both adapter packages initialize.
 
         return getattr(_shared, name)

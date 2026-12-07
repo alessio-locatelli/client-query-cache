@@ -7,7 +7,7 @@ import time
 from collections.abc import Awaitable
 from contextlib import AsyncExitStack, asynccontextmanager
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 from bson.codec_options import CodecOptions
@@ -48,7 +48,6 @@ if TYPE_CHECKING:
     )
     from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
-    from typing import Any
 
     from pymongo.asynchronous.collection import AsyncCollection
     from pymongo.monitoring import (
@@ -64,7 +63,9 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-type View = SharedCachedCollection[BsonDict] | AsyncSharedCachedCollection[BsonDict]
+type View = (
+    SharedCachedCollection[BsonDict, Any] | AsyncSharedCachedCollection[BsonDict, Any]
+)
 type Method = Literal[
     "find_one",
     "identity",
