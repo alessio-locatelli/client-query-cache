@@ -277,9 +277,7 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
         self._check_unclosed()
         if not self._attached:
             try:  # noqa: PLW0717 - Close every partial attachment on failure or cancellation.
-                self._endpoint = await AsyncEndpoint.attach(
-                    self._endpoint.config, require_owner=False
-                )
+                self._endpoint = await AsyncEndpoint.attach(self._endpoint.config)
                 try:
                     if self._endpoint.connected:
                         self._local = await AsyncLocalIndex.attach(

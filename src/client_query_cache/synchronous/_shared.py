@@ -78,7 +78,7 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
     def __init__(
         self, client: MongoClient[DocumentType], connection: SharedCacheConnection
     ) -> None:
-        endpoint = SyncEndpoint(connection._attachment, require_owner=False)
+        endpoint = SyncEndpoint(connection._attachment)
         try:
             local = (
                 LocalIndex.attach(connection._attachment)

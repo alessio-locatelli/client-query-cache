@@ -118,7 +118,7 @@ async def closed_endpoint(
     endpoint: AsyncEndpoint, request: pytest.FixtureRequest
 ) -> SyncEndpoint | AsyncEndpoint:
     if request.param == "sync":
-        synchronous = SyncEndpoint(endpoint.config, require_owner=False)
+        synchronous = SyncEndpoint(endpoint.config)
         synchronous.close()
         return synchronous
     await endpoint.close()
@@ -137,7 +137,7 @@ def test_closed_endpoints_discard_one_way_messages(
 def test_sync_close_rejects_a_connection_finishing_its_handshake(
     endpoint: AsyncEndpoint, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    synchronous = SyncEndpoint(endpoint.config, require_owner=False)
+    synchronous = SyncEndpoint(endpoint.config)
     opened: list[socket.socket] = []
 
     def handshake(
@@ -250,10 +250,10 @@ async def test_incompatible_handshake_is_a_hard_error(
 ) -> None:
     if asynchronous:
         with pytest.raises(ProtocolError, match="version"):
-            await AsyncEndpoint.attach(incompatible_peer, require_owner=False)
+            await AsyncEndpoint.attach(incompatible_peer)
     else:
         with pytest.raises(ProtocolError, match="version"):
-            SyncEndpoint(incompatible_peer, require_owner=False)
+            SyncEndpoint(incompatible_peer)
 
 
 def test_admission_recovery_expires_without_changing_diagnostic_counters(
