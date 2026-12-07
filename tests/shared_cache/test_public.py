@@ -638,6 +638,48 @@ async def test_default_identity_reads_preserve_policy_and_codec_bypasses(
     assert manager.observation.bypasses[SharedBypassReason(reason)] == 1
 
 
+@pytest.mark.parametrize(
+    ("options", "arguments", "reason"),
+    [
+        pytest.param(
+            {
+                "codec_options": CodecOptions(
+                    tz_aware=True, tzinfo=_UnhashableUTC(0, "UTC")
+                )
+            },
+            {},
+            SharedBypassReason.UNCANONICALIZABLE_KEY,
+            id="uncanonicalizable-codec",
+        ),
+        pytest.param(
+            {},
+            {"maxTimeMS": 10_000},
+            SharedBypassReason.UNSUPPORTED_OPTIONS,
+            id="unsupported-option",
+        ),
+    ],
+)
+async def test_estimated_count_bypasses_with_its_reason(
+    manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
+    seeded_database: DatabaseName,
+    options: dict[str, Any],
+    arguments: dict[str, Any],
+    reason: SharedBypassReason,
+) -> None:
+    if isinstance(manager, AsyncSharedCacheManager):
+        async_raw = manager.client[seeded_database]["catalogue"].with_options(**options)
+        count = await manager.get_cached_collection(async_raw).estimated_document_count(
+            **arguments
+        )
+        expected = await async_raw.estimated_document_count()
+    else:
+        raw = manager.client[seeded_database]["catalogue"].with_options(**options)
+        count = manager.get_cached_collection(raw).estimated_document_count(**arguments)
+        expected = raw.estimated_document_count()
+    assert count == expected
+    assert reason_totals(manager.snapshot())[reason] == 1
+
+
 async def test_default_identity_reads_refresh_collection_collation(
     manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
     seeded_database: DatabaseName,

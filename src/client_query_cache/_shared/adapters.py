@@ -1105,7 +1105,11 @@ class SharedCachedCollection[DocumentType: Mapping[str, Any]](
         reason = self._request_bypass_reason(
             session=None, has_unsupported_options=bool(kwargs)
         )
-        discriminator = canonicalize(("estimated_document_count", self._codec_identity))
+        discriminator = None
+        if reason is None:
+            discriminator, reason = _prepare_key(
+                ("estimated_document_count", self._codec_identity)
+            )
         return self._read_namespace(
             discriminator,
             reason,
@@ -1430,7 +1434,11 @@ class AsyncSharedCachedCollection[DocumentType: Mapping[str, Any]](
         reason = self._request_bypass_reason(
             session=None, has_unsupported_options=bool(kwargs)
         )
-        discriminator = canonicalize(("estimated_document_count", self._codec_identity))
+        discriminator = None
+        if reason is None:
+            discriminator, reason = _prepare_key(
+                ("estimated_document_count", self._codec_identity)
+            )
         return await self._read_namespace(
             discriminator,
             reason,

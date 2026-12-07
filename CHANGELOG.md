@@ -13,6 +13,10 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 
 ## Unreleased
 
+### Bug fixes
+
+- A shared view's `estimated_document_count()` no longer raises an error when the collection's codec options include an unhashable `tzinfo`. The read runs through PyMongo and records an `uncanonicalizable_key` bypass, as process-local views already did.
+
 ### Performance
 
 - Minor performance improvements to cached read preparation, shared-cache owner startup, and connection cleanup.

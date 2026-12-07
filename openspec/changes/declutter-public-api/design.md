@@ -90,7 +90,7 @@ The user chose this over keeping them as private hooks. The lag-window configura
 
 Supported reads already classify the error as an `uncanonicalizable_key` bypass, and the shared coordinator converts it into a protocol error.
 
-- Unknown: whether any supported read path, such as shared-adapter key encoding, lets it escape. Task 2.3 traces every raise site. Any escape becomes a bypass, with a regression test.
+- Resolved by task 2.3: the Python canonicalizer raise sites are guarded by `_prepare_key`, `is_canonicalizable`, identity normalization, codec identity, and the find-one shape guard, and unique-key definitions and collations come from server metadata that always canonicalizes. The native core raises it only for an identity that callers have already checked or, for writes, catches it itself. One path escaped: a shared view's `estimated_document_count()` canonicalized its codec identity without a guard, so a codec with an unhashable `tzinfo` raised the error to the application. It now records an `uncanonicalizable_key` bypass, like the process-local view, which leaves the codec out of that key. A sweep of every supported read with NaN, `None`, nested NaN, `Decimal128('NaN')`, and an unhashable codec, against process-local managers with and without retention limits and shared managers in both execution models, found no other escape.
 
 ### D6: The stream-class removal moves here
 
