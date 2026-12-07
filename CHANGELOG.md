@@ -41,6 +41,7 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 ### Performance
 
 - Minor performance improvements to cached read preparation, shared-cache owner startup, and connection cleanup.
+- Results that a worker reads just before it closes its `SharedCacheManager` now reach the shared cache, so short-lived workers also warm it for the others.
 
 ## [0.14.3] - 2026-11-26
 

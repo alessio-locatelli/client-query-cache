@@ -137,8 +137,6 @@ def _reader_main(
                 "misses": local_observation(manager).misses,
             }
         )
-        if mode == "admit":
-            connection.recv()
         manager.close()
 
 
@@ -464,12 +462,8 @@ def test_a_replacement_worker_reuses_group_entries(
     start_owner: Callable[..., Owner], seeded_database: str, mongodb_uri: MongoDbUri
 ) -> None:
     owner = start_owner()
-    first, first_connection = _spawn_reader(
-        owner, mongodb_uri, seeded_database, "admit"
-    )
+    first, first_connection = _spawn_reader(owner, mongodb_uri, seeded_database, "read")
     admitted = cast("Payload", first_connection.recv())
-    wait_for(lambda: owner.observation()["cache"]["entry_count"] == DOCUMENTS)
-    first_connection.send(None)
     first.join(10)
     replacement, connection = _spawn_reader(owner, mongodb_uri, seeded_database, "read")
     reused = cast("Payload", connection.recv())

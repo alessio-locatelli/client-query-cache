@@ -221,9 +221,9 @@ def polling_loop(
         loop.sweeps.append(now)
         sweep(owner, now)
 
-    def record_drain(owner: SharedCacheOwner, *, all_pending: bool = False) -> None:
+    def record_drain(owner: SharedCacheOwner) -> None:
         loop.drains.append(loop.monotonic())
-        drain(owner, all_pending=all_pending)
+        drain(owner)
 
     instance._admission_poll_until = _POLL_QUIET_MS / 1000
     monkeypatch.setattr(coordinator, "time", loop)
@@ -2057,6 +2057,38 @@ def test_damaged_queue_positions_detach_only_the_control_peer(
     wait_for(lambda: shared_owner.counters.protocol_errors == 1)
     assert control.sock.recv(1) == b""
     assert endpoints(shared_owner).request({"op": "observe"}) is not None
+
+
+def test_closing_a_control_session_admits_all_its_queued_records(
+    session: _Session, local_miss: Message, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(SharedCacheOwner, "_drain_admissions", Mock())
+    frame = encode_frame({**local_miss, "v": 1, "id": 0})
+    records = session.owner.config.limits.requests_per_connection + 1
+    for _record in range(records):
+        assert session.control.reader.enqueue_admission(frame)
+    session.control.sock.close()
+
+    wait_for(lambda: not session.owner._rings)
+    assert session.owner.counters.admissions == records
+    assert session.local(0) == local_miss["value"]
+
+
+def test_malformed_records_queued_before_close_are_rejected(
+    shared_owner: SharedCacheOwner,
+    writable_control: tuple[ControlAttachment, NonNegativeInt],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(SharedCacheOwner, "_drain_admissions", Mock())
+    control, _descriptor = writable_control
+    assert control.reader.enqueue_admission(
+        encode_frame({"v": 1, "id": 1, "op": "admit-local"})
+    )
+    control.sock.close()
+
+    wait_for(lambda: not shared_owner._connections)
+    assert shared_owner.counters.protocol_errors == 1
+    assert not shared_owner._rings
 
 
 @pytest.mark.parametrize(

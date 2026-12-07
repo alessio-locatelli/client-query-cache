@@ -160,9 +160,13 @@ class PausableOwner(SharedCacheOwner):
         super()._sweep(self._wait_if_paused(now))
 
     @override
-    def _drain_admissions(self, *, all_pending: bool = False) -> None:
+    def _drain_admission_queues(
+        self,
+        connections: tuple[_Connection, ...],
+        max_frames: NonNegativeInt | None,
+    ) -> bool:
         self._wait_if_paused(time.monotonic())
-        super()._drain_admissions(all_pending=all_pending)
+        return super()._drain_admission_queues(connections, max_frames)
 
 
 def pause_owner(owner: SharedCacheOwner, seconds: PositiveFloat) -> NonNegativeFloat:
@@ -387,7 +391,9 @@ class _ControlChannel:
         if request != "close":
             # A startup sample must include all frames posted before workers
             # announced readiness, including the last unswept batch.
-            self._owner._drain_admissions(all_pending=True)
+            self._owner._drain_admission_queues(
+                tuple(self._owner._connections.values()), None
+            )
             self._connection.send(
                 _control(self._owner, self._proxy, self._lag, cast("Message", request))
             )
