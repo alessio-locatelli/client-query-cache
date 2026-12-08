@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from client_query_cache._shared_index import FindKeyEncoder
 
-PROTOCOL_VERSION: Final = 1
+PROTOCOL_VERSION: Final = 2
 _LENGTH = struct.Struct("<I")
 LENGTH_BYTES: Final = _LENGTH.size
 _WIRE_OPTIONS: CodecOptions[dict[str, object]] = CodecOptions(tz_aware=False)
@@ -73,6 +73,12 @@ class UnportableKeyError(ValueError):
 
 class ProtocolError(ValueError):
     pass
+
+
+class ProtocolVersionError(ProtocolError):
+    def __init__(self, message: dict[str, object]) -> None:
+        super().__init__("unsupported protocol version")
+        self.message = message
 
 
 def _registry_is_empty(identity: _TypeRegistryIdentity) -> bool:
@@ -339,5 +345,5 @@ def decode_frame(body: bytes | memoryview) -> dict[str, object]:
     except KeyError as error:
         raise ProtocolError("frame has no protocol version") from error
     if version != PROTOCOL_VERSION:
-        raise ProtocolError("unsupported protocol version")
+        raise ProtocolVersionError(message)
     return message

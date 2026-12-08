@@ -15,6 +15,7 @@ from pymongo.errors import PyMongoError
 
 from client_query_cache._shared.attachment import SyncEndpoint
 from client_query_cache._shared.wire import (
+    PROTOCOL_VERSION,
     ProtocolError,
     encode_frame,
     encode_key,
@@ -507,7 +508,7 @@ class FaultTrial:
         frames = (
             struct.pack("<I", 5) + b"\x05\x00\x00\x00\xff",
             struct.pack("<I", 10**8),
-            encode_frame({"v": 2, "id": 1, "op": "hello"}),
+            encode_frame({"v": PROTOCOL_VERSION + 1, "id": 1, "op": "hello"}),
         )
         for frame in frames:
             with raw_connection(self.attachment, authenticate=False) as peer:
@@ -523,7 +524,9 @@ class FaultTrial:
         with raw_connection(self.attachment, authenticate=True) as peer:
             peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             self.events["injection"] = time.monotonic()
-            peer.sendall(encode_frame({"v": 1, "id": 1, "op": "observe"}) * 64)
+            peer.sendall(
+                encode_frame({"v": PROTOCOL_VERSION, "id": 1, "op": "observe"}) * 64
+            )
             _require(closed_peer(peer), "slow peer remained attached")
             _require(
                 any(probe["hit"] for probe in self.workers()),

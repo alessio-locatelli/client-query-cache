@@ -37,6 +37,7 @@ from client_query_cache._shared.wire import (
     PROTOCOL_VERSION,
     KeyCache,
     ProtocolError,
+    ProtocolVersionError,
     decode_frame,
     decode_key,
     decode_queued_frame,
@@ -865,6 +866,9 @@ class SharedCacheOwner:
         connection.inbox += chunk
         try:
             messages = self._frames(connection)
+        except ProtocolVersionError as error:
+            self._reject_version(connection, error.message)
+            return
         except ProtocolError:
             self._reject(connection)
             return
@@ -924,6 +928,13 @@ class SharedCacheOwner:
     def _reject(self, connection: _Connection) -> None:
         self.detach(connection)
 
+    def _reject_version(self, connection: _Connection, message: Message) -> None:
+        if connection.session is None:
+            reply = _version_rejection(message)
+            if reply is not None and self._enqueue(connection, reply):
+                self._flush(connection)
+        self._reject(connection)
+
     def serve(self, control: Connection) -> None:
         self._selector.register(control.fileno(), selectors.EVENT_READ, control)
         next_sweep = 0.0
@@ -969,6 +980,25 @@ class SharedCacheOwner:
                 self.client.close()
                 if self._lock_file is not None:
                     self._lock_file.close()
+
+
+def _version_rejection(message: Message) -> Message | None:
+    try:
+        if message["op"] != "hello":
+            return None
+        request_id = message["id"]
+    except KeyError:
+        return None
+    version = message["v"]
+    return {
+        "v": version,
+        "id": request_id,
+        "r": "error",
+        "reason": (
+            f"worker protocol version {version} differs from owner protocol "
+            f"version {PROTOCOL_VERSION}"
+        ),
+    }
 
 
 def _capture_word(value: object) -> NonNegativeInt:

@@ -21,6 +21,7 @@ from pymongo import MongoClient
 from client_query_cache._core.codec import encode_value
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._server import SharedCacheConnection
+from client_query_cache._shared import attachment, wire
 from client_query_cache._shared.adapters import (
     METADATA_REFRESH,
     OWNER_UNAVAILABLE,
@@ -32,10 +33,11 @@ from client_query_cache._shared.attachment import (
     InheritedAttachmentError,
     LocalIndex,
     SyncEndpoint,
+    control_handshake,
 )
 from client_query_cache._shared.diagnostics import SharedBypassReason
 from client_query_cache._shared.shared_index import SharedIndexLimits
-from client_query_cache._shared.wire import encode_frame, encode_key
+from client_query_cache._shared.wire import PROTOCOL_VERSION, encode_frame, encode_key
 from client_query_cache._types import BsonDict
 from client_query_cache.synchronous._shared import SharedCacheManager
 from development.benchmarks.stream_cost.shared_cache.safety import (
@@ -78,6 +80,10 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 _PAST_RETRY_SECONDS = 0.15
+_VERSION_MISMATCH = (
+    f"worker protocol version {PROTOCOL_VERSION + 1} differs from owner protocol "
+    f"version {PROTOCOL_VERSION}"
+)
 _SHARED_INDEX = SharedIndexLimits(
     slots=256, arena_bytes=4 * 1024 * 1024, namespaces=4, ring_tokens=1024
 )
@@ -482,7 +488,7 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
     ready(manager, seeded_database)
     slow = _raw_connection(owner.attachment(), authenticate=True)
     slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4_096)
-    request = encode_frame({"v": 1, "id": 1, "op": "observe"})
+    request = encode_frame({"v": PROTOCOL_VERSION, "id": 1, "op": "observe"})
     slow.sendall(request * 64)
 
     assert _closed(slow)
@@ -511,35 +517,48 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
             id="oversized",
         ),
         pytest.param(
-            lambda _database: [encode_frame({"v": 2, "id": 1, "op": "hello"})],
+            lambda _database: [
+                encode_frame({"v": PROTOCOL_VERSION + 1, "id": 1, "op": "hello"})
+            ],
             False,
             id="version",
         ),
         pytest.param(
-            lambda _database: [encode_frame({"v": 1, "id": 1, "op": "observe"})],
+            lambda _database: [
+                encode_frame({"v": PROTOCOL_VERSION, "id": 1, "op": "observe"})
+            ],
             False,
             id="unauthenticated",
         ),
         pytest.param(
-            lambda _database: [encode_frame({"v": 1, "id": 1, "op": "rename"})],
+            lambda _database: [
+                encode_frame({"v": PROTOCOL_VERSION, "id": 1, "op": "rename"})
+            ],
             True,
             id="unknown-op",
         ),
         pytest.param(
-            lambda _database: [encode_frame({"v": 1, "op": "observe"})],
+            lambda _database: [encode_frame({"v": PROTOCOL_VERSION, "op": "observe"})],
             True,
             id="missing-id",
         ),
         pytest.param(
             lambda _database: [
-                encode_frame({"v": 1, "id": 1, "op": "select-identity"})
+                encode_frame({"v": PROTOCOL_VERSION, "id": 1, "op": "select-identity"})
             ],
             True,
             id="missing-field",
         ),
         pytest.param(
             lambda _database: [
-                encode_frame({"v": 1, "id": 1, "op": "metadata", "ns": "db.collection"})
+                encode_frame(
+                    {
+                        "v": PROTOCOL_VERSION,
+                        "id": 1,
+                        "op": "metadata",
+                        "ns": "db.collection",
+                    }
+                )
             ],
             True,
             id="namespace",
@@ -547,7 +566,13 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
         pytest.param(
             lambda _database: [
                 encode_frame(
-                    {"v": 1, "id": 1, "op": "admit", "handle": 1, "value": "text"}
+                    {
+                        "v": PROTOCOL_VERSION,
+                        "id": 1,
+                        "op": "admit",
+                        "handle": 1,
+                        "value": "text",
+                    }
                 )
             ],
             True,
@@ -557,7 +582,7 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
             lambda database: [
                 encode_frame(
                     {
-                        "v": 1,
+                        "v": PROTOCOL_VERSION,
                         "id": 1,
                         "op": "select-find",
                         "ns": [database, COLLECTION],
@@ -575,7 +600,7 @@ def test_a_slow_reader_is_detached_without_blocking_peers(
                 lambda database, identity=identity: [
                     encode_frame(
                         {
-                            "v": 1,
+                            "v": PROTOCOL_VERSION,
                             "id": 1,
                             "op": "select-identity",
                             "ns": [database, COLLECTION],
@@ -624,6 +649,74 @@ def test_unauthorized_or_conflicting_attachments_fail_visibly(
 
     with pytest.raises(AttachmentConfigurationError, match=message):
         SyncEndpoint(owner.attachment(**change))
+
+
+@pytest.fixture
+def upgrade_worker(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    def upgrade() -> None:
+        monkeypatch.setattr(wire, "PROTOCOL_VERSION", PROTOCOL_VERSION + 1)
+        monkeypatch.setattr(attachment, "PROTOCOL_VERSION", PROTOCOL_VERSION + 1)
+
+    return upgrade
+
+
+@pytest.mark.parametrize(
+    "attach",
+    [
+        pytest.param(SyncEndpoint, id="sync"),
+        pytest.param(
+            lambda config: asyncio.run(AsyncEndpoint.attach(config)), id="async"
+        ),
+        pytest.param(control_handshake, id="control"),
+    ],
+)
+def test_another_protocol_version_cannot_attach(
+    start_owner: Callable[..., Owner],
+    upgrade_worker: Callable[[], None],
+    attach: Callable[[AttachmentConfig], object],
+) -> None:
+    owner = start_owner()
+    upgrade_worker()
+
+    with pytest.raises(AttachmentConfigurationError, match=_VERSION_MISMATCH):
+        attach(owner.attachment())
+
+
+def test_sync_reconnection_to_another_protocol_version_fails_visibly(
+    start_owner: Callable[..., Owner],
+    open_endpoint: Callable[[Owner], SyncEndpoint],
+    upgrade_worker: Callable[[], None],
+) -> None:
+    first = start_owner()
+    endpoint = open_endpoint(first)
+    first.stop()
+    start_owner()
+    upgrade_worker()
+
+    assert endpoint.request({"op": "observe"}) is None
+    time.sleep(_PAST_RETRY_SECONDS)
+    with pytest.raises(AttachmentConfigurationError, match=_VERSION_MISMATCH):
+        endpoint.request({"op": "observe"})
+
+
+def test_async_reconnection_to_another_protocol_version_fails_visibly(
+    start_owner: Callable[..., Owner], upgrade_worker: Callable[[], None]
+) -> None:
+    first = start_owner()
+
+    async def scenario() -> Message | None:
+        endpoint = await AsyncEndpoint.attach(first.attachment())
+        first.stop()
+        start_owner()
+        upgrade_worker()
+        await asyncio.sleep(_PAST_RETRY_SECONDS)
+        try:
+            return await endpoint.request({"op": "observe"})
+        finally:
+            await endpoint.close()
+
+    with pytest.raises(AttachmentConfigurationError, match=_VERSION_MISMATCH):
+        asyncio.run(scenario())
 
 
 def test_the_connection_limit_rejects_extra_attachments(
