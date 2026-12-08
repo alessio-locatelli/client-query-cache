@@ -40,6 +40,7 @@ from client_query_cache._shared import wire
 from client_query_cache._shared.wire import (
     _EMPTY_IDENTITY,
     _MAX_CACHED_KEY_BYTES,
+    PROTOCOL_VERSION,
     KeyCache,
     ProtocolError,
     UnportableKeyError,
@@ -255,10 +256,10 @@ def test_malformed_canonical_nodes_are_protocol_errors(node: dict[str, object]) 
 
 
 def test_frames_round_trip_and_enforce_their_limits() -> None:
-    frame = encode_frame({"v": 1, "id": 7, "op": "observe"})
+    frame = encode_frame({"v": PROTOCOL_VERSION, "id": 7, "op": "observe"})
 
     assert frame_length(frame[:4], 1024) == len(frame) - 4
-    assert decode_frame(frame[4:]) == {"v": 1, "id": 7, "op": "observe"}
+    assert decode_frame(frame[4:]) == {"v": PROTOCOL_VERSION, "id": 7, "op": "observe"}
     with pytest.raises(ProtocolError, match="limit"):
         frame_length(struct.pack("<I", 2048), 1024)
 
@@ -268,7 +269,7 @@ def test_frames_round_trip_and_enforce_their_limits() -> None:
     [
         pytest.param(b"\x05\x00\x00\x00\xff", id="invalid"),
         pytest.param(bson.encode({"id": 1}), id="no-version"),
-        pytest.param(bson.encode({"v": 2}), id="version"),
+        pytest.param(bson.encode({"v": PROTOCOL_VERSION + 1}), id="version"),
     ],
 )
 def test_invalid_frames_are_protocol_errors(body: bytes) -> None:

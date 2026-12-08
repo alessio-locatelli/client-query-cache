@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypedDict
 from unittest.mock import Mock
 
+import bson
 import pytest
 
 from client_query_cache._core.canonical import canonicalize
@@ -106,6 +107,10 @@ _PAUSE_SECONDS = 1.0
 _SWEEP_GAP_SECONDS = 0.2
 _POLL_QUIET_MS = 50
 _POLL_STOP_MS = 120
+_OTHER_VERSIONS = (
+    pytest.param(PROTOCOL_VERSION - 1, id="older"),
+    pytest.param(PROTOCOL_VERSION + 1, id="newer"),
+)
 
 
 def _config(socket_directory: Path, **changes: object) -> OwnerConfig:
@@ -731,7 +736,53 @@ def test_invalid_requests_after_the_gate_detach_the_peer(
     if not authenticated:
         peer.connect(owner.config.socket_path)
 
-    peer.sendall(encode_frame({"v": 1, "id": 2, **message}))
+    peer.sendall(encode_frame({"v": PROTOCOL_VERSION, "id": 2, **message}))
+
+    assert peer.recv(1) == b""
+
+
+@pytest.mark.parametrize("version", _OTHER_VERSIONS)
+def test_a_hello_from_another_protocol_version_receives_a_decodable_rejection(
+    owner: SharedCacheOwner, raw_peer: socket.socket, version: int
+) -> None:
+    raw_peer.connect(owner.config.socket_path)
+
+    raw_peer.sendall(encode_frame({"v": version, "id": 0, "op": "hello"}))
+
+    assert bson.decode(_read_reply(raw_peer)) == {
+        "v": version,
+        "id": 0,
+        "r": "error",
+        "reason": (
+            f"worker protocol version {version} differs from owner protocol "
+            f"version {PROTOCOL_VERSION}"
+        ),
+    }
+    assert raw_peer.recv(1) == b""
+
+
+@pytest.mark.parametrize(
+    ("message", "authenticated"),
+    [
+        pytest.param({"id": 0, "op": "hello"}, True, id="authenticated-hello"),
+        pytest.param({"id": 0, "op": "observe"}, False, id="request"),
+        pytest.param({"op": "hello"}, False, id="hello-without-id"),
+        pytest.param({"id": 0}, False, id="no-operation"),
+    ],
+)
+def test_other_protocol_versions_are_dropped_without_a_reply(
+    owner: SharedCacheOwner,
+    peers: Callable[[SharedCacheOwner], socket.socket],
+    raw_peer: socket.socket,
+    message: Message,
+    *,
+    authenticated: bool,
+) -> None:
+    peer = peers(owner) if authenticated else raw_peer
+    if not authenticated:
+        peer.connect(owner.config.socket_path)
+
+    peer.sendall(encode_frame({"v": PROTOCOL_VERSION + 1, **message}))
 
     assert peer.recv(1) == b""
 
@@ -740,7 +791,7 @@ def test_split_frames_are_reassembled(
     owner: SharedCacheOwner, peers: Callable[[SharedCacheOwner], socket.socket]
 ) -> None:
     peer = peers(owner)
-    frame = encode_frame({"v": 1, "id": 2, "op": "observe"})
+    frame = encode_frame({"v": PROTOCOL_VERSION, "id": 2, "op": "observe"})
 
     peer.sendall(frame[:3])
     time.sleep(0.1)
@@ -759,7 +810,9 @@ def test_a_reader_that_falls_behind_receives_every_queued_reply(
     replies = 200
 
     for request_id in range(replies):
-        peer.sendall(encode_frame({"v": 1, "id": request_id, "op": "observe"}))
+        peer.sendall(
+            encode_frame({"v": PROTOCOL_VERSION, "id": request_id, "op": "observe"})
+        )
     time.sleep(0.3)
     received = [_read_reply(peer) for _ in range(replies)]
 
@@ -806,13 +859,21 @@ def test_large_replies_obey_queue_bounds_and_flush_in_parts(
         socket.SOL_SOCKET, socket.SO_SNDBUF, _SMALLEST_SEND_BUFFER
     )
     value = faker.binary(length=_HIT_BYTES)
-    peer.sendall(encode_frame({"v": 1, "id": 1, **_select_find()}))
+    peer.sendall(encode_frame({"v": PROTOCOL_VERSION, "id": 1, **_select_find()}))
     handle = decode_frame(_read_reply(peer))["handle"]
     peer.sendall(
-        encode_frame({"v": 1, "id": 0, "op": "admit", "handle": handle, "value": value})
+        encode_frame(
+            {
+                "v": PROTOCOL_VERSION,
+                "id": 0,
+                "op": "admit",
+                "handle": handle,
+                "value": value,
+            }
+        )
     )
 
-    peer.sendall(encode_frame({"v": 1, "id": 2, **_select_find()}))
+    peer.sendall(encode_frame({"v": PROTOCOL_VERSION, "id": 2, **_select_find()}))
     if owner.config.limits.queued_bytes_per_connection < len(value):
         assert peer.recv(1) == b""
         return
@@ -1203,7 +1264,9 @@ def test_an_rpc_hit_never_returns_a_reused_block(
 
 
 def test_control_connections_carry_no_requests(session: _Session) -> None:
-    session.control.sock.sendall(encode_frame({"v": 1, "id": 1, "op": "observe"}))
+    session.control.sock.sendall(
+        encode_frame({"v": PROTOCOL_VERSION, "id": 1, "op": "observe"})
+    )
 
     assert session.control.sock.recv(1) == b""
 
@@ -1989,10 +2052,10 @@ def test_nonempty_admission_drains_extend_fast_polling(
         b"x",
         struct.pack("<I", 1) + b"xx",
         struct.pack("<I", 1) + b"x",
-        encode_frame({"v": 1, "id": 0, "op": "observe"}),
-        encode_frame({"v": 1, "op": "admit-local"}),
-        encode_frame({"v": 1, "id": 1, "op": "admit-local"}),
-        encode_frame({"v": 1, "id": 0, "op": "admit-local"}),
+        encode_frame({"v": PROTOCOL_VERSION, "id": 0, "op": "observe"}),
+        encode_frame({"v": PROTOCOL_VERSION, "op": "admit-local"}),
+        encode_frame({"v": PROTOCOL_VERSION, "id": 1, "op": "admit-local"}),
+        encode_frame({"v": PROTOCOL_VERSION, "id": 0, "op": "admit-local"}),
     ],
     ids=(
         "short-header",
@@ -2016,6 +2079,19 @@ def test_malformed_queued_frames_detach_only_the_control_peer(
     assert endpoints(shared_owner).request({"op": "observe"}) is not None
 
 
+@pytest.mark.parametrize("version", _OTHER_VERSIONS)
+def test_queued_admissions_from_another_protocol_version_detach_the_control_peer(
+    session: _Session, local_miss: Message, version: int
+) -> None:
+    frame = encode_frame({**local_miss, "v": version, "id": 0})
+
+    assert session.control.reader.enqueue_admission(frame)
+
+    assert session.control.sock.recv(1) == b""
+    assert session.local(0) is None
+    assert session.endpoint.request({"op": "observe"}) is not None
+
+
 def test_damaged_queue_positions_detach_only_the_control_peer(
     shared_owner: SharedCacheOwner,
     writable_control: tuple[ControlAttachment, NonNegativeInt],
@@ -2034,7 +2110,7 @@ def test_closing_a_control_session_admits_all_its_queued_records(
 ) -> None:
     monkeypatch.setattr(SharedCacheOwner, "_drain_admissions", Mock())
     admissions = _spy(monkeypatch, "_admit_local")
-    frame = encode_frame({**local_miss, "v": 1, "id": 0})
+    frame = encode_frame({**local_miss, "v": PROTOCOL_VERSION, "id": 0})
     records = session.owner.config.limits.requests_per_connection + 1
     for _record in range(records):
         assert session.control.reader.enqueue_admission(frame)
@@ -2054,7 +2130,7 @@ def test_malformed_records_queued_before_close_are_rejected(
     rejections = _spy(monkeypatch, "_reject")
     control, _descriptor = writable_control
     assert control.reader.enqueue_admission(
-        encode_frame({"v": 1, "id": 1, "op": "admit-local"})
+        encode_frame({"v": PROTOCOL_VERSION, "id": 1, "op": "admit-local"})
     )
     control.sock.close()
 
@@ -2239,7 +2315,7 @@ def full_admission_queue(
     session: _Session, local_miss: Message
 ) -> Iterator[tuple[ReaderIndex, SessionRing]]:
     index = session.owner._index
-    frame = encode_frame({**local_miss, "v": 1, "id": 0})
+    frame = encode_frame({**local_miss, "v": PROTOCOL_VERSION, "id": 0})
     # Fit exactly one complete record, including its native length word.
     queue_bytes = (1 + (len(frame) + 7) // 8) * 8
     ring = index.session_ring(4, queue_bytes)

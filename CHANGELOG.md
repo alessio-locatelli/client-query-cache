@@ -36,6 +36,7 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 
 ### Bug fixes
 
+- A shared-cache worker and owner from package versions with different shared-cache protocols no longer attach to each other. The owner rejects the worker, which raises `CacheConfigurationError` naming both protocol versions when it attaches, or during a read when it reconnects. Run the parent, owner and workers of a group from one version and upgrade by [rolling out a replacement group](https://alessio-locatelli.github.io/client-query-cache/operations/shared-cache/#recover-a-worker-group). Owners from 0.9.1 and earlier close the connection instead, and workers bypass the shared cache as if the owner were unavailable.
 - A shared view's `estimated_document_count()` no longer raises an error when the collection's codec options include an unhashable `tzinfo`. The read runs through PyMongo and records an `uncanonicalizable_key` bypass, as process-local views already did.
 
 ### Performance

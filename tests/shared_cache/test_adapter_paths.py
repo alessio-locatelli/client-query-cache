@@ -48,6 +48,7 @@ from client_query_cache._shared.diagnostics import (
 from client_query_cache._shared.shared_index import SharedIndexLimits
 from client_query_cache._shared.wire import (
     LENGTH_BYTES,
+    PROTOCOL_VERSION,
     ProtocolError,
     encode_frame,
     encode_key,
@@ -1569,7 +1570,9 @@ def _attach(model: str, config: AttachmentConfig) -> LocalIndex | AsyncLocalInde
 
 
 def _reply(incarnation: int) -> bytes:
-    return encode_frame({"v": 1, "id": 0, "r": "ok", "incarnation": Int64(incarnation)})
+    return encode_frame(
+        {"v": PROTOCOL_VERSION, "id": 0, "r": "ok", "incarnation": Int64(incarnation)}
+    )
 
 
 @pytest.mark.parametrize("model", ["sync", "async"])
