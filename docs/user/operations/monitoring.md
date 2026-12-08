@@ -41,8 +41,8 @@ The remainder of this section describes telemetry-enabled synchronous and asynci
   handlers the same way you would for any other library; no separate configuration mechanism exists.
 - **Runtime cache statistics**: `cache_manager.snapshot()` returns an immutable snapshot with the manager's
   resident bytes, configured budget and entry limit, entry count, cumulative hits, misses,
-  evictions, bypasses, and oversized bypasses, and the [retention-limit](../reference/api.md#optional-retention-limits) decline counts. `bypass_reasons` contains fixed `BypassReasonCount` records in
-  `BypassReason` order, including zeros. Ordinary reasons sum to `bypasses`; oversized recordings are separate.
+  evictions, bypasses, and oversized bypasses, and the [retention-limit](../reference/api.md#optional-retention-limits) decline counts. `bypass_reasons` contains fixed `BypassReasonCount` records with
+  `reason` and `count` fields in `BypassReason` order, including zeros. Ordinary reasons sum to `bypasses`; oversized recordings are separate.
   Counters describe recording events: a read records at most one hit or miss, and can also record more than one bypass.
   Cache snapshots omit document contents, queries and credentials.
 - **Per-database stream telemetry**: `cache_manager.stream_cost_snapshot(database_name)` returns cumulative
@@ -137,7 +137,7 @@ owner = manager.owner_snapshot()
 
 ### Worker statistics
 
-`SharedCacheStatistics` holds cumulative `hits`, `misses`, ordinary `bypasses` and `oversized_bypasses` for this manager only. Workers are not aggregated, and a restarted worker starts from zero. `bypass_reasons` lists every `SharedBypassReason` once, in enum order and including zeros; the counts sum to `bypasses`. Oversized results are counted separately, as with the process-local manager. The reasons also used by process-local managers keep the meanings in the [table above](#bypass-reasons-and-stream-health). The rest are specific to shared managers:
+`SharedCacheStatistics` holds cumulative `hits`, `misses`, ordinary `bypasses` and `oversized_bypasses` for this manager only. Workers are not aggregated, and a restarted worker starts from zero. `bypass_reasons` contains fixed `SharedBypassReasonCount` records with `reason` and `count` fields, one per `SharedBypassReason` in enum order and including zeros; the counts sum to `bypasses`. Oversized results are counted separately, as with the process-local manager. The reasons also used by process-local managers keep the meanings in the [table above](#bypass-reasons-and-stream-health). The rest are specific to shared managers:
 
 | Reason                    | Meaning                                                                                                                                                |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |

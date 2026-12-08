@@ -2,8 +2,8 @@
 
 ## 1. Public API boundary
 
-- [ ] 1.1 Apply `design.md` D2 in `src/client_query_cache/synchronous/__init__.py` and `src/client_query_cache/asynchronous/__init__.py`; verify `uv run python -c 'import client_query_cache.synchronous as s, client_query_cache.asynchronous as a; assert not {"ChangeStreamCoordinator", "DatabaseStreamSupervisor"} & (set(dir(s)) | set(dir(a)))'` succeeds and `just lint` reports nothing new.
-- [ ] 1.2 Name `SharedBypassReasonCount` and its `reason` and `count` fields in the `SharedCacheStatistics` paragraph of `docs/user/operations/monitoring.md` in the same way as its `BypassReasonCount` counterpart (`design.md` Context); then confirm every other name in the four public `__all__` lists is still named in `docs/user/`, and verify the rendered page with `just docs-build`.
+- [x] 1.1 Apply `design.md` D2 in `src/client_query_cache/synchronous/__init__.py` and `src/client_query_cache/asynchronous/__init__.py`; verify `uv run python -c 'import client_query_cache.synchronous as s, client_query_cache.asynchronous as a; assert not {"ChangeStreamCoordinator", "DatabaseStreamSupervisor"} & (set(dir(s)) | set(dir(a)))'` succeeds and `just lint` reports nothing new.
+- [x] 1.2 Name `SharedBypassReasonCount` in the `SharedCacheStatistics` paragraph of `docs/user/operations/monitoring.md` in the same way as its `BypassReasonCount` counterpart and name the `reason` and `count` fields of both records (`design.md` Context); then confirm every other name in the four public `__all__` lists is still named in `docs/user/`, and verify the rendered page with `just docs-build`.
 
 ## 2. Public examples
 
