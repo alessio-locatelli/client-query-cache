@@ -2,7 +2,7 @@
 
 ## Why
 
-The library is feature-complete, has no known defects or planned breaking changes, and its open issues are low-priority, backward-compatible tasks. Staying on `0.x.y` signals API instability that no longer exists, reduces perceived maturity, and may discourage adoption. Releasing `1.0.0` requires first stating which names and behaviors the version number protects: today no public document defines the API boundary or what a breaking change is, and the package advertises two undocumented internal classes in `__all__`.
+The library is feature-complete, has no known defects or planned breaking changes, and its open issues are low-priority, backward-compatible tasks. Staying on `0.x.y` signals API instability that no longer exists, reduces perceived maturity, and may discourage adoption. Releasing `1.0.0` requires first stating which names and behaviors the version number protects: today no public document defines the API boundary or what a breaking change is, and the package exports two internal stream-supervision classes in `__all__` whose interfaces no public guide documents.
 
 ## What Changes
 
