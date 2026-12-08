@@ -13,6 +13,12 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 
 ## Unreleased
 
+## [1.0.0] - 2026-12-08
+
+Upgrades within `1.x` keep the documented public API compatible. See [versioning and compatibility](docs/user/reference/compatibility.md) for the public API and what each release may change.
+
+Code that uses the `0.14` public API needs the changes listed under breaking changes.
+
 ### Breaking changes
 
 - `CacheCoreConfig` is renamed to `CacheConfig`; update imports and `cache_config=CacheConfig(...)` arguments.
