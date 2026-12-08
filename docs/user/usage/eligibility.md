@@ -46,6 +46,30 @@ Each operation below delivers a document but records one ordinary bypass and one
 
 The sampling pipeline is executed inside the self-check's observation wrapper so the snapshot difference covers both `aggregate()` and cursor consumption. It selects the seeded book before sampling, making delivery predictable while the pipeline remains ineligible for caching.
 
+The library cannot tell which bypasses your application intends: the same `session` bypass can be a deliberate freshness choice or an accidental loss of caching. To catch unintended bypasses, enable telemetry in your integration tests and compare snapshots taken around the code under test. Reads bypass while a database's stream starts, so take the first snapshot only after a read on each database and `stream_health_snapshot()` reports `healthy`, as the self-check does. Run no other reads through the same manager between the two snapshots.
+
+```python
+from client_query_cache import BypassReason
+
+
+def unexpected_bypasses(before, after, expected):
+    previous = {item.reason: item.count for item in before.bypass_reasons}
+    return {
+        item.reason: item.count - previous[item.reason]
+        for item in after.bypass_reasons
+        if item.reason not in expected and item.count > previous[item.reason]
+    }
+
+
+before = cache_manager.snapshot()
+run_code_under_test()
+assert not unexpected_bypasses(
+    before, cache_manager.snapshot(), expected={BypassReason.SESSION}
+)
+```
+
+For a shared manager, use `SharedBypassReason` and check stream status in [`owner_snapshot()`](../operations/monitoring.md#owner-snapshot).
+
 ## Oversized result
 
 The example sets `max_entry_bytes` to 1 KiB and seeds a document with a 2,048-character description. Reading it delivers the complete document, records one miss and one `oversized_bypasses` event, and leaves ordinary `bypasses` unchanged. The document is still too large to store on the next read.
