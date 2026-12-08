@@ -18,8 +18,8 @@
 
 ## 4. Release metadata and notes
 
-- [ ] 4.1 Set `pyproject.toml`'s version to `1.0.0`, insert `"Development Status :: 5 - Production/Stable"` as the first classifier, and run `uv lock`; verify `git diff uv.lock` changes only the `client-query-cache` version line, `just verify-release` passes, and `unzip -p dist/client_query_cache-1.0.0-*.whl '*.dist-info/METADATA' | rg -x 'Classifier: Development Status :: 5 - Production/Stable'` matches once.
-- [ ] 4.2 In `CHANGELOG.md`, rename "Unreleased" to `[1.0.0] - YYYY-MM-DD` (date per `design.md` Implementation notes), open a new empty "Unreleased" section above it, and write the section content from `design.md` Implementation notes, linking `docs/user/reference/compatibility.md`; verify it satisfies `specs/release-publishing/spec.md` "Major-version release notes state migration impact", the changelog editing policy, and that `uv run python development/scripts/extract_changelog_section.py 1.0.0` prints the section.
+- [x] 4.1 Set `pyproject.toml`'s version to `1.0.0`, insert `"Development Status :: 5 - Production/Stable"` as the first classifier, and run `uv lock`; verify `git diff uv.lock` changes only the `client-query-cache` version line, `just verify-release` passes, and `unzip -p dist/client_query_cache-1.0.0-*.whl '*.dist-info/METADATA' | rg -x 'Classifier: Development Status :: 5 - Production/Stable'` matches once.
+- [x] 4.2 In `CHANGELOG.md`, rename "Unreleased" to `[1.0.0] - YYYY-MM-DD` (date per `design.md` Implementation notes), open a new empty "Unreleased" section above it, and write the section content from `design.md` Implementation notes, linking `docs/user/reference/compatibility.md`; verify it satisfies `specs/release-publishing/spec.md` "Major-version release notes state migration impact", the changelog editing policy, and that `uv run python development/scripts/extract_changelog_section.py 1.0.0` prints the section.
 
 ## 5. Code Quality
 
