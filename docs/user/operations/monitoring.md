@@ -14,7 +14,7 @@ For shared managers, set `SharedCacheConfig(enable_telemetry=True)` on the serve
 
 Disabled diagnostic access raises `CacheConfigurationError` directing you to `enable_telemetry=True`. This includes cache, stream-health, stream-cost and owner snapshots, stream-cost database discovery, and OpenTelemetry registration, even after close. Rejection makes no diagnostic request and does not enable collection. Enabled sources retain their post-close inspection behavior.
 
-Caching, invalidation, recovery and capacity limits work in both modes. Actionable errors and warnings remain visible; routine diagnostic logging requires telemetry.
+Caching, invalidation, recovery and capacity limits work in both modes. Actionable errors and warnings remain visible; routine diagnostic logging requires telemetry. Stream health is a diagnostic as well: stream startup warnings and the [PyMongo fallback](#bypass-reasons-and-stream-health) work without telemetry. Enable telemetry when a health endpoint or alert needs to report stream states.
 
 Measure hit rate alongside request latency, application and MongoDB CPU, and memory. A healthy stream does not mean a writer's latest event has arrived; see [consistency](../usage/consistency.md).
 
