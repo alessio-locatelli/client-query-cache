@@ -9,7 +9,6 @@ Observed state on `main` at planning time (`8355a0d4`):
 - `pyproject.toml` declares `version = "0.14.3"` and no `Development Status` classifier. The native crate `client-query-cache-shared-index` sets `publish = false` and ships only inside the wheel, so its version is not public.
 - `client_query_cache.synchronous.__all__` and `client_query_cache.asynchronous.__all__` export `ChangeStreamCoordinator` and `DatabaseStreamSupervisor`, imported in each package `__init__` from `.streams`. No public guide documents them, and every repository consumer imports them from `.streams`.
 - Of all other names in the four `__all__` lists, only `SharedBypassReasonCount` is never named in `docs/user/`: `docs/user/operations/monitoring.md` describes `SharedCacheStatistics.bypass_reasons` without naming its record type, while the process-local paragraph names `BypassReasonCount`. Neither paragraph names the records' `reason` and `count` fields.
-- Four examples (`aiohttp_client_cache_example.py`, `cachier_example.py`, `cachier_async_example.py`, `fastapi_shared_example.py`) import `NonNegativeInt`/`PositiveInt` from `client_query_cache._types`; `fastapi_catalogue_example.py` already uses pydantic's equivalents.
 - A search of tracked files (excluding archives, upstream specifications, research, and reports) for experimental, unstable, pre-1.0, `0.x`, alpha/beta, semver, stability, and maturity wording found no user-facing claim of experimental status, API instability, or a pre-1.0 compatibility policy. Past "Breaking changes" changelog headings are historical records.
 
 ## Goals / Non-Goals
@@ -24,6 +23,7 @@ Observed state on `main` at planning time (`8355a0d4`):
 - README or landing-page repositioning; the version number, classifier, and release notes carry the stability signal.
 - Automated enforcement of documented exports. A text-matching test would show only that a name is mentioned, not that its contract is documented, and documentation review already owns that responsibility.
 - Changing how releases are tagged, verified, or published.
+- Removing private `client_query_cache._types` imports from public examples. That pre-existing `usage-examples` defect is independent of the version number, and [#580](https://github.com/alessio-locatelli/client-query-cache/issues/580) resolved it together with the constrained-annotation policy for code outside the library.
 
 ## Decisions
 
@@ -60,13 +60,6 @@ Minor releases may cache more request kinds, which changes traffic, hit rates, s
 - Alternative: any eligibility change is major. Pros: identical traffic and error behavior across `1.x`. Cons: blocks the library's main way of evolving.
 - Performance is outside the guarantee because results depend on workload, hardware, and deployment.
 
-### D6: Examples use library types or inline metadata
-
-`fastapi_shared_example.py` switches to pydantic's `NonNegativeInt`/`PositiveInt`, as `fastapi_catalogue_example.py` already does. Pydantic defines both as `int` with `annotated_types` bounds, so model validation is unchanged. The aiohttp and cachier examples use `Annotated[int, Ge(0)]` and declare `annotated-types` in their inline metadata with the package's own `pyproject.toml` floor.
-
-- Alternative: publish the aliases as a public module. Pros: examples keep the repository's alias names. Cons: adds public API that users do not need.
-- Alternative: bare `int`. Cons: violates the range-annotation requirement.
-
 ### D7: Shared views are siblings of process-local views
 
 `SharedCachedDatabase` and `SharedCachedCollection` stop subclassing `CachedDatabase` and `CachedCollection`. Private generic bases in each package's `_database`, `_collection`, and `_cursors` modules hold the navigation, PyMongo handles, request classification, and cursor lifecycle that both kinds share, and are parameterized by the manager and parent view types, so `[name]` lookups, attribute access, `database`, and `manager` report each family's own types. The process-local cache algorithms stay in the process-local classes, and shared `find_one` reuses the common request classification instead of the process-local implementation.
@@ -76,7 +69,7 @@ Minor releases may cache more request kinds, which changes traffic, hit rates, s
 ## Implementation notes
 
 - Policy guide: `docs/user/reference/compatibility.md` ("Versioning and compatibility"), last in the Reference navigation. It is linked from the opening of `docs/user/reference/api.md`, from the "Dependency upgrades" section of `docs/user/getting-started/installation.md`, and, through a repository-relative path as in existing entries, from the changelog. The README and installation guide stay concise per their existing requirements.
-- Context7: extend rule 1 rather than adding a rule, naming the four public packages and stating that other modules are internal. Agents copying the old examples would otherwise import `client_query_cache._types`.
+- Context7: extend rule 1 rather than adding a rule, naming the four public packages and stating that other modules are internal. Agents would otherwise copy private imports such as `client_query_cache._types`.
 - `1.0.0` changelog section: semantic versioning applies from this release, and `0.x` carried no compatibility guarantee. Code that uses the `0.14` public API needs the changes that "Breaking changes" lists, including the stream-class removal (D2) and the `declutter-public-api` removals. The existing "Unreleased" entries move into `1.0.0` unchanged.
 - Version and date: the bump ships in this change so that the release notes land with the policy they cite. The changelog date is the day the release commit is prepared; if tagging happens on another day, the maintainer corrects it before the `CONTRIBUTING.md` per-release validation, which must test the tagged commit.
 
