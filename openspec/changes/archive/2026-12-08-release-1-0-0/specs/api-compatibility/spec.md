@@ -17,7 +17,7 @@ The public API SHALL consist of the names listed in `__all__` of `client_query_c
 
 #### Scenario: A user imports from an implementation module
 
-- **WHEN** a user imports a name from an underscore-prefixed module, such as a public package's stream-supervision module
+- **WHEN** a user imports a name from a module whose qualified name has an underscore-prefixed component, such as a public package's stream-supervision module
 - **THEN** the compatibility policy does not cover that import, and any release may change or remove it
 
 #### Scenario: A user imports an unlisted name from a public package
@@ -27,12 +27,12 @@ The public API SHALL consist of the names listed in `__all__` of `client_query_c
 
 ### Requirement: Private implementation has private names
 
-Every module of the package other than the four public packages SHALL carry an underscore-prefixed name, as SHALL every module-level name that a public package defines itself without listing it in its `__all__`.
+Every module of the package other than the four public packages SHALL have at least one underscore-prefixed component in its qualified name, either its own name or the name of an enclosing package, such as `client_query_cache._types` or `client_query_cache._core.config`. Every module-level name that a public package defines itself without listing it in its `__all__` SHALL be underscore-prefixed.
 
 #### Scenario: A user browses the package's modules
 
 - **WHEN** a user or tool lists the modules of the installed package
-- **THEN** every module without an underscore-prefixed name is one of the four public packages
+- **THEN** every module whose qualified name has no underscore-prefixed component is one of the four public packages
 
 #### Scenario: A user inspects an unlisted definition of a public package
 
@@ -59,7 +59,7 @@ Every name a public package exports SHALL be documented in the public guides. A 
 
 ### Requirement: Releases follow semantic versioning
 
-From `1.0.0`, the package version SHALL follow Semantic Versioning 2.0.0. An incompatible change to the public API SHALL require a new major version; backward-compatible additions SHALL require at least a new minor version; a patch release SHALL contain only backward-compatible fixes. Fixing behavior to match its documentation SHALL be backward compatible.
+The package version SHALL follow Semantic Versioning 2.0.0. An incompatible change to the public API SHALL require a new major version; backward-compatible additions SHALL require at least a new minor version; a patch release SHALL contain only backward-compatible fixes. Fixing behavior to match its documentation SHALL be backward compatible.
 
 #### Scenario: A public name or parameter is removed
 

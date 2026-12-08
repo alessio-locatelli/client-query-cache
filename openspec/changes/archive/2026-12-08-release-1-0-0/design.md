@@ -7,7 +7,7 @@ Motivation: see `proposal.md` (Why). Requirements: see the delta specs.
 Observed state on `main` at planning time (`8355a0d4`):
 
 - `pyproject.toml` declares `version = "0.14.3"` and no `Development Status` classifier. The native crate `client-query-cache-shared-index` sets `publish = false` and ships only inside the wheel, so its version is not public.
-- `client_query_cache.synchronous.__all__` and `client_query_cache.asynchronous.__all__` export `ChangeStreamCoordinator` and `DatabaseStreamSupervisor`, imported in each package `__init__` from `.streams`. No public guide documents them, and every repository consumer imports them from `.streams`.
+- `client_query_cache.synchronous.__all__` and `client_query_cache.asynchronous.__all__` export `ChangeStreamCoordinator` and `DatabaseStreamSupervisor`, imported in each package `__init__` from `.streams`. No public guide documents their interfaces; the API reference's ownership section only pointed advanced users to the maintainer architecture reference for constructing them directly. Every repository consumer imports them from `.streams`.
 - Of all other names in the four `__all__` lists, only `SharedBypassReasonCount` is never named in `docs/user/`: `docs/user/operations/monitoring.md` describes `SharedCacheStatistics.bypass_reasons` without naming its record type, while the process-local paragraph names `BypassReasonCount`. Neither paragraph names the records' `reason` and `count` fields.
 - A search of tracked files (excluding archives, upstream specifications, research, and reports) for experimental, unstable, pre-1.0, `0.x`, alpha/beta, semver, stability, and maturity wording found no user-facing claim of experimental status, API instability, or a pre-1.0 compatibility policy. Past "Breaking changes" changelog headings are historical records.
 
@@ -81,4 +81,4 @@ Minor releases may cache more request kinds, which changes traffic, hit rates, s
 
 ## Migration Plan
 
-No user migration beyond D2. Before publication, roll back by reverting the change. After publication, PyPI versions are immutable, and a defect follows the "Failed releases" procedure in `CONTRIBUTING.md`.
+User migration covers D1, D2, D7, and the `declutter-public-api` removals; the `1.0.0` changelog lists each step. Before publication, roll back by reverting the change. After publication, PyPI versions are immutable, and a defect follows the "Failed releases" procedure in `CONTRIBUTING.md`.
