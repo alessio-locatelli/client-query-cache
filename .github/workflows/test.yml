@@ -77,7 +77,7 @@ jobs:
   scope:
     name: Select validation tiers
     # The default is success(). We override it because only PRs select downstream
-    # validation; main runs Prek to populate shared caches.
+    # validation; main runs Prek and the Cargo tool setup to populate shared caches.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     # timeout-minutes for scope (5m), prek (15m), prettier (10m), documentation (10m),
@@ -238,29 +238,33 @@ jobs:
   rust-static:
     name: Rust static checks
     needs: [scope, prek, prettier]
+    # The default is success(), which skips the job on main because the tier selection
+    # and Prettier are skipped there. We override it because main runs install the Cargo
+    # tools to seed the cache that every pull request restores.
+    if: success() || (github.event_name == 'push' && !cancelled())
     runs-on: ubuntu-24.04
     # The default is 360 minutes. We override it because tool builds and static
     # checks must stop within a bounded validation budget.
     timeout-minutes: 15
     steps:
-      - if: needs.scope.outputs.rust == 'true'
+      - if: needs.scope.outputs.rust == 'true' || github.event_name == 'push'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The default is true. We override it because native tooling needs no credentials.
           persist-credentials: false
 
-      - if: needs.scope.outputs.rust == 'true'
+      - if: needs.scope.outputs.rust == 'true' || github.event_name == 'push'
         uses: $/.github/actions/setup-toolchain
 
-      - if: needs.scope.outputs.rust == 'true'
+      - if: needs.scope.outputs.rust == 'true' || github.event_name == 'push'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/rust-tools
-          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('justfile') }}
+          key: rust-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('justfile') }}
           restore-keys: |
-            rust-tools-${{ runner.os }}-${{ runner.arch }}-
+            rust-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
 
-      - if: needs.scope.outputs.rust == 'true'
+      - if: needs.scope.outputs.rust == 'true' || github.event_name == 'push'
         run: just setup-rust
 
       - if: needs.scope.outputs.rust == 'true'
