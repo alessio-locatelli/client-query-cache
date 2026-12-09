@@ -61,6 +61,8 @@ To disable shared caching, follow [Rollback to plain PyMongo](../reference/api.m
 
 Shared views support all six cached read methods. Check [which queries and options can use the cache](../reference/api.md#bypass-conditions) and the [additional restrictions for shared reads](../reference/shared-cache.md#worker-managers-and-reads).
 
+By default, a write to a collection invalidates its shared `find()` and `count_documents()` results. To keep results that a write cannot affect, such as one author's feed while other authors post, pass [selective invalidation](../usage/selective-invalidation.md) policies to the parent's `SharedCacheServer(..., invalidation=...)`. Workers inherit them from the connection and need no configuration. The owner's single change stream per database carries the policies' extra event data for every worker, whereas process-local managers each open their own stream. See the [server reference](../reference/shared-cache.md#server-and-connection) for validation and restart behavior.
+
 ## Collection names and capacity
 
 `SharedCacheConfig.namespaces` limits the number of distinct database/collection pairs the owner can track across all workers. For example, if workers cache reads from `events_2026_10_17` and then `events_2026_10_18`, the two collections occupy two slots even if workers now read only the newer one. Evicting cached results leaves those slots occupied.

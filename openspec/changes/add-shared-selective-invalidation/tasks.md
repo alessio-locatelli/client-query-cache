@@ -19,7 +19,7 @@
 
 ## 5. Documentation
 
-- [ ] 5.1 Document the "Opt-in guidance explains cost and consistency" requirement in `docs/user/reference/shared-cache.md`, `docs/user/operations/shared-cache.md`, `docs/user/reference/api.md#selective-invalidation`, `docs/user/usage/selective-invalidation.md`, `context7.json` and the unreleased `CHANGELOG.md` section; update the ownership notes in `docs/development/selective-invalidation.md` and `docs/development/shared-cache.md`. Verify with `just lint` and `just docs-build`.
+- [x] 5.1 Document the "Opt-in guidance explains cost and consistency" requirement in `docs/user/reference/shared-cache.md`, `docs/user/operations/shared-cache.md`, `docs/user/reference/api.md#selective-invalidation`, `docs/user/usage/selective-invalidation.md`, `context7.json` and the unreleased `CHANGELOG.md` section; update the ownership notes in `docs/development/selective-invalidation.md` and `docs/development/shared-cache.md`. Verify with `just lint` and `just docs-build`.
 
 ## 6. Performance validation
 

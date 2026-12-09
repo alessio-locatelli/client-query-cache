@@ -13,6 +13,10 @@ bodies or OpenSpec. An empty Unreleased section is valid.
 
 ## Unreleased
 
+### Features
+
+- `SharedCacheServer` accepts `invalidation`, the same per-collection `SelectiveInvalidation` policies as `CacheManager`. Workers inherit them from the connection and keep shared `find()` and `count_documents()` results cached across writes that the policies prove cannot affect them.
+
 ## [1.0.0] - 2026-12-08
 
 Upgrades within `1.x` keep the documented public API compatible. See [versioning and compatibility](docs/user/reference/compatibility.md) for the public API and what each release may change.

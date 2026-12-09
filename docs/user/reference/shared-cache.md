@@ -17,7 +17,28 @@ with SharedCacheServer(
     # Pass connection to workers and wait for them to finish within this block.
 ```
 
-`SharedCacheServer(mongodb_uri, databases, *, config=SharedCacheConfig(), client_options=None)` starts an owner process immediately. `databases` is a nonempty tuple of distinct, nonempty database names. `client_options` configures the owner's PyMongo client. Owner change streams use a fixed 100 ms maximum idle wait; the shared API exposes no await-time override.
+`SharedCacheServer(mongodb_uri, databases, *, config=SharedCacheConfig(), client_options=None, invalidation=None)` starts an owner process immediately. `databases` is a nonempty tuple of distinct, nonempty database names. `client_options` configures the owner's PyMongo client. Owner change streams use a fixed 100 ms maximum idle wait; the shared API exposes no await-time override.
+
+`invalidation` configures [selective invalidation](api.md#selective-invalidation) for the whole shared cache. It accepts the same mapping from `(database, collection)` names to `SelectiveInvalidation` as a process-local `CacheManager`, with the same validation, and each database must also appear in `databases`; otherwise the constructor raises `CacheConfigurationError` before starting the owner. The server copies the policies at construction and keeps them across `restart()`. Workers inherit them from `connection`, so `SharedCacheManager` has no `invalidation` argument:
+
+```python
+from client_query_cache import SelectiveInvalidation, SharedCacheServer
+
+with SharedCacheServer(
+    mongodb_uri,
+    ("blog",),
+    invalidation={
+        ("blog", "posts"): SelectiveInvalidation(
+            insert_partition_field="author_id",
+            update_dependencies_for_counts=True,
+        )
+    },
+) as cache_server:
+    connection = cache_server.connection
+    # Pass connection to workers and wait for them to finish within this block.
+```
+
+The owner keeps one change stream per configured database for all workers, and a policy adds event data to that stream. Process-local managers each open their own streams, so each manager pays that cost separately.
 
 `cache_server.connection` is a picklable `SharedCacheConnection` carrying the credentials to read and submit cached values across all configured databases. Check [which workers may receive it](../operations/shared-cache.md#security-and-monitoring) before passing it on.
 
@@ -45,7 +66,7 @@ After an ordinary collection replaces a time-series collection, a worker may bri
 
 `find()` returns a native cursor subclass immediately without issuing a query; await `aggregate()` with asyncio before consuming its cursor. Misses use native batching. Only complete, successful consumption can admit a cursor result; close abandoned cursors. Results exceeding `max_entry_bytes` are delivered completely without admission. Hit cursors own isolated snapshots through invalidation, eviction and manager closure. Clone and rewind start another execution using the current cache state. Explicit batching options and modifiers bypass caching as described in the API reference.
 
-Use the raw collection for writes and administration. On a miss, an eligible read queries the primary with majority read concern. The worker may return the result before the owner has stored it, so even an immediate repeat can miss. Broader results invalidate on collection writes and relevant schema changes. Shared consistency remains [eventual](../usage/consistency.md), including for authorization changes.
+Use the raw collection for writes and administration. On a miss, an eligible read queries the primary with majority read concern. The worker may return the result before the owner has stored it, so even an immediate repeat can miss. By default, broader results invalidate on collection writes; a server `invalidation` policy can keep eligible `find()` and `count_documents()` results through writes that cannot affect them. Relevant schema changes still invalidate results. Shared consistency remains [eventual](../usage/consistency.md), including for authorization changes.
 
 ## Configuration
 

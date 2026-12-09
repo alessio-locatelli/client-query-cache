@@ -46,6 +46,31 @@ paths, recovery, and cursor disposal using raw reads and drained event positions
 admission, generated operation schedules, lifecycle changes, global capacity,
 reentrancy, and reclamation through the production owner.
 
+## Shared owners
+
+`SharedCacheServer` passes its normalized policies to the owner and to every
+worker through the pickled owner and attachment configurations, as flat
+namespace-policy pairs because `MappingProxyType` cannot be pickled. The owner
+enables the registry in its `SharedOwnerCore` and projects its database streams
+only when policies exist, so the 1,024 groups are shared by all workers. Workers
+compute proofs with `read_proofs` from the original filter after a local-index
+miss and send them as optional `partition` and `dependencies` fields of
+`select-find` and `select-namespace`. The owner checks only their types; native
+capture applies the descriptor bounds and the request epoch. Namespace admissions
+release their capture as soon as admission finishes.
+
+Workers serve namespace hits from the shared index without checking the mutation
+counter, so withdrawal decides whether a publication survives a write. The shared
+residency indexes each published selective row under its group instead of its
+namespace. A processed write withdraws the namespace's ordinary rows and the rows
+of the groups that the registry invalidated for that write; unknown events and
+index changes withdraw the rows of every group in the namespace. Withdrawal,
+eviction and replacement remove a row from its group, and a group is reclaimed
+only after its rows were withdrawn, so a write never visits retained rows of
+unaffected groups. The index adds one map entry per group with published rows,
+at most 1,024 per owner, because group membership replaces namespace membership.
+Only shared cores collect invalidated groups.
+
 ## Production performance evidence
 
 Measurements compare release builds of `main` (`fdb8cfdd`) and the candidate

@@ -57,6 +57,31 @@ async with CacheManager(
     count = await posts.count_documents(query)
 ```
 
+## Configure a shared cache
+
+For [workers sharing one cache](../operations/shared-cache.md), pass the same
+mapping to the parent's `SharedCacheServer`, with `mongodb_uri` as the
+deployment's connection string:
+
+```python
+from client_query_cache import SelectiveInvalidation, SharedCacheServer
+
+with SharedCacheServer(
+    mongodb_uri,
+    ("blog",),
+    invalidation={
+        ("blog", "posts"): SelectiveInvalidation(
+            insert_partition_field="author_id",
+            update_dependencies_for_counts=True,
+        )
+    },
+) as cache_server:
+    connection = cache_server.connection
+    # Pass connection to workers and wait for them to finish within this block.
+```
+
+Sync and asyncio workers inherit the policies from `connection` and read through their [`SharedCacheManager`](../reference/shared-cache.md#worker-managers-and-reads) without further configuration. Each policy must name one of the server's databases.
+
 ## Which results stay cached
 
 For the examples above, with both options enabled and simple collation, these
@@ -81,7 +106,8 @@ insert partition can still protect that count.
 
 Selective invalidation is not automatically faster. It adds MongoDB and application
 processing and extra event data to the existing change stream in exchange for
-fewer database reads. It can help with expensive counts or large feeds that are
+fewer database reads. Each process-local manager pays this cost on its own
+stream; a shared owner pays it once per database for all its workers. It can help with expensive counts or large feeds that are
 read frequently between unrelated writes. Mostly matching writes or infrequent
 reads offer less opportunity to recover that extra cost.
 
@@ -91,13 +117,12 @@ being cached, then [monitoring](../operations/monitoring.md) to compare hit rate
 request latency, application and MongoDB CPU, memory, and stream activity.
 
 When a write cannot be shown to be irrelevant, cached results are invalidated as
-usual. Unsupported cases can still be cached if otherwise eligible. If the manager
-has no room to track an additional query for selective caching, that query uses
-normal collection-wide invalidation.
+usual. Unsupported cases can still be cached if otherwise eligible. If the manager has no room to track another partition value or set of count fields, queries that need one use normal collection-wide invalidation.
 See the [API reference](../reference/api.md#selective-invalidation)
 for supported query shapes, bounds, and fallback rules. Other read methods retain
 their existing behavior; writes and administration use `.raw` or the original
-PyMongo handles. `SharedCacheManager` does not accept these policies.
+PyMongo handles. `SharedCacheManager` does not accept these policies; configure
+them on `SharedCacheServer`.
 
 The existing [eventual-consistency contract](consistency.md) applies. Selective
 retention adds no read-after-write barrier: a cached read can still precede
