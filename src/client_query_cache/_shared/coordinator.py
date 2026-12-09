@@ -27,6 +27,7 @@ from client_query_cache._core.errors import (
 )
 from client_query_cache._core.find_reads import FindReadShape
 from client_query_cache._core.keys import NamespaceId
+from client_query_cache._core.selective_invalidation import database_policies
 from client_query_cache._core.snapshots import BypassReason
 from client_query_cache._shared.diagnostics import (
     SharedBypassReason,
@@ -201,6 +202,7 @@ class SharedCacheOwner:
         "config",
         "core",
         "incarnation",
+        "policies",
         "progress",
         "streams",
     )
@@ -228,6 +230,8 @@ class SharedCacheOwner:
             event_listeners=[self.progress],
             **config.client_options,  # type: ignore[arg-type]
         )
+        policies = database_policies(config.invalidation)
+        self.policies = policies
         self.core = SharedOwnerCore(
             CacheConfig(
                 budget_bytes=config.budget_bytes,
@@ -239,9 +243,13 @@ class SharedCacheOwner:
             limits.namespaces,
             _METADATA_PROBE_TTL_SECONDS,
             count_evictions=config.enable_telemetry,
+            invalidation=bool(policies),
         )
         self.streams = ChangeStreamCoordinator(
-            self.client, self.core, max_await_time_ms=config.max_await_time_ms
+            self.client,
+            self.core,
+            invalidation=policies,
+            max_await_time_ms=config.max_await_time_ms,
         )
         self._rejected_connections: NonNegativeInt = 0
         self._activation: dict[str, tuple[ActivationState, NonNegativeFloat]] = {}
@@ -572,7 +580,7 @@ class SharedCacheOwner:
                 namespace_value = self.core.lookup_namespace_encoded(namespace, shape)
                 if isinstance(namespace_value, bytes):
                     return {"r": "hit", "value": namespace_value}
-                capture = self.core.capture_namespace_generation(namespace)
+                capture = self._capture(namespace, message)
                 assert isinstance(shape_key, bytes)
                 return {
                     "r": "miss",
@@ -591,7 +599,7 @@ class SharedCacheOwner:
                 value = self.core.lookup_find_encoded(namespace, shape)
                 if value is not None:
                     return {"r": "hit", "value": value}
-                namespace_capture = self.core.capture_namespace_generation(namespace)
+                namespace_capture = self._capture(namespace, message)
                 return {
                     "r": "miss",
                     "handle": self._new_handle(
@@ -604,6 +612,30 @@ class SharedCacheOwner:
                     ),
                 }
         raise ProtocolError("unknown operation")
+
+    def _capture(self, namespace: NamespaceId, message: Message) -> LocalCapture:
+        partition = None
+        if "partition" in message:
+            value = message["partition"]
+            if not isinstance(value, bytes):
+                raise ProtocolError("selective partition must be bytes")
+            partition = value
+        dependencies = None
+        if "dependencies" in message:
+            paths = message["dependencies"]
+            if not isinstance(paths, list) or not all(
+                isinstance(path, str) for path in paths
+            ):
+                raise ProtocolError("selective dependencies must be strings")
+            dependencies = paths
+        epoch = message["epoch"]
+        assert isinstance(epoch, int)
+        return self.core.capture_namespace_generation(
+            namespace,
+            partition=partition,
+            dependencies=dependencies,
+            expected_epoch=epoch,
+        )
 
     def _hello(self, connection: _Connection, message: Message) -> Message:
         capability = message["capability"]

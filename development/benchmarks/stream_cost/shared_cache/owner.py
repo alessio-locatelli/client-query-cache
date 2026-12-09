@@ -220,6 +220,7 @@ class PausableOwner(SharedCacheOwner):
         self.streams = ChangeStreamCoordinator(
             self.client,
             cast("LocalCacheCore", self.stream_core),
+            invalidation=self.policies,
             max_await_time_ms=config.max_await_time_ms,
         )
 

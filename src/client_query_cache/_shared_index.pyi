@@ -1,4 +1,4 @@
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from typing import final
 
 from client_query_cache._core.config import CacheConfig
@@ -143,7 +143,7 @@ class LocalCacheCore(_LocalCacheCore):
         namespace: NamespaceId,
         *,
         partition: bytes | None = None,
-        dependencies: tuple[str, ...] | None = None,
+        dependencies: Sequence[str] | None = None,
         expected_epoch: NonNegativeInt | None = None,
     ) -> LocalCapture: ...
 
