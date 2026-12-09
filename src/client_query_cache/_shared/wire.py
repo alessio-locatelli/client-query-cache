@@ -319,7 +319,7 @@ def encode_frame(message: Mapping[str, object]) -> bytes:
 
 
 def frame_length(header: bytes, limit: PositiveInt) -> NonNegativeInt:
-    length: int = _LENGTH.unpack(header)[0]
+    length: NonNegativeInt = _LENGTH.unpack(header)[0]
     if length > limit:
         raise ProtocolError("frame exceeds the registered limit")
     return length

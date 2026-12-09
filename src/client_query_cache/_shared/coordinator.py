@@ -151,7 +151,7 @@ def _drop_capture(capture: LocalCapture) -> None:
 
 @dataclass(slots=True)
 class _Handover:
-    index_descriptor: int
+    index_descriptor: NonNegativeInt
     ring: SessionRing
 
     def close(self) -> None:
@@ -250,7 +250,7 @@ class SharedCacheOwner:
         self._keys = KeyCache(_KEY_CACHE_ENTRIES)
         self._next_handle = 1
         self._next_session = 1
-        self._connections: dict[int, _Connection] = {}
+        self._connections: dict[NonNegativeInt, _Connection] = {}
         self._selector = selectors.DefaultSelector()
         self._listener: socket.socket | None = None
         self._lock_file: TextIO | None = None
@@ -837,7 +837,7 @@ class SharedCacheOwner:
         return True
 
     @staticmethod  # Avoid module-global lookup on every owner send.
-    def _send(connection: _Connection, view: memoryview) -> int:
+    def _send(connection: _Connection, view: memoryview) -> NonNegativeInt:
         handover = connection.handover
         if handover is None:
             return connection.sock.send(view)
