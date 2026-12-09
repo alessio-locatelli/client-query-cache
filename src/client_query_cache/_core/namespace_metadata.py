@@ -79,6 +79,6 @@ class NamespaceMetadataCache[Metadata]:
             self._entries.clear()
             self._version += 1
 
-    def __len__(self) -> int:
+    def __len__(self) -> NonNegativeInt:
         with self._lock:
             return len(self._entries)

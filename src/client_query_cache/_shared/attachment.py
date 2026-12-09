@@ -156,11 +156,11 @@ class ControlAttachment:
 
 
 def _handshake_reply(
-    sock: socket.socket, config: AttachmentConfig, received: list[int]
+    sock: socket.socket, config: AttachmentConfig, received: list[NonNegativeInt]
 ) -> Message:
     deadline = time.monotonic() + _ATTACH_DEADLINE_SECONDS
     inbox = bytearray()
-    end: int | None = None
+    end: NonNegativeInt | None = None
     while end is None or len(inbox) < end:
         sock.settimeout(max(deadline - time.monotonic(), 0.000001))
         data, descriptors, flags, _address = socket.recv_fds(
@@ -180,7 +180,7 @@ def _handshake_reply(
     return _accepted(decode_frame(bytes(inbox[LENGTH_BYTES:end])))
 
 
-def _reader(received: list[int], reply: Message) -> ReaderIndex:
+def _reader(received: list[NonNegativeInt], reply: Message) -> ReaderIndex:
     if len(received) != _CONTROL_DESCRIPTORS:
         raise ProtocolError("the handshake carries exactly two descriptors")
     reader = ReaderIndex(received[0], received[1])
@@ -191,7 +191,7 @@ def _reader(received: list[int], reply: Message) -> ReaderIndex:
 
 def control_handshake(config: AttachmentConfig) -> ControlAttachment:
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    received: list[int] = []
+    received: list[NonNegativeInt] = []
     try:
         sock.settimeout(_ATTACH_DEADLINE_SECONDS)
         sock.connect(config.socket_path)

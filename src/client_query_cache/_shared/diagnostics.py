@@ -91,7 +91,7 @@ class SharedDatabaseHealth:
 
 @dataclass(frozen=True, slots=True)
 class SharedOwnerSnapshot:
-    incarnation: int
+    incarnation: NonNegativeInt
     uptime_seconds: NonNegativeFloat
     cache_bytes: SharedCapacityUsage
     index_entries: SharedCapacityUsage
@@ -108,7 +108,7 @@ class _Usage(TypedDict):
 
 
 class _Observation(TypedDict):
-    incarnation: int
+    incarnation: NonNegativeInt
     uptime_seconds: NonNegativeFloat
     cache_bytes: _Usage
     index_entries: _Usage

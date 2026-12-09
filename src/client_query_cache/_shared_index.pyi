@@ -16,23 +16,25 @@ from client_query_cache._types import (
 class OwnerIndex:
     def __init__(
         self,
-        slots: int,
-        arena_bytes: int,
-        databases: int,
-        namespaces: int,
-        incarnation: int,
-        expiry_ns: int,
+        slots: PositiveInt,
+        arena_bytes: PositiveInt,
+        databases: PositiveInt,
+        namespaces: PositiveInt,
+        incarnation: NonNegativeInt,
+        expiry_ns: NonNegativeInt,
     ) -> None: ...
-    def reader_descriptor(self) -> int: ...
-    def published(self) -> int: ...
-    def set_progress(self, database: int, monotonic_ns: int) -> None: ...
+    def reader_descriptor(self) -> NonNegativeInt: ...
+    def published(self) -> NonNegativeInt: ...
+    def set_progress(
+        self, database: NonNegativeInt, monotonic_ns: NonNegativeInt
+    ) -> None: ...
     def session_ring(
         self, tokens: PositiveInt, admission_bytes: PositiveInt
     ) -> SessionRing: ...
 
 @final
 class SessionRing:
-    def descriptor(self) -> int: ...
+    def descriptor(self) -> NonNegativeInt: ...
     def close_descriptor(self) -> None: ...
     def drain_admissions(
         self, max_frames: NonNegativeInt | None = None
@@ -40,13 +42,20 @@ class SessionRing:
 
 @final
 class ReaderIndex:
-    def __init__(self, index_descriptor: int, ring_descriptor: int) -> None: ...
+    def __init__(
+        self, index_descriptor: NonNegativeInt, ring_descriptor: NonNegativeInt
+    ) -> None: ...
     @property
-    def incarnation(self) -> int: ...
+    def incarnation(self) -> NonNegativeInt: ...
     @property
     def detached(self) -> bool: ...
     def lookup(
-        self, database: int, namespace: int, epoch: int, identity: bytes, shape: bytes
+        self,
+        database: NonNegativeInt,
+        namespace: NonNegativeInt,
+        epoch: NonNegativeInt,
+        identity: bytes,
+        shape: bytes,
     ) -> bytes | None: ...
     def detach(self) -> None: ...
     def capture(
