@@ -30,6 +30,7 @@ from itertools import product
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
+import bson
 import psutil
 from pymongo import AsyncMongoClient, MongoClient
 from pymongo.read_concern import ReadConcern
@@ -43,6 +44,7 @@ from client_query_cache import (
     SharedCacheServer,
 )
 from client_query_cache._core.codec import encode_value
+from client_query_cache._core.stream_events import build_change_stream_pipeline
 from client_query_cache._shared.attachment import Message, SyncEndpoint
 from client_query_cache._shared.diagnostics import SharedBypassReason
 from client_query_cache._types import (
@@ -118,6 +120,7 @@ _READY_TIMEOUT = 300
 _DRAIN_TIMEOUT = 20
 _SAMPLER_RATE = 1000
 _SAMPLER_TIMEOUT = 30
+_EVENT_MARKER = "event_bytes_marker"
 _SELECTIVE_POLICIES = {
     "insert": SelectiveInvalidation(insert_partition_field="group"),
     "counts": SelectiveInvalidation(update_dependencies_for_counts=True),
@@ -313,14 +316,17 @@ class Window:
     enable_telemetry: bool = True
     async_loop: Literal["asyncio", "uvloop"] = "asyncio"
     selective: Literal["insert", "counts"] | None = None
+    policy_collection: Literal["items", "unrelated"] = "items"
+    warmup: Literal["resident", "single-pass"] = "resident"
 
 
 def _invalidation(
-    window: Window,
+    selective: Literal["insert", "counts"] | None,
+    policy_collection: Literal["items", "unrelated"],
 ) -> dict[tuple[str, str], SelectiveInvalidation] | None:
-    if window.selective is None:
+    if selective is None:
         return None
-    return {("public_shared_cache", "items"): _SELECTIVE_POLICIES[window.selective]}
+    return {("public_shared_cache", policy_collection): _SELECTIVE_POLICIES[selective]}
 
 
 def _core_config(window: Window) -> CacheConfig | None:
@@ -701,7 +707,9 @@ def _measure_sync(window: Window) -> Observation:
                 CacheManager(
                     client,
                     cache_config=_core_config(window),
-                    invalidation=_invalidation(window),
+                    invalidation=_invalidation(
+                        window.selective, window.policy_collection
+                    ),
                 )
             )
             view = independent.get_cached_collection(raw)
@@ -760,7 +768,7 @@ def _measure_sync(window: Window) -> Observation:
             assert value is not None
             if window.validate:
                 _validate_value(value, window, identity, payloads)
-        if window.path != "direct":
+        if window.path != "direct" and window.warmup == "resident":
             warming = manager if window.path == "shared" else independent
             deadline = time.monotonic() + _READY_TIMEOUT
             while True:
@@ -943,7 +951,9 @@ async def _measure_async(
                 AsyncCacheManager(
                     client,
                     cache_config=_core_config(window),
-                    invalidation=_invalidation(window),
+                    invalidation=_invalidation(
+                        window.selective, window.policy_collection
+                    ),
                 )
             )
             view = independent.get_cached_collection(raw)
@@ -1004,7 +1014,7 @@ async def _measure_async(
             assert value is not None
             if window.validate:
                 _validate_value(value, window, identity, payloads)
-        if window.path != "direct":
+        if window.path != "direct" and window.warmup == "resident":
             warming = manager if window.path == "shared" else independent
             deadline = time.monotonic() + _READY_TIMEOUT
             while True:
@@ -1350,6 +1360,50 @@ def _measured_count(count: NonNegativeInt | None) -> NonNegativeInt:
     return count
 
 
+class _EventBytes:
+    __slots__ = ("_client", "_stream")
+
+    def __init__(
+        self,
+        uri: str,
+        selective: Literal["insert", "counts"] | None,
+        policy_collection: Literal["items", "unrelated"],
+        *,
+        enable_telemetry: bool,
+    ) -> None:
+        self._client = MongoClient[BsonDict](uri)
+        self._stream = self._client.public_shared_cache.watch(
+            build_change_stream_pipeline(
+                enable_telemetry=enable_telemetry,
+                invalidation=None
+                if selective is None
+                else {policy_collection: _SELECTIVE_POLICIES[selective]},
+            )
+        )
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stream.close()
+        self._client.close()
+
+    def drain(self) -> NonNegativeInt:
+        marker = self._client.public_shared_cache[_EVENT_MARKER].insert_one({})
+        logical_bytes = 0
+        deadline = time.monotonic() + _DRAIN_TIMEOUT
+        while time.monotonic() < deadline:
+            event = self._stream.try_next()
+            if event is None:
+                continue
+            key = event["documentKey"]
+            assert isinstance(key, dict)
+            if key["_id"] == marker.inserted_id:
+                return logical_bytes
+            logical_bytes += len(bson.encode(event))
+        raise TimeoutError("harness change stream did not reach the drain marker")
+
+
 def _run_window(
     replica: IsolatedReplicaSet,
     model: Literal["sync", "async"],
@@ -1365,6 +1419,11 @@ def _run_window(
     write_operation: Literal["update", "insert"] = "update",
     write_collection: Literal["items", "unrelated"] = "items",
     selective: Literal["insert", "counts"] | None = None,
+    policy_collection: Literal["items", "unrelated"] = "items",
+    warmup: Literal["resident", "single-pass"] = "resident",
+    shared_budget_bytes: PositiveInt = 64 * 1024 * 1024,
+    shared_arena_bytes: PositiveInt = 80 * 1024 * 1024,
+    event_bytes: bool = False,
     read_rate: NonNegativeFloat = 0,
     diagnostics: bool = False,
     validate: bool = False,
@@ -1387,15 +1446,21 @@ def _run_window(
         if path == "shared":
             shared_config = SharedCacheConfig(
                 enable_telemetry=enable_telemetry,
-                budget_bytes=64 * 1024 * 1024,
-                arena_bytes=80 * 1024 * 1024,
+                budget_bytes=shared_budget_bytes,
+                arena_bytes=shared_arena_bytes,
                 slots=16_384,
             )
+            policies = _invalidation(selective, policy_collection)
             server = resources.enter_context(
                 SharedCacheServer(
+                    replica.uri, ("public_shared_cache",), config=shared_config
+                )
+                if policies is None
+                else SharedCacheServer(
                     replica.uri,
                     ("public_shared_cache",),
                     config=shared_config,
+                    invalidation=policies,
                 )
             )
         pool = resources.enter_context(
@@ -1421,6 +1486,7 @@ def _run_window(
             target = writer.public_shared_cache[write_collection]
             payload = "0:" + "x" * document_bytes if write_operation == "insert" else ""
             writes = 0
+            scheduled = time.monotonic()
             while not stop_writer.is_set():
                 if write_operation == "insert":
                     target.insert_one(
@@ -1429,7 +1495,9 @@ def _run_window(
                 else:
                     target.update_one({"group": 0}, {"$inc": {"revision": 1}})
                 writes += 1
-                stop_writer.wait(write_interval)
+                stop_writer.wait(
+                    max(0.0, scheduled + writes * write_interval - time.monotonic())
+                )
             return writes
 
         futures = tuple(
@@ -1462,6 +1530,8 @@ def _run_window(
                     enable_telemetry,
                     async_loop,
                     selective,
+                    policy_collection,
+                    warmup,
                 ),
             )
             for worker in range(workers)
@@ -1503,6 +1573,18 @@ def _run_window(
         server_cpu_before = replica.container_cpu_usage_seconds()
         started = time.monotonic()
         writer_future = None
+        events = (
+            resources.enter_context(
+                _EventBytes(
+                    replica.uri,
+                    selective,
+                    policy_collection,
+                    enable_telemetry=enable_telemetry and path != "shared",
+                )
+            )
+            if event_bytes
+            else None
+        )
         # Include writer startup and stop within its CPU interval.
         writer_cpu_before = time.process_time()
         if write_interval:
@@ -1518,6 +1600,7 @@ def _run_window(
             writes = 0 if writer_future is None else writer_future.result(timeout=10)
         writer_cpu = time.process_time() - writer_cpu_before if write_interval else 0
         elapsed = time.monotonic() - started
+        logical_event_bytes = None if events is None else events.drain()
         drain = None
         if enable_telemetry and validate and server is not None and workload == "cold":
             assert endpoint is not None
@@ -1601,6 +1684,9 @@ def _run_window(
             "write_operation": write_operation,
             "write_collection": write_collection,
             "selective": selective,
+            "policy_collection": policy_collection,
+            "warmup": warmup,
+            "logical_event_bytes": logical_event_bytes,
             "writes": writes,
             "writer_cpu_seconds": writer_cpu,
             "target_read_rate": read_rate,
@@ -1804,7 +1890,32 @@ def main() -> None:
     parser.add_argument(
         "--selective",
         choices=("insert", "counts"),
-        help="Configure process-local selective invalidation for the read collection.",
+        help="Configure selective invalidation for independent or shared caches.",
+    )
+    parser.add_argument(
+        "--policy-collection",
+        choices=("items", "unrelated"),
+        default="items",
+        help="Collection that --selective configures; unrelated targets the sibling.",
+    )
+    parser.add_argument(
+        "--warmup",
+        choices=("resident", "single-pass"),
+        default="resident",
+        help=(
+            "resident repeats warm passes until every hot key hits; single-pass "
+            "reads each hot key once for working sets larger than a cache."
+        ),
+    )
+    parser.add_argument("--shared-budget-bytes", type=int, default=64 * 1024 * 1024)
+    parser.add_argument("--shared-arena-bytes", type=int, default=80 * 1024 * 1024)
+    parser.add_argument(
+        "--event-bytes",
+        action="store_true",
+        help=(
+            "Instrumentation run: record logical BSON bytes of the owner pipeline's "
+            "events; discard its CPU and latency."
+        ),
     )
     parser.add_argument("--read-rate", type=float, default=0)
     parser.add_argument("--workers", type=int, default=_WORKERS)
@@ -1859,8 +1970,17 @@ def main() -> None:
         parser.error("--diagnostics requires telemetry")
     if arguments.rotation < 0:
         parser.error("rotation must not be negative")
-    if arguments.selective is not None and set(arguments.paths) != {"independent"}:
-        parser.error("--selective applies only to the independent path")
+    if arguments.selective is not None and "direct" in arguments.paths:
+        parser.error("--selective applies only to independent and shared paths")
+    if arguments.policy_collection != "items" and arguments.selective is None:
+        parser.error("--policy-collection requires --selective")
+    if min(arguments.shared_budget_bytes, arguments.shared_arena_bytes) <= 0:
+        parser.error("shared budget and arena bytes must be positive")
+    if arguments.event_bytes and (not arguments.write_interval or arguments.validate):
+        parser.error(
+            "--event-bytes is an instrumentation run that requires a writer "
+            "and no --validate"
+        )
     if (not arguments.write_interval or arguments.method in _CODE_METHODS) and (
         arguments.write_operation != "update" or arguments.write_collection != "items"
     ):
@@ -1957,6 +2077,11 @@ def main() -> None:
                                 write_operation=arguments.write_operation,
                                 write_collection=arguments.write_collection,
                                 selective=arguments.selective,
+                                policy_collection=arguments.policy_collection,
+                                warmup=arguments.warmup,
+                                shared_budget_bytes=arguments.shared_budget_bytes,
+                                shared_arena_bytes=arguments.shared_arena_bytes,
+                                event_bytes=arguments.event_bytes,
                                 read_rate=arguments.read_rate,
                                 diagnostics=arguments.diagnostics,
                                 enable_telemetry=not arguments.disable_telemetry,
@@ -2010,6 +2135,11 @@ def main() -> None:
                     "write_operation": arguments.write_operation,
                     "write_collection": arguments.write_collection,
                     "selective": arguments.selective,
+                    "policy_collection": arguments.policy_collection,
+                    "warmup": arguments.warmup,
+                    "shared_budget_bytes": arguments.shared_budget_bytes,
+                    "shared_arena_bytes": arguments.shared_arena_bytes,
+                    "instrumentation_run": arguments.event_bytes,
                     "validated": arguments.validate,
                     "enable_telemetry": not arguments.disable_telemetry,
                     "rotation": arguments.rotation,

@@ -39,25 +39,46 @@ def test_worker_uses_the_serialized_loop_selection(
     assert harness._worker(restored) is observed
 
 
-def test_unavailable_requested_loop_fails_before_database_setup(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (["--async-loop", "uvloop"], "cannot load requested loop uvloop"),
+        (["--selective", "insert"], "--selective applies only"),
+        (["--policy-collection", "unrelated"], "--policy-collection requires"),
+        (["--shared-budget-bytes", "0"], "shared budget and arena"),
+        (["--shared-arena-bytes", "-1"], "shared budget and arena"),
+        (["--event-bytes"], "--event-bytes is an instrumentation run"),
+        (
+            ["--event-bytes", "--write-interval", "0.02", "--validate"],
+            "--event-bytes is an instrumentation run",
+        ),
+    ],
+    ids=(
+        "unavailable-loop",
+        "selective-direct",
+        "policy-without-selective",
+        "budget",
+        "arena",
+        "event-bytes-without-writer",
+        "event-bytes-validated",
+    ),
+)
+def test_invalid_arguments_fail_before_database_setup(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    arguments: list[str],
+    message: str,
 ) -> None:
     def unavailable(name: str) -> None:
         raise ModuleNotFoundError(name)
 
     monkeypatch.setattr(harness, "import_module", unavailable)
+    output = tmp_path / "unused.json"
     monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "public_shared_cache",
-            "--async-loop",
-            "uvloop",
-            "--output",
-            str(tmp_path / "unused.json"),
-        ],
+        sys, "argv", ["public_shared_cache", f"--output={output}", *arguments]
     )
     with pytest.raises(SystemExit, match="2"):
         harness.main()
-    assert "cannot load requested loop uvloop" in capsys.readouterr().err
-    assert not (tmp_path / "unused.json").exists()
+    assert message in capsys.readouterr().err
+    assert not output.exists()
