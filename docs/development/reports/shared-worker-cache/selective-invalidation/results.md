@@ -40,3 +40,52 @@ For each targeted cell (scenario, read method and API), compare the median of th
 4. The omitted per-event costs, taken as 67 µs and 47 bytes per write, are less than 10% of the CPU the ceiling saves at the measured write rate.
 
 A policy whose targeted cells all pass justifies a shared implementation; otherwise the policy is deferred. Expected outcome: ceilings above 95% hits, 40–70% less total CPU and 80–95% lower median latency than the conservative shared cache in both targeted scenarios, with process-local policies reaching similar hit rates. In the control, the process-local policy should leave hit rates unchanged at a small CPU cost.
+
+## Ceiling results
+
+Measured on 2026-12-09 with the release wheel of 1.0.0 ([`c4e2ae78`](https://github.com/alessio-locatelli/client-query-cache/commit/c4e2ae7811495e95e67b0c4409febe56d831bebe)), CPython 3.15.2, PyMongo 4.20.2, Fedora 45, Linux 7.3.8, glibc 2.44 and an AMD Ryzen 3 210 with eight logical CPUs. The harness ran the pinned MongoDB 9.0.8 replica set, limited to two CPUs and 1 GiB. Every caching window recorded zero bypasses. Raw output remains untracked.
+
+The writer sleeps 20 ms after each write completes, so windows completed 22–85 writes, 11–42 per second, rather than the planned 100. Conservative shared windows completed 40–77 writes. Hits and latency below are medians of three windows; total CPU also shows the range.
+
+| Reads / writes              | API   | Shared → ceiling hits | Median µs shared → ceiling | P99 µs shared → ceiling |        Total CPU s shared → ceiling |
+| --------------------------- | ----- | --------------------: | -------------------------: | ----------------------: | ----------------------------------: |
+| `find()` / inserts          | sync  |           0.5% → 100% |                  897 → 178 |             1,887 → 359 | 3.55 (3.44–3.84) → 1.06 (0.91–1.19) |
+| `find()` / inserts          | async |           7.0% → 100% |                1,145 → 183 |             2,723 → 407 | 4.88 (4.68–5.34) → 1.37 (1.24–1.41) |
+| `count_documents` / inserts | sync  |           0.7% → 100% |                   892 → 55 |             1,541 → 196 | 3.55 (3.46–3.79) → 0.57 (0.52–0.58) |
+| `count_documents` / inserts | async |           7.2% → 100% |                 1,156 → 66 |             2,816 → 190 | 4.97 (4.67–6.00) → 0.80 (0.76–0.98) |
+| `count_documents` / updates | sync  |           0.9% → 100% |                   885 → 96 |             1,866 → 210 | 3.70 (3.22–3.79) → 0.74 (0.69–0.82) |
+| `count_documents` / updates | async |           7.9% → 100% |                 1,152 → 90 |             2,209 → 192 | 4.80 (4.40–4.82) → 1.01 (0.86–1.08) |
+
+Every targeted cell passes all four criteria. Write counts were not matched: in three cells the ceiling's median windows completed 5–27% fewer writes than the conservative shared cache's. Scaling the ceiling's entire total CPU up by that ratio, which overstates the cost of the missing writes, leaves it at 16–32% of the conservative shared CPU, so criterion 2 holds; latency at 100% hits does not depend on the write count. The production criteria use a fixed write schedule instead. The ceiling uses 16–30% of the conservative shared total CPU and 6–20% of its median latency. Criterion 4's estimate of the reusable policy processing comes to at most 6 ms of CPU per window against 2.5–4.2 s saved, and to at most 4 KB of stream traffic. Contrary to the plan's statement that the process-local costs bound a shared owner's, this estimate excludes shared-specific work that neither measurement contains, such as checking retained published results on every write, whose cost grows with the retained results. Combined worker and owner PSS was about 209 MiB with or without writes to the read collection.
+
+The same workloads with process-local managers show what each policy already does without sharing:
+
+| Reads / writes              | API   | Process-local hits without → with policy | Median µs with policy | Total CPU s with policy | PSS MiB process-local / shared |
+| --------------------------- | ----- | ---------------------------------------: | --------------------: | ----------------------: | -----------------------------: |
+| `find()` / inserts          | sync  |                              2.2% → 100% |                   175 |                    1.28 |                      169 / 209 |
+| `find()` / inserts          | async |                              0.5% → 100% |                   179 |                    1.62 |                      170 / 210 |
+| `count_documents` / inserts | sync  |                              0.5% → 100% |                    78 |                    0.82 |                      169 / 209 |
+| `count_documents` / inserts | async |                              0.4% → 100% |                    82 |                    1.14 |                      170 / 210 |
+| `count_documents` / updates | sync  |                              0.6% → 100% |                    89 |                    0.80 |                      169 / 209 |
+| `count_documents` / updates | async |                              0.7% → 100% |                    86 |                    1.29 |                      170 / 210 |
+
+With 32 hot keys and four workers, the shared owner adds about 40 MiB rather than saving memory, as in the [collection-read study](../collection-reads.md#new-methods-without-writes). Process-local policies already reach full hit rates here, at 0.06–0.34 s more total CPU than the ceiling because every worker reads and routes its own stream. A shared policy is worth most where sharing already is: large working sets that would otherwise be held by every worker.
+
+In the `find()` control under updates, the process-local policy left hits at 0.5–1.2%, against 0.5–0.6% without it. Its total CPU was 2.79 s (sync) and 3.95 s (async), against 3.51 s and 4.07 s without it; the difference is within the windows' variation. The conservative shared cache reached 0.4–7.0% hits, matching the historical measurements.
+
+### Decision
+
+Both policies justify a shared implementation. The ceiling is an upper bound on retained reads, not evidence of the implementation's costs, which the production acceptance criteria below decide.
+
+### Reproduce
+
+Build the release wheel with `just build`, then run each configuration from this checkout with a new output path. The common arguments are:
+
+```bash
+common=(--workloads hot --samples 1024 --hot-keys 32 --result-documents 8 --document-bytes 256 --read-rate 2000 --write-interval 0.02 --repetitions 3)
+just benchmark-shared-cache -- "${common[@]}" --method find --write-operation insert --paths direct independent shared --output /tmp/agents/insert-find-base.json
+just benchmark-shared-cache -- "${common[@]}" --method find --write-operation insert --paths independent --selective insert --output /tmp/agents/insert-find-local.json
+just benchmark-shared-cache -- "${common[@]}" --method find --write-operation insert --write-collection unrelated --paths shared --output /tmp/agents/insert-find-ceiling.json
+```
+
+Repeat the three insert commands with `--method count_documents`. For updates, use `--method count_documents` and `--selective counts`, omitting `--write-operation`. For the control, use `--method find` and `--selective counts` with only the first two commands.
