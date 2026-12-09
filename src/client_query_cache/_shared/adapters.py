@@ -34,6 +34,10 @@ from client_query_cache._core.read_classification import (
     prepare_pipeline_key,
     prepare_query_key,
 )
+from client_query_cache._core.selective_invalidation import (
+    collection_policy,
+    read_proofs,
+)
 from client_query_cache._core.snapshots import BypassReason
 from client_query_cache._shared.diagnostics import (
     REASONS_BY_VALUE,
@@ -67,6 +71,7 @@ if TYPE_CHECKING:
     from client_query_cache._core.find_reads import FindSource
     from client_query_cache._core.keys import NamespaceId
     from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
+    from client_query_cache._core.selective_invalidation import SelectiveInvalidation
     from client_query_cache._shared.attachment import (
         Message,
     )
@@ -85,6 +90,7 @@ if TYPE_CHECKING:
     type Shared = SharedCacheManager[Any] | AsyncSharedCacheManager[Any]
     type Cursor = SharedCachedCursor[Any] | AsyncSharedCachedCursor[Any]
     type View = SharedCachedCollection[Any, Any] | AsyncSharedCachedCollection[Any, Any]
+    type CountProofInput = tuple[Mapping[str, Any], object, bool]
 
 STALE_METADATA = CollectionMetadata(
     checked_epoch=0, bypass_reason=None, default_collation=None
@@ -416,13 +422,46 @@ def _find_message(cursor: Cursor, shape: FindReadShape) -> Message | str | None:
             assert isinstance(documents, list)
             _apply_find_hit(cursor, documents, shape.limit)
             return None
-    return _select(
+    message = _select(
         shared,
         "select-find",
         cursor._view._namespace(),
         family=family,
         limit=shape.limit,
     )
+    policy = cursor._view._selective_policy
+    if (
+        policy is not None
+        and policy.insert_partition_field is not None
+        and isinstance(message, dict)
+    ):
+        _add_proofs(
+            message,
+            policy,
+            cursor._spec,
+            cursor._collation,
+            count=False,
+            hinted=False,
+        )
+    return message
+
+
+def _add_proofs(
+    message: Message,
+    policy: SelectiveInvalidation,
+    filter_document: object,
+    collation: object,
+    *,
+    count: bool,
+    hinted: bool,
+) -> None:
+    partition, dependencies = read_proofs(
+        policy, None, filter_document, collation=collation, count=count, hinted=hinted
+    )
+    if partition is not None:
+        message["partition"] = partition
+    if dependencies is not None:
+        message["dependencies"] = dependencies
 
 
 def _prepare_find_shape(
@@ -766,7 +805,7 @@ class SharedCachedCollection[
     DocumentType: Mapping[str, Any],
     Parent: SharedCachedDatabase[Any],
 ](sync_collection.CollectionView[DocumentType, Parent]):
-    __slots__ = ("_default_shape_key", "_shared")
+    __slots__ = ("_default_shape_key", "_selective_policy", "_shared")
 
     def __init__(
         self,
@@ -776,6 +815,9 @@ class SharedCachedCollection[
         super().__init__(database, collection)
         self._shared: SharedCacheManager[DocumentType] = database.manager
         self._default_shape_key = _default_shape_key(self)
+        self._selective_policy = collection_policy(
+            self._shared._policies, self._namespace()
+        )
 
     def _cache_ineligibility_reason(self) -> BypassReason | str | None:
         return self._shared._cache_ineligibility_reason(
@@ -787,6 +829,7 @@ class SharedCachedCollection[
         discriminator: object,
         reason: BypassReason | str | None,
         read: Callable[[Collection[DocumentType]], Value],
+        count: CountProofInput | None = None,
     ) -> Value:
         self._shared._check_open()
         if reason is None:
@@ -799,6 +842,17 @@ class SharedCachedCollection[
         snapshot = _namespace_local(self, message)
         if snapshot is not NO_LOCAL_HIT:
             return snapshot  # type: ignore[return-value]
+        if count is not None and isinstance(message, dict):
+            assert self._selective_policy is not None
+            filter_document, collation, hinted = count
+            _add_proofs(
+                message,
+                self._selective_policy,
+                filter_document,
+                collation,
+                count=True,
+                hinted=hinted,
+            )
         reply = (
             self._shared._endpoint.request(message)
             if isinstance(message, dict)
@@ -1061,6 +1115,9 @@ class SharedCachedCollection[
             lambda collection: collection.count_documents(
                 filter, session=session, **kwargs
             ),
+            None
+            if self._selective_policy is None
+            else (filter, options["cache_options"][2], "hint" in kwargs),
         )
 
     def estimated_document_count(self, **kwargs: object) -> NonNegativeInt:
@@ -1107,7 +1164,7 @@ class AsyncSharedCachedCollection[
     DocumentType: Mapping[str, Any],
     Parent: AsyncSharedCachedDatabase[Any],
 ](async_collection.CollectionView[DocumentType, Parent]):
-    __slots__ = ("_default_shape_key", "_shared")
+    __slots__ = ("_default_shape_key", "_selective_policy", "_shared")
 
     def __init__(
         self,
@@ -1117,6 +1174,9 @@ class AsyncSharedCachedCollection[
         super().__init__(database, collection)
         self._shared: AsyncSharedCacheManager[DocumentType] = database.manager
         self._default_shape_key = _default_shape_key(self)
+        self._selective_policy = collection_policy(
+            self._shared._policies, self._namespace()
+        )
 
     async def _cache_ineligibility_reason(self) -> BypassReason | str | None:
         return await self._shared._cache_ineligibility_reason(
@@ -1128,6 +1188,7 @@ class AsyncSharedCachedCollection[
         discriminator: object,
         reason: BypassReason | str | None,
         read: Callable[[AsyncCollection[DocumentType]], Awaitable[Value]],
+        count: CountProofInput | None = None,
     ) -> Value:
         self._shared._check_open()
         if reason is None:
@@ -1140,6 +1201,17 @@ class AsyncSharedCachedCollection[
         snapshot = _namespace_local(self, message)
         if snapshot is not NO_LOCAL_HIT:
             return snapshot  # type: ignore[return-value]
+        if count is not None and isinstance(message, dict):
+            assert self._selective_policy is not None
+            filter_document, collation, hinted = count
+            _add_proofs(
+                message,
+                self._selective_policy,
+                filter_document,
+                collation,
+                count=True,
+                hinted=hinted,
+            )
         reply = (
             await self._shared._endpoint.request(message)
             if isinstance(message, dict)
@@ -1414,6 +1486,9 @@ class AsyncSharedCachedCollection[
             lambda collection: collection.count_documents(
                 filter, session=session, **kwargs
             ),
+            None
+            if self._selective_policy is None
+            else (filter, options["cache_options"][2], "hint" in kwargs),
         )
 
     async def estimated_document_count(self, **kwargs: object) -> NonNegativeInt:

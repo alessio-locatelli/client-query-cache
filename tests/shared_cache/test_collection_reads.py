@@ -18,7 +18,6 @@ from pymongo.asynchronous.command_cursor import AsyncCommandCursor
 from pymongo.asynchronous.cursor import AsyncCursor
 from pymongo.collation import Collation
 from pymongo.errors import ConnectionFailure, OperationFailure
-from pymongo.monitoring import CommandListener
 
 from client_query_cache import (
     SharedCacheConfig,
@@ -26,7 +25,7 @@ from client_query_cache import (
     SharedCacheManager,
     SharedCacheServer,
 )
-from client_query_cache._types import BsonDict, NonNegativeInt
+from client_query_cache._types import BsonDict
 from client_query_cache.asynchronous import (
     SharedCachedCollection as AsyncSharedCachedCollection,
 )
@@ -36,7 +35,7 @@ from client_query_cache.asynchronous import (
 from development.benchmarks.stream_cost.multiprocess_run import reclaim_workers
 from tests.cursor_helpers import advance, close_cursor, materialize, resolve_cursor
 from tests.polling import wait_until_async
-from tests.shared_cache.conftest import local_observation
+from tests.shared_cache.conftest import ReadCommands, local_observation
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -50,11 +49,6 @@ if TYPE_CHECKING:
     from multiprocessing.process import BaseProcess
 
     from pymongo.asynchronous.collection import AsyncCollection
-    from pymongo.monitoring import (
-        CommandFailedEvent,
-        CommandStartedEvent,
-        CommandSucceededEvent,
-    )
     from pymongo.synchronous.collection import Collection
 
     from client_query_cache._server import SharedCacheConnection
@@ -91,22 +85,6 @@ _METHODS: tuple[Method, ...] = (
     "empty_find",
     "empty_aggregate",
 )
-_READ_COMMANDS = frozenset({"find", "aggregate", "count", "distinct", "getMore"})
-
-
-class ReadCommands(CommandListener):
-    def __init__(self) -> None:
-        self.count: NonNegativeInt = 0
-
-    def started(self, event: CommandStartedEvent) -> None:
-        if event.command_name in _READ_COMMANDS:
-            self.count += 1
-
-    def succeeded(self, event: CommandSucceededEvent) -> None:
-        pass
-
-    def failed(self, event: CommandFailedEvent) -> None:
-        pass
 
 
 @asynccontextmanager
