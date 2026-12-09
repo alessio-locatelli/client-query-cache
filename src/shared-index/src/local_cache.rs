@@ -756,15 +756,16 @@ impl State {
         let Stored::Arena = node.payload() else {
             return;
         };
-        let identity = match node.body {
-            Body::Identity { identity, .. } => Some(identity.slot),
-            _ => None,
-        };
         let namespace_id = node.namespace;
+        let membership = match &node.body {
+            Body::Identity { identity, .. } => shared::Membership::Identity(identity.slot),
+            Body::Selective { guard, .. } => shared::Membership::Group(guard.group),
+            _ => shared::Membership::Query(namespace_id),
+        };
         let namespace = &self.namespaces[&namespace_id];
         let (database, epoch) = (namespace.database.clone(), namespace.epoch);
         if let Some(residency) = self.residency_mut() {
-            residency.publish(handle, namespace_id, &database, epoch, identity, keys);
+            residency.publish(handle, namespace_id, &database, epoch, membership, keys);
         }
     }
     fn withdraw_rows(&mut self, rows: Vec<u64>) {
@@ -774,12 +775,26 @@ impl State {
             }
         }
     }
-    fn namespace_written(&mut self, namespace: u64) {
+    fn namespace_written(&mut self, namespace: u64, invalidated: selective::Invalidated) {
         let Some(residency) = self.residency() else {
             return;
         };
         residency.record_write(namespace);
-        let rows = residency.query_rows(namespace);
+        let mut rows = residency.query_rows(namespace);
+        match invalidated {
+            selective::Invalidated::Groups(groups) => {
+                for group in groups {
+                    residency.extend_group_rows(group, &mut rows);
+                }
+            }
+            selective::Invalidated::Namespace => {
+                if let Some(registry) = &self.selective {
+                    for group in registry.namespace_groups(namespace) {
+                        residency.extend_group_rows(group, &mut rows);
+                    }
+                }
+            }
+        }
         self.withdraw_rows(rows);
     }
     fn identity_written(&mut self, identity: Handle) {
@@ -2861,7 +2876,7 @@ impl LocalOwner {
             if let Some(registry) = &mut state.selective {
                 registry.clear_sources(id);
             }
-            state.namespace_written(id);
+            state.namespace_written(id, selective::Invalidated::Namespace);
             state.changed();
         }
         Ok(())
@@ -3345,16 +3360,24 @@ impl LocalOwner {
             namespace.generation += 1;
             namespace.query_token = token;
             namespace.families.clear();
+            let published = state.shared.is_some();
+            let mut groups = Vec::new();
+            let mut invalidated = None;
             if let Some(registry) = &mut state.selective {
+                let collected = published.then_some(&mut groups);
                 if let Some(partition) = partition {
-                    registry.insert(id, &partition);
+                    registry.insert(id, &partition, collected);
                 } else if let Some(paths) = changed_paths {
-                    registry.update(id, &paths);
+                    registry.update(id, &paths, collected);
                 } else {
                     registry.unknown(id);
+                    invalidated = Some(selective::Invalidated::Namespace);
                 }
             }
-            state.namespace_written(id);
+            state.namespace_written(
+                id,
+                invalidated.unwrap_or(selective::Invalidated::Groups(groups)),
+            );
             state.changed();
             id
         };

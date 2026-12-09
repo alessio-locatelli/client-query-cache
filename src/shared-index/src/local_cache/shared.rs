@@ -12,10 +12,16 @@ use crate::index::{Block, Query};
 use crate::probes::{Names, Probes};
 use crate::python::{OwnerIndex, SessionRing};
 
+#[derive(Clone, Copy)]
+pub(super) enum Membership {
+    Query(u64),
+    Identity(u64),
+    Group(u64),
+}
+
 struct Published {
     token: u64,
-    namespace: u64,
-    identity: Option<u64>,
+    membership: Membership,
 }
 
 pub(super) struct Residency {
@@ -30,6 +36,7 @@ pub(super) struct Residency {
     tokens: HashMap<u64, Handle>,
     queries: HashMap<u64, HashSet<u64>>,
     identities: HashMap<u64, HashSet<u64>>,
+    groups: HashMap<u64, HashSet<u64>>,
 }
 
 impl Residency {
@@ -54,6 +61,7 @@ impl Residency {
             tokens: HashMap::new(),
             queries: HashMap::new(),
             identities: HashMap::new(),
+            groups: HashMap::new(),
         }
     }
 
@@ -140,7 +148,7 @@ impl Residency {
         namespace: u64,
         database: &str,
         epoch: u64,
-        identity: Option<u64>,
+        membership: Membership,
         keys: (&[u8], &[u8]),
     ) {
         let (Some(database), Some(slot), Some(block)) = (
@@ -160,23 +168,21 @@ impl Residency {
         let Ok(token) = self.index.get().writer().publish(&query, block) else {
             return;
         };
-        self.published.insert(
-            row.slot,
-            Published {
-                token,
-                namespace,
-                identity,
-            },
-        );
+        self.published
+            .insert(row.slot, Published { token, membership });
         self.tokens.insert(token, row);
-        match identity {
-            Some(identity) => self
-                .identities
-                .entry(identity)
-                .or_default()
-                .insert(row.slot),
-            None => self.queries.entry(namespace).or_default().insert(row.slot),
-        };
+        self.members(membership)
+            .entry(membership.key())
+            .or_default()
+            .insert(row.slot);
+    }
+
+    fn members(&mut self, membership: Membership) -> &mut HashMap<u64, HashSet<u64>> {
+        match membership {
+            Membership::Query(_) => &mut self.queries,
+            Membership::Identity(_) => &mut self.identities,
+            Membership::Group(_) => &mut self.groups,
+        }
     }
 
     pub(super) fn withdraw(&mut self, row: u64, unpublish: bool) {
@@ -184,10 +190,8 @@ impl Residency {
             return;
         };
         self.tokens.remove(&published.token);
-        let (key, members) = match published.identity {
-            Some(identity) => (identity, &mut self.identities),
-            None => (published.namespace, &mut self.queries),
-        };
+        let key = published.membership.key();
+        let members = self.members(published.membership);
         if let Some(rows) = members.get_mut(&key) {
             rows.remove(&row);
             if rows.is_empty() {
@@ -211,6 +215,12 @@ impl Residency {
             .get(&namespace)
             .map(|rows| rows.iter().copied().collect())
             .unwrap_or_default()
+    }
+
+    pub(super) fn extend_group_rows(&self, group: u64, rows: &mut Vec<u64>) {
+        if let Some(members) = self.groups.get(&group) {
+            rows.extend(members.iter().copied());
+        }
     }
 
     pub(super) fn identity_rows(&self, identity: u64) -> Vec<u64> {
@@ -263,6 +273,15 @@ impl Residency {
         self.tokens.clear();
         self.queries.clear();
         self.identities.clear();
+        self.groups.clear();
+    }
+}
+
+impl Membership {
+    fn key(self) -> u64 {
+        match self {
+            Self::Query(key) | Self::Identity(key) | Self::Group(key) => key,
+        }
     }
 }
 
@@ -300,7 +319,11 @@ fn assigned(state: &State, key: &Names) -> Option<(usize, usize)> {
 #[pymethods]
 impl SharedOwner {
     #[new]
-    #[pyo3(signature = (config, index, databases, namespaces, probe_ttl_seconds, *, count_evictions = false))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the owner core combines its index, limits and startup options"
+    )]
+    #[pyo3(signature = (config, index, databases, namespaces, probe_ttl_seconds, *, count_evictions = false, invalidation = false))]
     fn new(
         py: Python<'_>,
         config: &Bound<'_, PyAny>,
@@ -309,18 +332,15 @@ impl SharedOwner {
         namespaces: usize,
         probe_ttl_seconds: f64,
         count_evictions: bool,
+        invalidation: bool,
     ) -> PyResult<PyClassInitializer<Self>> {
         let shared = SharedState {
             probes: Probes::new((probe_ttl_seconds * 1e9) as u64),
             residency: Residency::new(index, databases, namespaces),
         };
-        Ok(PyClassInitializer::from(LocalOwner::create(
-            py,
-            Some(config),
-            Some(shared),
-            count_evictions,
-        )?)
-        .add_subclass(Self))
+        let mut owner = LocalOwner::create(py, Some(config), Some(shared), count_evictions)?;
+        owner.selective_enabled = invalidation;
+        Ok(PyClassInitializer::from(owner).add_subclass(Self))
     }
 
     fn begin_namespace_metadata_probe(
@@ -469,6 +489,8 @@ impl SharedOwner {
     ) -> PyResult<Py<PyAny>> {
         let py = slf.py();
         let owner = slf.as_super().get();
+        owner.check_capture(capture)?;
+        let _release = ReleaseCapture(capture);
         owner.outcome(
             py,
             owner.admit_namespace_bytes(

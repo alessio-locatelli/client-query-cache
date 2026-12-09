@@ -5,6 +5,11 @@ use super::{Family, Source};
 
 const CAPACITY: usize = 1024;
 
+pub(super) enum Invalidated {
+    Groups(Vec<u64>),
+    Namespace,
+}
+
 #[derive(Hash, PartialEq, Eq)]
 pub(super) struct Descriptor {
     pub partition: Option<Vec<u8>>,
@@ -99,6 +104,12 @@ impl Registry {
     }
     pub fn is_empty(&self) -> bool {
         self.groups.is_empty()
+    }
+    pub fn namespace_groups(&self, namespace: u64) -> impl Iterator<Item = u64> + '_ {
+        self.namespaces
+            .get(&namespace)
+            .into_iter()
+            .flat_map(|groups| groups.groups.iter().copied())
     }
     pub fn acquire(&mut self, namespace: u64, descriptor: Descriptor) -> Option<(u64, u64, u64)> {
         let key = (namespace, Arc::new(descriptor));
@@ -196,7 +207,12 @@ impl Registry {
         self.keys.remove(&(group.namespace, group.descriptor));
     }
 
-    pub fn insert(&mut self, namespace: u64, partition: &[u8]) {
+    pub fn insert(
+        &mut self,
+        namespace: u64,
+        partition: &[u8],
+        mut invalidated: Option<&mut Vec<u64>>,
+    ) {
         if let Some(groups) = self.namespaces.get_mut(&namespace) {
             for ids in [
                 Some(&groups.unpartitioned),
@@ -210,6 +226,9 @@ impl Registry {
                         .get_mut(id)
                         .expect("indexed partition group")
                         .invalidate(&mut groups.families);
+                    if let Some(invalidated) = invalidated.as_deref_mut() {
+                        invalidated.push(*id);
+                    }
                 }
             }
         }
@@ -228,7 +247,12 @@ impl Registry {
         }
     }
 
-    pub fn update(&mut self, namespace: u64, paths: &[String]) {
+    pub fn update(
+        &mut self,
+        namespace: u64,
+        paths: &[String],
+        mut invalidated: Option<&mut Vec<u64>>,
+    ) {
         if let Some(groups) = self.namespaces.get_mut(&namespace) {
             for id in &groups.groups {
                 let group = self.groups.get_mut(id).expect("indexed namespace group");
@@ -252,6 +276,9 @@ impl Registry {
                         });
                 if !independent {
                     group.invalidate(&mut groups.families);
+                    if let Some(invalidated) = invalidated.as_deref_mut() {
+                        invalidated.push(*id);
+                    }
                 }
             }
         }

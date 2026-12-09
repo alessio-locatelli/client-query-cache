@@ -6,6 +6,7 @@ import resource
 import struct
 import sys
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from tempfile import TemporaryFile
 from time import monotonic, monotonic_ns
 from typing import TYPE_CHECKING, Literal
@@ -16,6 +17,7 @@ from client_query_cache import CacheConfig
 from client_query_cache._core.codec import encode_value
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.keys import NamespaceId
+from client_query_cache._core.selective_invalidation import partition_scalar
 from client_query_cache._shared_index import OwnerIndex, ReaderIndex, SharedOwnerCore
 from client_query_cache._types import NonEmptyStr, NonNegativeInt, PositiveInt
 from development.benchmarks.stream_cost.multiprocess_run import reclaim_workers
@@ -46,20 +48,40 @@ _NAMESPACE = NamespaceId("native", "values")
 
 
 @pytest.fixture
-def native_owner() -> OwnerIndex:
-    owner = OwnerIndex(*_LAYOUT, _INCARNATION, _EXPIRY_NS)
+def layout() -> tuple[PositiveInt, PositiveInt, PositiveInt, PositiveInt]:
+    return _LAYOUT
+
+
+@pytest.fixture
+def cache_config() -> CacheConfig:
+    return CacheConfig(max_namespaces=1)
+
+
+@pytest.fixture
+def native_owner(
+    layout: tuple[PositiveInt, PositiveInt, PositiveInt, PositiveInt],
+) -> OwnerIndex:
+    owner = OwnerIndex(*layout, _INCARNATION, _EXPIRY_NS)
     owner.set_progress(0, monotonic_ns())
     return owner
 
 
 @pytest.fixture
-def shared_core(native_owner: OwnerIndex) -> Iterator[SharedOwnerCore]:
+def invalidation() -> bool:
+    return False
+
+
+@pytest.fixture
+def shared_core(
+    native_owner: OwnerIndex, cache_config: CacheConfig, invalidation: bool
+) -> Iterator[SharedOwnerCore]:
     core = SharedOwnerCore(
-        CacheConfig(max_namespaces=1),
+        cache_config,
         native_owner,
         [_NAMESPACE.database],
         1,
         _PROBE_TTL_SECONDS,
+        invalidation=invalidation,
     )
     yield core
     core.close()
@@ -287,6 +309,74 @@ def test_published_payloads_are_read_by_identity_and_withdrawn_by_a_write(
     assert native_reader.lookup(*assigned_slot, epoch, identity, shape) is None
 
 
+_FEED_PARTITION = partition_scalar(7)
+
+
+def _insert_other_partition(core: SharedOwnerCore) -> None:
+    core.record_write(_NAMESPACE, "inserted", partition=partition_scalar(8))
+
+
+def _insert_same_partition(core: SharedOwnerCore) -> None:
+    core.record_write(_NAMESPACE, "inserted", partition=_FEED_PARTITION)
+
+
+def _unknown_write(core: SharedOwnerCore) -> None:
+    core.record_write(_NAMESPACE, "replaced")
+
+
+def _index_change(core: SharedOwnerCore) -> None:
+    core.record_index_change(_NAMESPACE)
+
+
+@pytest.mark.parametrize(
+    ("invalidation", "write", "feed_retained"),
+    [
+        (True, _insert_other_partition, True),
+        (True, _insert_same_partition, False),
+        (True, _unknown_write, False),
+        (True, _index_change, False),
+        (False, _insert_other_partition, False),
+    ],
+    ids=(
+        "different-partition-insert",
+        "matching-insert",
+        "unknown-insert-or-replacement",
+        "index-change",
+        "without-invalidation",
+    ),
+)
+def test_writes_withdraw_only_unproved_namespace_publications(
+    *,
+    shared_core: SharedOwnerCore,
+    native_owner: OwnerIndex,
+    native_reader: ReaderIndex,
+    assigned_slot: tuple[NonNegativeInt, NonNegativeInt],
+    faker: Faker,
+    write: Callable[[SharedOwnerCore], None],
+    feed_retained: bool,
+) -> None:
+    epoch = current_epoch(shared_core, _NAMESPACE)
+    rows = {
+        name: (shape_key(name), encode_value({"value": faker.pystr(max_chars=32)}))
+        for name in ("feed", "plain")
+    }
+    for name, partition in (("feed", _FEED_PARTITION), ("plain", None)):
+        capture = shared_core.capture_namespace_generation(
+            _NAMESPACE, partition=partition, expected_epoch=epoch
+        )
+        key, value = rows[name]
+        outcome = shared_core.admit_namespace_published(capture, name, value, key)
+        assert outcome is AdmissionOutcome.ADMITTED
+    assert native_owner.published() == len(rows)
+    write(shared_core)
+    feed_key, feed_value = rows["feed"]
+    assert native_reader.lookup(*assigned_slot, epoch, b"", feed_key) == (
+        feed_value if feed_retained else None
+    )
+    assert native_reader.lookup(*assigned_slot, epoch, b"", rows["plain"][0]) is None
+    assert native_owner.published() == (1 if feed_retained else 0)
+
+
 def test_damaged_admission_queue_reports_a_binding_error(
     native_ring: SessionRing,
 ) -> None:
@@ -373,3 +463,127 @@ def test_descriptor_exhaustion_is_reported(
     process = descriptor_failure_process(operation)
     process.join(timeout=10)
     assert process.exitcode == 0
+
+
+@dataclass(slots=True)
+class _Publisher:
+    core: SharedOwnerCore
+    owner: OwnerIndex
+    reader: ReaderIndex
+    ring: SessionRing
+    slot: tuple[NonNegativeInt, NonNegativeInt]
+    epoch: NonNegativeInt
+    faker: Faker
+
+    def admit(self, name: str, partition: int) -> bytes:
+        value = encode_value({"value": self.faker.pystr(max_chars=16)})
+        capture = self.core.capture_namespace_generation(
+            _NAMESPACE, partition=partition_scalar(partition), expected_epoch=self.epoch
+        )
+        outcome = self.core.admit_namespace_published(
+            capture, name, value, shape_key(name)
+        )
+        assert outcome is AdmissionOutcome.ADMITTED
+        return value
+
+    def visible(self, name: str) -> bytes | None:
+        return self.reader.lookup(*self.slot, self.epoch, b"", shape_key(name))
+
+    def insert(self, partition: int) -> None:
+        self.core.record_write(
+            _NAMESPACE, "inserted", partition=partition_scalar(partition)
+        )
+
+
+@pytest.fixture
+def publisher(
+    *,
+    shared_core: SharedOwnerCore,
+    native_owner: OwnerIndex,
+    native_reader: ReaderIndex,
+    native_ring: SessionRing,
+    assigned_slot: tuple[NonNegativeInt, NonNegativeInt],
+    faker: Faker,
+) -> _Publisher:
+    return _Publisher(
+        shared_core,
+        native_owner,
+        native_reader,
+        native_ring,
+        assigned_slot,
+        current_epoch(shared_core, _NAMESPACE),
+        faker,
+    )
+
+
+@pytest.mark.parametrize("invalidation", [True])
+def test_a_write_withdraws_every_row_of_each_invalidated_group(
+    publisher: _Publisher,
+) -> None:
+    publisher.admit("feed", 7)
+    publisher.admit("count", 7)
+    other = publisher.admit("other", 8)
+    publisher.insert(7)
+    assert publisher.owner.published() == 1
+    assert publisher.visible("other") == other
+    readmitted = publisher.admit("feed", 7)
+    assert publisher.visible("feed") == readmitted
+    publisher.insert(8)
+    assert publisher.visible("other") is None
+    assert publisher.visible("feed") == readmitted
+    assert publisher.owner.published() == 1
+
+
+@pytest.mark.parametrize("invalidation", [True])
+def test_a_replaced_row_leaves_only_its_replacement_in_the_group(
+    publisher: _Publisher,
+) -> None:
+    publisher.admit("feed", 7)
+    publisher.insert(8)
+    replacement = publisher.admit("feed", 7)
+    assert publisher.owner.published() == 1
+    assert publisher.visible("feed") == replacement
+    other = publisher.admit("other", 8)
+    publisher.insert(7)
+    assert publisher.visible("feed") is None
+    assert publisher.visible("other") == other
+    assert publisher.owner.published() == 1
+
+
+@pytest.mark.parametrize(
+    ("invalidation", "cache_config"),
+    [(True, CacheConfig(max_namespaces=1, budget_bytes=96, max_entry_bytes=64))],
+)
+def test_an_evicted_row_leaves_its_group_index(publisher: _Publisher) -> None:
+    publisher.admit("feed", 7)
+    count = publisher.admit("count", 7)
+    publisher.admit("other", 8)
+    assert publisher.visible("feed") is None
+    assert publisher.visible("count") == count
+    publisher.core.touch(publisher.ring)
+    latest = publisher.admit("latest", 9)
+    assert publisher.visible("other") is None
+    publisher.insert(7)
+    assert publisher.visible("count") is None
+    assert publisher.visible("latest") == latest
+    publisher.insert(9)
+    assert publisher.owner.published() == 0
+
+
+_GROUP_CAPACITY = 1024
+
+
+@pytest.mark.parametrize(("invalidation", "layout"), [(True, (2048, 1 << 20, 1, 1))])
+def test_a_reclaimed_group_indexes_only_its_new_rows(publisher: _Publisher) -> None:
+    for partition in range(_GROUP_CAPACITY):
+        publisher.admit(f"group-{partition}", partition)
+    assert publisher.owner.published() == _GROUP_CAPACITY
+    publisher.insert(0)
+    reclaimed = publisher.admit("reclaimed", _GROUP_CAPACITY)
+    assert publisher.owner.published() == _GROUP_CAPACITY
+    publisher.insert(1)
+    assert publisher.visible("reclaimed") == reclaimed
+    publisher.insert(_GROUP_CAPACITY)
+    assert publisher.visible("reclaimed") is None
+    assert publisher.visible(f"group-{_GROUP_CAPACITY - 1}") is not None
+    assert publisher.owner.published() == _GROUP_CAPACITY - 2
