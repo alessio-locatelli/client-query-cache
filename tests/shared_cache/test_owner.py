@@ -27,8 +27,15 @@ from client_query_cache._core.collection_metadata import CollectionProbeResult
 from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._core.order_sensitive_keys import order_sensitive_key
+from client_query_cache._core.selective_invalidation import (
+    SelectiveInvalidation,
+    partition_scalar,
+)
 from client_query_cache._core.snapshots import BypassReason
-from client_query_cache._core.stream_events import route_change_event
+from client_query_cache._core.stream_events import (
+    build_change_stream_pipeline,
+    route_change_event,
+)
 from client_query_cache._shared import adapters, attachment, coordinator
 from client_query_cache._shared.attachment import (
     AsyncEndpoint,
@@ -716,6 +723,14 @@ def test_stale_request_does_not_recreate_a_dropped_namespace(session: _Session) 
     "message",
     [
         pytest.param(_select_find(limit="four"), id="find-limit"),
+        pytest.param(_select_find(partition="7"), id="find-partition"),
+        pytest.param(
+            _select_find(
+                op="select-namespace", shape=encode_key("shape"), dependencies="a"
+            ),
+            id="namespace-dependencies",
+        ),
+        pytest.param(_select_find(dependencies=["a", 1]), id="find-dependency-path"),
         pytest.param({"op": "rename", "ns": [_DATABASE, "catalogue"]}, id="operation"),
     ],
 )
@@ -739,6 +754,85 @@ def test_invalid_requests_after_the_gate_detach_the_peer(
     peer.sendall(encode_frame({"v": PROTOCOL_VERSION, "id": 2, **message}))
 
     assert peer.recv(1) == b""
+
+
+_POLICY = SelectiveInvalidation(
+    insert_partition_field="author_id", update_dependencies_for_counts=True
+)
+
+
+@pytest.fixture
+def selective_owner(socket_directory: Path) -> Iterator[SharedCacheOwner]:
+    yield from _serving(
+        _config(
+            socket_directory,
+            databases=(_DATABASE, "unconfigured"),
+            invalidation=(((_NAMESPACE.database, _NAMESPACE.collection), _POLICY),),
+        )
+    )
+
+
+def test_policies_project_only_configured_database_streams(
+    selective_owner: SharedCacheOwner,
+) -> None:
+    assert selective_owner.streams._pipelines == {
+        _DATABASE: build_change_stream_pipeline(
+            enable_telemetry=True, invalidation={_COLLECTION: _POLICY}
+        )
+    }
+
+
+_PARTITION = partition_scalar(7)
+
+
+@pytest.mark.parametrize(
+    ("operation", "proofs", "partition", "dependencies"),
+    [
+        ("select-find", {}, None, None),
+        ("select-find", {"partition": _PARTITION}, _PARTITION, None),
+        (
+            "select-namespace",
+            {"partition": _PARTITION, "dependencies": ["author_id"]},
+            _PARTITION,
+            ["author_id"],
+        ),
+    ],
+    ids=("find-without-proofs", "find", "count"),
+)
+def test_selection_proofs_reach_the_capture(
+    *,
+    selective_owner: SharedCacheOwner,
+    endpoints: Callable[[SharedCacheOwner], SyncEndpoint],
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    proofs: dict[str, object],
+    partition: bytes | None,
+    dependencies: list[str] | None,
+) -> None:
+    _activate(selective_owner)
+    epoch = selective_owner.core.try_current_epoch(_NAMESPACE)
+    endpoint = endpoints(selective_owner)
+    core = Mock(wraps=selective_owner.core)
+    monkeypatch.setattr(selective_owner, "core", core)
+
+    reply = endpoint.request(
+        _select_find(
+            op=operation,
+            ns=list(_NAMESPACE),
+            shape=encode_key("shape"),
+            epoch=epoch,
+            **proofs,
+        )
+    )
+
+    assert reply is not None
+    assert reply["r"] == "miss"
+    core.capture_namespace_generation.assert_called_once_with(
+        _NAMESPACE,
+        partition=partition,
+        dependencies=dependencies,
+        expected_epoch=epoch,
+    )
 
 
 @pytest.mark.parametrize("version", _OTHER_VERSIONS)
