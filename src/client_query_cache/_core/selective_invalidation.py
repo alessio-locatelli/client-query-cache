@@ -253,6 +253,32 @@ def count_dependencies(filter_document: object) -> tuple[str, ...] | None:
     return tuple(sorted(dependencies))
 
 
+def read_proofs(
+    policy: SelectiveInvalidation,
+    default_collation: object,
+    filter_document: object,
+    *,
+    collation: object,
+    count: bool,
+    hinted: bool,
+) -> tuple[bytes | None, tuple[str, ...] | None]:
+    partition = None
+    dependencies = None
+    if policy.insert_partition_field is not None and (
+        collation is None or isinstance(collation, (Collation, Mapping))
+    ):
+        effective_collation = (
+            default_collation
+            if collation is None
+            else normalize_collation(collation_document(collation))
+        )
+        if effective_collation is None:
+            partition = partition_proof(filter_document, policy.insert_partition_field)
+    if count and policy.update_dependencies_for_counts and not hinted:
+        dependencies = count_dependencies(filter_document)
+    return partition, dependencies
+
+
 def capture_read(
     core: LocalCacheCore,
     namespace: NamespaceId,
@@ -265,20 +291,14 @@ def capture_read(
     hinted: bool = False,
 ) -> NamespaceCaptureView:
     assert metadata is not None
-    partition = None
-    dependencies = None
-    if policy.insert_partition_field is not None and (
-        collation is None or isinstance(collation, (Collation, Mapping))
-    ):
-        effective_collation = (
-            metadata.default_collation
-            if collation is None
-            else normalize_collation(collation_document(collation))
-        )
-        if effective_collation is None:
-            partition = partition_proof(filter_document, policy.insert_partition_field)
-    if count and policy.update_dependencies_for_counts and not hinted:
-        dependencies = count_dependencies(filter_document)
+    partition, dependencies = read_proofs(
+        policy,
+        metadata.default_collation,
+        filter_document,
+        collation=collation,
+        count=count,
+        hinted=hinted,
+    )
     return core.capture_namespace_generation(
         namespace,
         partition=partition,
