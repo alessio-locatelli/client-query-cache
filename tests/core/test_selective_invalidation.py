@@ -6,6 +6,7 @@ from bson.decimal128 import Decimal128
 from bson.int64 import Int64
 from hypothesis import given
 from hypothesis import strategies as st
+from pymongo.collation import Collation
 
 from client_query_cache import SelectiveInvalidation
 from client_query_cache._core.errors import CacheConfigurationError
@@ -14,6 +15,7 @@ from client_query_cache._core.selective_invalidation import (
     normalize_invalidation,
     partition_proof,
     partition_scalar,
+    read_proofs,
 )
 
 pytestmark = pytest.mark.unit
@@ -174,3 +176,72 @@ def test_dependency_union_is_independent_of_logical_order(fields: list[str]) -> 
     else:
         predicate = {}
     assert count_dependencies(predicate) == tuple(sorted(fields))
+
+
+_BOTH = SelectiveInvalidation(
+    insert_partition_field="author_id", update_dependencies_for_counts=True
+)
+_CASE_INSENSITIVE = {"locale": "en", "strength": 2}
+
+
+@pytest.mark.parametrize(
+    ("default_collation", "filter_document", "collation", "read", "expected"),
+    [
+        (
+            None,
+            {"author_id": 7, "score": {"$gt": 1}},
+            None,
+            "find",
+            (partition_scalar(7), None),
+        ),
+        (
+            None,
+            {"author_id": 7, "score": {"$gt": 1}},
+            None,
+            "count",
+            (partition_scalar(7), ("author_id", "score")),
+        ),
+        (None, {"author_id": 7}, None, "hinted count", (partition_scalar(7), None)),
+        (
+            None,
+            {"author_id": 7},
+            {"locale": "simple"},
+            "count",
+            (partition_scalar(7), ("author_id",)),
+        ),
+        (None, {"author_id": 7}, Collation("en"), "count", (None, ("author_id",))),
+        (_CASE_INSENSITIVE, {"author_id": 7}, None, "count", (None, ("author_id",))),
+        (
+            _CASE_INSENSITIVE,
+            {"author_id": 7},
+            {"locale": "simple"},
+            "count",
+            (partition_scalar(7), ("author_id",)),
+        ),
+        (
+            None,
+            {"author_id": {"$in": [7]}, "$expr": {"$eq": ["$a", "$b"]}},
+            None,
+            "count",
+            (None, None),
+        ),
+    ],
+)
+def test_read_proofs(
+    default_collation: object,
+    filter_document: object,
+    collation: object,
+    read: str,
+    expected: tuple[bytes | None, tuple[str, ...] | None],
+) -> None:
+    assert (
+        read_proofs(
+            _BOTH,
+            default_collation,
+            filter_document,
+            collation=collation,
+            count=read != "find",
+            hinted=read == "hinted count",
+        )
+        == expected
+    )

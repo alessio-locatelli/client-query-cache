@@ -2,7 +2,7 @@
 
 ## 1. Shared proof extraction
 
-- [ ] 1.1 In `src/client_query_cache/_core/selective_invalidation.py`, extract `read_proofs` from `capture_read` as `design.md` D2 specifies and make `capture_read` call it. Add parametrized cases to `tests/core/test_selective_invalidation.py` showing that `read_proofs` returns the partition and dependencies that `capture_read` passes to the core for eligible, hinted, non-simple-collation and unsupported filters; verify with `just pytest -- tests/core/test_selective_invalidation.py tests/test_selective_reads.py`.
+- [x] 1.1 In `src/client_query_cache/_core/selective_invalidation.py`, extract `read_proofs` from `capture_read` as `design.md` D2 specifies and make `capture_read` call it. Add parametrized cases to `tests/core/test_selective_invalidation.py` showing that `read_proofs` returns the partition and dependencies that `capture_read` passes to the core for eligible, hinted, non-simple-collation and unsupported filters; verify with `just pytest -- tests/core/test_selective_invalidation.py tests/test_selective_reads.py`.
 
 ## 2. Server configuration
 
