@@ -6,7 +6,7 @@
 
 ## 2. Server configuration
 
-- [ ] 2.1 Add the `invalidation` keyword to `SharedCacheServer` and the policy fields to `OwnerConfig` and `AttachmentConfig` (`design.md` D1, D3). Cover the "A shared server is configured" scenario of the `selective-invalidation` delta in `tests/shared_cache/test_public.py`: invalid entries and an unlisted database raise `CacheConfigurationError` without starting an owner, disabled-only policies normalize to none, caller mutation after construction has no effect, and the connection survives pickling with its policies.
+- [x] 2.1 Add the `invalidation` keyword to `SharedCacheServer` and the policy fields to `OwnerConfig` and `AttachmentConfig` (`design.md` D1, D3). Cover the "A shared server is configured" scenario of the `selective-invalidation` delta in `tests/shared_cache/test_public.py`: invalid entries and an unlisted database raise `CacheConfigurationError` without starting an owner, disabled-only policies normalize to none, caller mutation after construction has no effect, and the connection survives pickling with its policies.
 
 ## 3. Owner and native core
 

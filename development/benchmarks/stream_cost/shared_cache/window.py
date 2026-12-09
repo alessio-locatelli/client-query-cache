@@ -236,6 +236,7 @@ def attachment_for(config: OwnerConfig) -> AttachmentConfig:
         config.frame_limit,
         enable_telemetry=config.enable_telemetry,
         max_namespaces=config.shared_index.namespaces,
+        invalidation=config.invalidation,
     )
 
 

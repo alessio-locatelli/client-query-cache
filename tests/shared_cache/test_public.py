@@ -6,6 +6,7 @@ import importlib
 import importlib.util
 import multiprocessing
 import os
+import pickle  # noqa: S403 - Serialize only our own trusted connection.
 import platform
 import signal
 import socket
@@ -32,6 +33,7 @@ from pymongo.synchronous.cursor import Cursor
 from client_query_cache import (
     CacheClosedError,
     CacheConfigurationError,
+    SelectiveInvalidation,
     SharedBypassReason,
     SharedCacheConfig,
     SharedCacheManager,
@@ -1233,6 +1235,59 @@ def test_public_module_attribute_errors(module: str) -> None:
 def test_server_rejects_invalid_databases(databases: tuple[str, ...]) -> None:
     with pytest.raises(CacheConfigurationError, match="nonempty"):
         SharedCacheServer("mongodb://127.0.0.1:1", databases)
+
+
+@pytest.mark.parametrize(
+    ("invalidation", "message"),
+    [
+        ({("application", "items"): None}, "SelectiveInvalidation"),
+        ({"application.items": SelectiveInvalidation()}, "name pairs"),
+        (
+            {("other", "items"): SelectiveInvalidation("author_id")},
+            "outside databases",
+        ),
+    ],
+    ids=("policy", "namespace", "unlisted-database"),
+)
+def test_server_rejects_invalid_invalidation(
+    invalidation: object, message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_server, "_owner_main", _abrupt_owner)
+    with pytest.raises(CacheConfigurationError, match=message):
+        SharedCacheServer(
+            "mongodb://127.0.0.1:1",
+            ("application",),
+            invalidation=invalidation,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize(
+    ("invalidation", "expected"),
+    [
+        (None, ()),
+        ({("application", "items"): SelectiveInvalidation()}, ()),
+        (
+            {
+                ("application", "items"): SelectiveInvalidation("author_id"),
+                ("application", "plain"): SelectiveInvalidation(),
+            },
+            ((("application", "items"), SelectiveInvalidation("author_id")),),
+        ),
+    ],
+    ids=("absent", "disabled", "configured"),
+)
+def test_server_snapshots_invalidation_into_its_connection(
+    invalidation: dict[tuple[str, str], SelectiveInvalidation] | None,
+    expected: tuple[tuple[tuple[str, str], SelectiveInvalidation], ...],
+) -> None:
+    with SharedCacheServer(
+        "mongodb://127.0.0.1:1", ("application",), invalidation=invalidation
+    ) as server:
+        if invalidation is not None:
+            invalidation["application", "late"] = SelectiveInvalidation("author_id")
+        assert server._config.invalidation == expected
+        connection = pickle.loads(pickle.dumps(server.connection))  # noqa: S301 - Bytes produced immediately above from our connection.
+        assert connection._attachment.invalidation == expected
 
 
 def test_configuration_rejects_an_entry_larger_than_arena() -> None:

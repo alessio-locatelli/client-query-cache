@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -51,6 +51,7 @@ class SelectiveInvalidation:
 
 type CollectionPolicies = Mapping[str, SelectiveInvalidation]
 type DatabasePolicies = Mapping[str, CollectionPolicies]
+type PolicyPair = tuple[tuple[str, str], SelectiveInvalidation]
 
 
 EMPTY_POLICIES: DatabasePolicies = MappingProxyType({})
@@ -65,7 +66,7 @@ def normalize_invalidation(
         raise CacheConfigurationError(
             "invalidation must be a namespace-to-policy mapping"
         )
-    databases: dict[str, dict[str, SelectiveInvalidation]] = {}
+    pairs: list[PolicyPair] = []
     for namespace, policy in invalidation.items():
         if (
             not isinstance(namespace, tuple)
@@ -96,6 +97,13 @@ def normalize_invalidation(
             and not policy.update_dependencies_for_counts
         ):
             continue
+        pairs.append(((database, collection), policy))
+    return database_policies(pairs)
+
+
+def database_policies(pairs: Iterable[PolicyPair]) -> DatabasePolicies:
+    databases: dict[str, dict[str, SelectiveInvalidation]] = {}
+    for (database, collection), policy in pairs:
         try:
             collections = databases[database]
         except KeyError:
@@ -109,6 +117,14 @@ def normalize_invalidation(
             database: MappingProxyType(collections)
             for database, collections in databases.items()
         }
+    )
+
+
+def policy_pairs(policies: DatabasePolicies) -> tuple[PolicyPair, ...]:
+    return tuple(
+        ((database, collection), policy)
+        for database, collections in policies.items()
+        for collection, policy in collections.items()
     )
 
 
