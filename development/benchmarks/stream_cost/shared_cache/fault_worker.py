@@ -236,16 +236,12 @@ class Discards:
         AsyncEndpoint.send = counted  # type: ignore[method-assign,assignment]
 
 
-def admit(
-    manager: SharedCacheManager[BsonDict], spec: WorkerSpec, handle: object
-) -> Payload:
+def admit(manager: SharedCacheManager[BsonDict], handle: object) -> Payload:
     endpoint = manager._endpoint
     connected = endpoint.request({"op": "observe"}) is not None
     connection = endpoint._leased()
     endpoint.send({"op": "admit", "handle": handle, "value": bson.encode({"v": {}})})
-    reply = endpoint.request(selection(manager, spec))
-    if reply is not None and reply["r"] == "miss" and reply["handle"] is not None:
-        endpoint.send({"op": "discard", "handle": reply["handle"]})
+    reply = endpoint.request({"op": "observe"})
     return {
         "kind": "sent",
         "processed": connected
@@ -348,7 +344,7 @@ def sync_fault_worker(
             connection.send(manager._endpoint.request(selection(manager, spec)))
             continue
         if operation == "admit":
-            connection.send(admit(manager, spec, request["handle"]))
+            connection.send(admit(manager, request["handle"]))
             continue
         hits = observation(manager).hits
         evidence = ReadEvidence()
