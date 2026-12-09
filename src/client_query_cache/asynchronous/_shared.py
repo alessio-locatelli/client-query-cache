@@ -9,6 +9,7 @@ from client_query_cache._core.async_cleanup import join_cleanup
 from client_query_cache._core.collection_metadata import CollectionMetadata
 from client_query_cache._core.errors import CacheClosedError, require_telemetry
 from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
+from client_query_cache._core.selective_invalidation import database_policies
 from client_query_cache._core.snapshots import BypassReason
 from client_query_cache._shared.adapters import (
     KEY_CACHE_ENTRIES,
@@ -73,6 +74,7 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
         "_max_entry_bytes",
         "_metadata",
         "_observation",
+        "_policies",
         "_reattach",
         "_reattach_after",
         "_reattaching",
@@ -90,6 +92,7 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
         self._max_entry_bytes = config.max_entry_bytes
         self._observation = LocalObservation() if config.enable_telemetry else None
         self._keys = KeyCache(KEY_CACHE_ENTRIES)
+        self._policies = database_policies(config.invalidation) or None
         self._metadata = NamespaceMetadataCache[CollectionMetadata](
             config.max_namespaces
         )

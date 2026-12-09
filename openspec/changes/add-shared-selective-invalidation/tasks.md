@@ -15,7 +15,7 @@
 
 ## 4. Worker adapters
 
-- [ ] 4.1 In `src/client_query_cache/_shared/adapters.py`, resolve each shared collection view's policy once at construction and add `read_proofs` fields to the remote `select-find` and `select-namespace` requests of sync and async `find()` and `count_documents()` only, after a local-index miss. Add `tests/shared_cache/test_selective_reads.py` covering every scenario of the "Shared policies apply across attached workers" requirement with sync and async readers in separate processes and an external writer, counting MongoDB read commands to prove hits, including a hinted count and a cursor closed before complete consumption. Verify with `just pytest -- tests/shared_cache`.
+- [x] 4.1 In `src/client_query_cache/_shared/adapters.py`, resolve each shared collection view's policy once at construction and add `read_proofs` fields to the remote `select-find` and `select-namespace` requests of sync and async `find()` and `count_documents()` only, after a local-index miss. Add `tests/shared_cache/test_selective_reads.py` covering every scenario of the "Shared policies apply across attached workers" requirement with sync and async readers in separate processes and an external writer, counting MongoDB read commands to prove hits, including a hinted count and a cursor closed before complete consumption. Verify with `just pytest -- tests/shared_cache`.
 
 ## 5. Documentation
 

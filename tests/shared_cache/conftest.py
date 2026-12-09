@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from pymongo import AsyncMongoClient, MongoClient
+from pymongo.monitoring import CommandListener
 
 from client_query_cache._core.config import DEFAULT_MAX_NAMESPACES
 from client_query_cache._core.keys import NamespaceId
@@ -33,6 +34,12 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Iterator
     from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
+
+    from pymongo.monitoring import (
+        CommandFailedEvent,
+        CommandStartedEvent,
+        CommandSucceededEvent,
+    )
 
     from client_query_cache._shared.adapters import LocalObservation
     from client_query_cache._shared.attachment import (
@@ -68,6 +75,24 @@ SHARED_INDEX = SharedIndexLimits(
     namespaces=DEFAULT_MAX_NAMESPACES,
     ring_tokens=1024,
 )
+
+
+_READ_COMMANDS = frozenset({"find", "aggregate", "count", "distinct", "getMore"})
+
+
+class ReadCommands(CommandListener):
+    def __init__(self) -> None:
+        self.count: NonNegativeInt = 0
+
+    def started(self, event: CommandStartedEvent) -> None:
+        if event.command_name in _READ_COMMANDS:
+            self.count += 1
+
+    def succeeded(self, event: CommandSucceededEvent) -> None:
+        pass
+
+    def failed(self, event: CommandFailedEvent) -> None:
+        pass
 
 
 @dataclass(slots=True)
