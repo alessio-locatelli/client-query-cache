@@ -329,7 +329,10 @@ For configuration examples and workload trade-offs, see the
 [selective invalidation guide](../usage/selective-invalidation.md).
 
 `SelectiveInvalidation` is exported from the package root, `synchronous`, and
-`asynchronous`. Only process-local managers accept `invalidation`. Namespace keys
+`asynchronous`. Process-local managers and
+[`SharedCacheServer`](shared-cache.md#server-and-connection) accept
+`invalidation`; shared workers inherit the server's policies, and
+`SharedCacheManager` accepts none. Namespace keys
 must be valid nonempty `(database, collection)` names. The partition field must be
 one top-level name without dots, a leading `$`, or NUL; the count option requires
 a built-in Boolean. Invalid configuration raises `CacheConfigurationError` before
@@ -360,11 +363,4 @@ Skip, limit, and collation keep their normal keys, native execution, and errors.
 Unsupported proofs add no bypass. Hints retain MongoDB semantics: a
 [sparse-index hint can produce an incomplete count](https://www.mongodb.com/docs/manual/core/index-sparse/#sparse-index-and-incomplete-results).
 
-A proof protects only its operation. Replacements and deletions invalidate all
-selective results, and updates invalidate finds. Ordinary identity, namespace,
-index, stream-availability, admission, and eviction protections still apply.
-Selective metadata has finite manager-wide capacity, including in-flight reads;
-new groups fall back to ordinary guards while it is occupied. Released entries
-and completed or abandoned captures free unused groups. No additional streams,
-event-time lookups, or read-after-write barrier are introduced. See
-[consistency](../usage/consistency.md).
+A proof protects only its operation. Replacements and deletions invalidate all selective results, and updates invalidate finds. The cache's other invalidation and admission rules still apply, for example to `_id` lookups, index changes, change-stream interruptions, and eviction. Each manager tracks a limited number of distinct proofs, such as the partition values and count-field sets of its cached results and of reads still in progress; a shared cache's limit covers all its workers. When the limit is reached, queries with an already tracked proof keep selective invalidation, and queries that need a new proof can still be cached but use ordinary collection-wide invalidation. Capacity becomes available again as cached results are removed and ongoing reads finish or are abandoned. Restarting a shared cache clears its cached results and selective invalidation tracking but keeps the configured policies. No additional streams, event-time lookups, or read-after-write barrier are introduced. See [consistency](../usage/consistency.md).

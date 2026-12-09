@@ -26,7 +26,7 @@
     "Use direct PyMongo reads with suitable sessions and concerns for read-after-write, current authorization or required server execution. Hits skip execution and fresh server errors; direct reads do not refresh cached entries.",
     "Expect ineligible requests, including sessions, incompatible options, unsafe queries and unavailable streams, to run through PyMongo and still fail if MongoDB is unavailable. Oversized results return uncached. A successful response does not prove caching.",
     "Reuse a long-lived client and manager within each worker, never per request. Each CacheManager has independent data and streams. Close managers before their caller-owned clients; await asyncio close() or use async with.",
-    "Start one SharedCacheServer in the parent and pass only its connection to workers; each worker creates its own client and SharedCacheManager. Do not start a server in each worker lifespan.",
+    "Start one SharedCacheServer in the parent and pass only its connection to workers; each worker creates its own client and SharedCacheManager. Do not start a server in each worker lifespan. Pass shared SelectiveInvalidation to the server.",
     "Stop shared workers before closing their parent-owned server. Never reuse clients, managers or server handles inherited after fork; create worker clients and managers after process startup.",
     "Run a shared parent, owner and workers from one package version. To upgrade, start a new parent and worker group; do not reload workers or restart the owner after an in-place upgrade.",
     "With telemetry enabled, shared snapshot() is local; owner_snapshot() queries the owner on each call (await with asyncio) and returns None when unreachable. Use it for health endpoints and handle None.",
