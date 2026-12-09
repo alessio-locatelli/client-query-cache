@@ -89,3 +89,22 @@ just benchmark-shared-cache -- "${common[@]}" --method find --write-operation in
 ```
 
 Repeat the three insert commands with `--method count_documents`. For updates, use `--method count_documents` and `--selective counts`, omitting `--write-operation`. For the control, use `--method find` and `--selective counts` with only the first two commands.
+
+## Production acceptance
+
+These criteria were committed before the implementation was measured. Each policy is accepted independently.
+
+### Conditions
+
+Measurements compare release wheels of the implementation and of `main` with the harness and workload of the [registered plan](#workload), unless a cell states otherwise. Writes follow a fixed 50-per-second schedule instead of pausing after each write. Compared cells must complete numbers of writes within 10% of each other, or the cell is repeated, and per-write costs divide by completed writes. Besides latency, hits and CPU, each measured window records owner and worker CPU separately, owner and worker PSS, and the number of worker requests to the owner. A separate instrumentation run of each cell, whose CPU and latency are discarded, adds a harness-side stream with the owner's pipeline and records the logical BSON bytes of the events it delivers. Request counts and logical event bytes are reported separately; neither is a measurement of transferred bytes, which these runs do not measure.
+
+### Criteria
+
+1. **Benefit.** In each targeted cell of the policy, the shared cache with the policy reaches at least 80% hits, uses at most 75% of the total CPU and at most half the median latency of the same wheel without a policy, and does not raise P99 latency.
+2. **Ineligible reads.** With the policy configured, `find()` under updates uses at most 5% more total CPU than without it. The owner CPU per write is reported.
+3. **Unconfigured sibling.** Reads of an unconfigured collection, while the policy's own write kind goes to a configured sibling in the same database, use at most 5% more total CPU than with no policy, and the pipeline's events grow by at most 64 bytes per write.
+4. **Retained results.** With one `count_documents` result retained in each of the 1,024 selective groups and inserts into unrelated partitions, the owner CPU per write, measured against an equal window without writes, is at most 200 µs, or 1% of one CPU at 50 writes per second.
+5. **No regression without policies.** Without a policy, hot `find()` and `count_documents` reads, with and without update writes, show no reproducible slowdown in median latency or total CPU against `main` with the wheel order alternating. A cell where all three implementation repetitions are worse than all three `main` repetitions is reproducible.
+6. **Shared advantage.** For 512 groups of eight 1 KiB documents and `find()` under inserts into unrelated partitions, the shared cache with an 8 MiB budget and the insert policy reaches at least 80% hits and uses less total CPU than four process-local managers with the same policy and 2 MiB each. The working set fits the shared budget but not a process-local one, so both paths warm with a single pass instead of requiring full residency.
+
+A policy that fails criterion 1 is not shipped. A failure of criteria 2–4 needs investigation and the maintainer's approval of the measured cost. A failure of criterion 5 must be fixed. A failure of criterion 6 is reported and discussed before merging.
