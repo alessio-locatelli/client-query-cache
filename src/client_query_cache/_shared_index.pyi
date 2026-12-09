@@ -158,6 +158,7 @@ class SharedOwnerCore(LocalCacheCore):
         probe_ttl_seconds: PositiveFloat,
         *,
         count_evictions: bool = False,
+        invalidation: bool = False,
     ) -> None: ...
     def begin_namespace_metadata_probe(
         self, namespace: NamespaceId
