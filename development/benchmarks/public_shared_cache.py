@@ -37,6 +37,7 @@ from pymongo.read_concern import ReadConcern
 from client_query_cache import (
     CacheConfig,
     CacheManager,
+    SelectiveInvalidation,
     SharedCacheConfig,
     SharedCacheManager,
     SharedCacheServer,
@@ -117,6 +118,10 @@ _READY_TIMEOUT = 300
 _DRAIN_TIMEOUT = 20
 _SAMPLER_RATE = 1000
 _SAMPLER_TIMEOUT = 30
+_SELECTIVE_POLICIES = {
+    "insert": SelectiveInvalidation(insert_partition_field="group"),
+    "counts": SelectiveInvalidation(update_dependencies_for_counts=True),
+}
 _START: Barrier
 _FINISH: Barrier
 _CPU_CLOCK = ctypes.CDLL(None).clock_getcpuclockid
@@ -307,6 +312,15 @@ class Window:
     require_installed: bool = True
     enable_telemetry: bool = True
     async_loop: Literal["asyncio", "uvloop"] = "asyncio"
+    selective: Literal["insert", "counts"] | None = None
+
+
+def _invalidation(
+    window: Window,
+) -> dict[tuple[str, str], SelectiveInvalidation] | None:
+    if window.selective is None:
+        return None
+    return {("public_shared_cache", "items"): _SELECTIVE_POLICIES[window.selective]}
 
 
 def _core_config(window: Window) -> CacheConfig | None:
@@ -684,7 +698,11 @@ def _measure_sync(window: Window) -> Observation:
             view = manager.get_cached_collection(raw)
         elif window.path == "independent":
             independent = resources.enter_context(
-                CacheManager(client, cache_config=_core_config(window))
+                CacheManager(
+                    client,
+                    cache_config=_core_config(window),
+                    invalidation=_invalidation(window),
+                )
             )
             view = independent.get_cached_collection(raw)
         else:
@@ -922,7 +940,11 @@ async def _measure_async(
             view = manager.get_cached_collection(raw)
         elif window.path == "independent":
             independent = await resources.enter_async_context(
-                AsyncCacheManager(client, cache_config=_core_config(window))
+                AsyncCacheManager(
+                    client,
+                    cache_config=_core_config(window),
+                    invalidation=_invalidation(window),
+                )
             )
             view = independent.get_cached_collection(raw)
         else:
@@ -1340,6 +1362,9 @@ def _run_window(
     hot_keys: PositiveInt = _HOT_KEYS,
     result_documents: PositiveInt = 1,
     write_interval: NonNegativeFloat = 0,
+    write_operation: Literal["update", "insert"] = "update",
+    write_collection: Literal["items", "unrelated"] = "items",
+    selective: Literal["insert", "counts"] | None = None,
     read_rate: NonNegativeFloat = 0,
     diagnostics: bool = False,
     validate: bool = False,
@@ -1393,11 +1418,16 @@ def _run_window(
 
         def write() -> NonNegativeInt:
             assert writer is not None
+            target = writer.public_shared_cache[write_collection]
+            payload = "0:" + "x" * document_bytes if write_operation == "insert" else ""
             writes = 0
             while not stop_writer.is_set():
-                writer.public_shared_cache.items.update_one(
-                    {"group": 0}, {"$inc": {"revision": 1}}
-                )
+                if write_operation == "insert":
+                    target.insert_one(
+                        {"group": -1 - writes, "ordinal": 0, "payload": payload}
+                    )
+                else:
+                    target.update_one({"group": 0}, {"$inc": {"revision": 1}})
                 writes += 1
                 stop_writer.wait(write_interval)
             return writes
@@ -1431,6 +1461,7 @@ def _run_window(
                     require_installed,
                     enable_telemetry,
                     async_loop,
+                    selective,
                 ),
             )
             for worker in range(workers)
@@ -1567,6 +1598,9 @@ def _run_window(
             "admission_drain": drain,
             "server_cpu_seconds": server_cpu,
             "write_interval_seconds": write_interval,
+            "write_operation": write_operation,
+            "write_collection": write_collection,
+            "selective": selective,
             "writes": writes,
             "writer_cpu_seconds": writer_cpu,
             "target_read_rate": read_rate,
@@ -1643,6 +1677,7 @@ def _seed(
     workload: str,
     *,
     workers: PositiveInt = _WORKERS,
+    write_collection: Literal["items", "unrelated"] = "items",
 ) -> None:
     client.drop_database("public_shared_cache")
     if arguments.method in _CODE_METHODS:
@@ -1676,6 +1711,14 @@ def _seed(
         for ordinal in range(arguments.result_documents)
     )
     client.public_shared_cache.items.create_index([("group", 1), ("ordinal", 1)])
+    if write_collection == "unrelated":
+        client.public_shared_cache.unrelated.insert_many(
+            {"group": 0, "ordinal": ordinal, "payload": payloads[ordinal]}
+            for ordinal in range(arguments.result_documents)
+        )
+        client.public_shared_cache.unrelated.create_index(
+            [("group", 1), ("ordinal", 1)]
+        )
     if arguments.method == "estimated_document_count" and workload == "cold":
         for worker in range(workers):
             for offset in range(arguments.samples):
@@ -1740,6 +1783,29 @@ def main() -> None:
     parser.add_argument("--result-documents", type=int, default=1)
     parser.add_argument("--document-bytes", type=int, default=_DOCUMENT_BYTES)
     parser.add_argument("--write-interval", type=float, default=0)
+    parser.add_argument(
+        "--write-operation",
+        choices=("update", "insert"),
+        default="update",
+        help=(
+            "update increments a field outside the group predicate; insert adds a "
+            "document to a new group outside every hot group."
+        ),
+    )
+    parser.add_argument(
+        "--write-collection",
+        choices=("items", "unrelated"),
+        default="items",
+        help=(
+            "unrelated writes to a sibling collection in the same database, "
+            "bounding what a read-retaining invalidation policy could achieve."
+        ),
+    )
+    parser.add_argument(
+        "--selective",
+        choices=("insert", "counts"),
+        help="Configure process-local selective invalidation for the read collection.",
+    )
     parser.add_argument("--read-rate", type=float, default=0)
     parser.add_argument("--workers", type=int, default=_WORKERS)
     parser.add_argument(
@@ -1793,6 +1859,15 @@ def main() -> None:
         parser.error("--diagnostics requires telemetry")
     if arguments.rotation < 0:
         parser.error("rotation must not be negative")
+    if arguments.selective is not None and set(arguments.paths) != {"independent"}:
+        parser.error("--selective applies only to the independent path")
+    if (not arguments.write_interval or arguments.method in _CODE_METHODS) and (
+        arguments.write_operation != "update" or arguments.write_collection != "items"
+    ):
+        parser.error(
+            "--write-operation and --write-collection require a writer and a "
+            "grouped collection read"
+        )
     if (arguments.budget_bytes is None) != (arguments.max_entry_bytes is None) or (
         arguments.budget_bytes is not None
         and (
@@ -1859,7 +1934,13 @@ def main() -> None:
                 paths = tuple(arguments.paths)
                 rotation = repetition % len(paths)
                 for path in paths[rotation:] + paths[:rotation]:
-                    _seed(client, arguments, workload, workers=arguments.workers)
+                    _seed(
+                        client,
+                        arguments,
+                        workload,
+                        workers=arguments.workers,
+                        write_collection=arguments.write_collection,
+                    )
                     windows.append(
                         {
                             "repetition": repetition,
@@ -1873,6 +1954,9 @@ def main() -> None:
                                 hot_keys=arguments.hot_keys,
                                 result_documents=arguments.result_documents,
                                 write_interval=arguments.write_interval,
+                                write_operation=arguments.write_operation,
+                                write_collection=arguments.write_collection,
+                                selective=arguments.selective,
                                 read_rate=arguments.read_rate,
                                 diagnostics=arguments.diagnostics,
                                 enable_telemetry=not arguments.disable_telemetry,
@@ -1923,6 +2007,9 @@ def main() -> None:
                     "max_entry_bytes": arguments.max_entry_bytes,
                     "document_bytes": arguments.document_bytes,
                     "hot_keys": arguments.hot_keys,
+                    "write_operation": arguments.write_operation,
+                    "write_collection": arguments.write_collection,
+                    "selective": arguments.selective,
                     "validated": arguments.validate,
                     "enable_telemetry": not arguments.disable_telemetry,
                     "rotation": arguments.rotation,
