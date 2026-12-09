@@ -150,23 +150,23 @@ def test_example_environment_imports_the_checkout_wheel(
         "docs/examples/fastapi_minimal_example.py",
         "--output-format",
         "json",
+        "--active",
     )
-    fresh_environment = tmp_path / "example"
-    # The warm sync must install from cache into an empty environment.
-    # Copy linking supports a temporary environment on another filesystem.
-    fresh_env: dict[str, str | Path] = {
-        **example_env,
-        "VIRTUAL_ENV": fresh_environment,
-        "UV_LINK_MODE": "copy",
-    }
-    for extra_args, env in (
-        ((), example_env),
-        (("--active", "--no-build-package", "client-query-cache"), fresh_env),
+    for name, extra_args in (
+        ("cold", ()),
+        ("warm", ("--no-build-package", "client-query-cache")),
     ):
+        fresh_environment = tmp_path / name
+        # Copy linking supports a temporary environment on another filesystem.
+        fresh_env: dict[str, str | Path] = {
+            **example_env,
+            "VIRTUAL_ENV": fresh_environment,
+            "UV_LINK_MODE": "copy",
+        }
         synced = subprocess.run(  # noqa: S603 - Sync a fixed repository script with the resolved uv executable.
             (*sync, *extra_args),
             cwd=REPOSITORY,
-            env=env,
+            env=fresh_env,
             capture_output=True,
             text=True,
             check=False,
