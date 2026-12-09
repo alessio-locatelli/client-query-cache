@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     )
 
     from client_query_cache._core.find_reads import FindSource
+    from client_query_cache._core.selective_invalidation import PolicyPair
     from client_query_cache._shared.shared_index import SharedIndexLimits
     from client_query_cache._shared_index import LocalCapture, SessionRing
 
@@ -106,6 +107,7 @@ class OwnerConfig:
     limits: TransportLimits
     shared_index: SharedIndexLimits
     enable_telemetry: bool = False
+    invalidation: tuple[PolicyPair, ...] = ()
 
     @property
     def frame_limit(self) -> PositiveInt:

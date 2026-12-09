@@ -35,6 +35,8 @@ from client_query_cache._types import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from client_query_cache._core.selective_invalidation import PolicyPair
+
 
 type Message = dict[str, object]
 
@@ -71,6 +73,7 @@ class AttachmentConfig:
     frame_limit: PositiveInt
     max_namespaces: PositiveInt = 1024
     enable_telemetry: bool = False
+    invalidation: tuple[PolicyPair, ...] = ()
 
     def hello(self, role: str | None = None) -> Message:
         message: Message = {

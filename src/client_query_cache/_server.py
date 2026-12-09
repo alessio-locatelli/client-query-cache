@@ -19,6 +19,10 @@ from annotated_types import Ge, Le
 
 from client_query_cache._core.config import CacheConfig
 from client_query_cache._core.errors import CacheClosedError, CacheConfigurationError
+from client_query_cache._core.selective_invalidation import (
+    normalize_invalidation,
+    policy_pairs,
+)
 from client_query_cache._shared.attachment import AttachmentConfig
 from client_query_cache._shared.coordinator import (
     OwnerConfig,
@@ -41,6 +45,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
+
+    from client_query_cache._core.selective_invalidation import SelectiveInvalidation
 
 __all__ = [
     "SharedBypassReason",
@@ -179,6 +185,7 @@ class SharedCacheServer:
         *,
         config: SharedCacheConfig = _DEFAULT_CONFIG,
         client_options: Mapping[str, object] | None = None,
+        invalidation: Mapping[tuple[str, str], SelectiveInvalidation] | None = None,
     ) -> None:
         if platform.system() != "Linux" or platform.machine() not in {
             "x86_64",
@@ -194,6 +201,11 @@ class SharedCacheServer:
         if len(set(databases)) != len(databases):
             raise CacheConfigurationError(
                 "databases must contain distinct nonempty names"
+            )
+        policies = normalize_invalidation(invalidation)
+        if not policies.keys() <= set(databases):
+            raise CacheConfigurationError(
+                "invalidation names a database outside databases"
             )
         self._pid = os.getpid()
         self._process: BaseProcess | None = None
@@ -215,6 +227,7 @@ class SharedCacheServer:
             capture_seconds=30.0,
             frame_overhead_bytes=frame_overhead_bytes,
         )
+        pairs = policy_pairs(policies)
         self._config = OwnerConfig(
             enable_telemetry=config.enable_telemetry,
             socket_path=path,
@@ -234,6 +247,7 @@ class SharedCacheServer:
                 namespaces=config.namespaces,
                 ring_tokens=4096,
             ),
+            invalidation=pairs,
         )
         self.connection = SharedCacheConnection(
             AttachmentConfig(
@@ -246,6 +260,7 @@ class SharedCacheServer:
                 rpc_deadline_seconds=limits.rpc_deadline_seconds,
                 frame_limit=self._config.frame_limit,
                 max_namespaces=config.namespaces,
+                invalidation=pairs,
             )
         )
         try:
