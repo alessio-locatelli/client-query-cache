@@ -75,7 +75,7 @@ In the `find()` control under updates, the process-local policy left hits at 0.5
 
 ### Decision
 
-Both policies justify a shared implementation. The ceiling is an upper bound on retained reads, not evidence of the implementation's costs, which the production acceptance criteria below decide.
+The ceiling justified implementing both policies. The [production decision](#production-decision) records whether each one ships.
 
 ### Reproduce
 
@@ -108,3 +108,266 @@ Measurements compare release wheels of the implementation and of `main` with the
 6. **Shared advantage.** For 512 groups of eight 1 KiB documents and `find()` under inserts into unrelated partitions, the shared cache with an 8 MiB budget and the insert policy reaches at least 80% hits and uses less total CPU than four process-local managers with the same policy and 2 MiB each. The working set fits the shared budget but not a process-local one, so both paths warm with a single pass instead of requiring full residency.
 
 A policy that fails criterion 1 is not shipped. A failure of criteria 2–4 needs investigation and the maintainer's approval of the measured cost. A failure of criterion 5 must be fixed. A failure of criterion 6 is reported and discussed before merging.
+
+### Amended criterion 4
+
+The criterion 4 above is the committed text. The first implementation checked every retained publication of a namespace with selective groups for validity on each write. Against an equal window without writes, it cost 600 µs (sync) and 665 µs (async) of owner CPU per write, so it failed criterion 4.
+
+That baseline also charges the policy for work that a shared owner does for every change event of a configured database without any policy: it receives, decodes and routes the event. A matched run without a policy cost 255 µs (sync) and 297 µs (async) per write. That run held the same 1,024 count results while the same inserts went to an uncached sibling collection, so the owner routed each event without recording a write. That existing per-event work alone exceeded the threshold, so the original measurement could not separate the cost of the policy from the existing cost of the owner. On 2026-12-09, the maintainer replaced the criterion with the cost that the policy adds and kept the threshold:
+
+> 4. **Retained results (amended).** With one `count_documents` result retained in each of the 1,024 selective groups and inserts into unrelated partitions, the owner CPU per write with the insert policy exceeds that of a matched run without a policy by at most 200 µs, or 1% of one CPU at 50 writes per second. The matched run retains the same 1,024 count results and sends the same inserts to an unconfigured, uncached sibling collection of the same database. Each run's owner CPU per write is measured against an equal window without writes, and the absolute owner CPU per write is reported.
+
+Under the amended criterion, the validity check still added about 345 µs (sync) and 368 µs (async) per write. These figures combine the first implementation's runs with the matched baseline of the later campaign. A native microbenchmark of `record_write` with 1,024 retained rows confirmed that the per-write visit caused the cost. The implementation therefore [indexes published rows by selective group](../../../selective-invalidation.md#shared-owners), so a write visits only the rows that it withdraws. Every criterion below was measured again with that implementation.
+
+## Production results
+
+Measured on 2026-12-09 and 2026-12-10 with release wheels (`just build`) of `main` at [`b03c5052`](https://github.com/alessio-locatelli/client-query-cache/commit/b03c5052d2c1afa60c1d5a45f0720abf1a85515d) and of this change, using the hardware, software and MongoDB configuration of the [ceiling results](#ceiling-results), with `--diagnostics`. The SHA-256 digests of the extensions begin with `dd2c1f78` (`main`) and `b6e8e650` (this change). Every window completed 103 writes, except one window with 102 and one with 100, and no window recorded a bypass. Hits, latency, CPU and PSS are medians of three windows unless stated otherwise, and event bytes come from the separate instrumentation runs. Contrary to the conditions, only the cells of criteria 1–3 have instrumentation runs. The cells of criteria 4–6 without writes cannot have one, because they deliver no events. Their cells with writes deliver events that cells of criteria 1–3 already measured. Criteria 4 and 6 use the insert policy's inserts, which criterion 1 measured. Criterion 5 uses no policy, and this change does not modify the pipeline without a policy. No criterion uses event bytes outside criteria 1–3. Owner requests count worker requests and one-way admissions per window. A rerun made on battery power was discarded and repeated on mains power. Raw output remains untracked.
+
+### Criterion 1: benefit
+
+| Policy / reads             | API   | Hits none → policy | Median µs |      P99 µs | Total CPU s (policy share) | Owner requests |
+| -------------------------- | ----- | -----------------: | --------: | ----------: | -------------------------: | -------------: |
+| Insert / `find()`          | sync  |        0.4% → 100% |  690 → 63 | 1,006 → 187 |          2.78 → 0.58 (21%) |      8,158 → 0 |
+| Insert / `find()`          | async |       24.4% → 100% |  786 → 64 | 1,163 → 189 |          3.08 → 0.68 (22%) |      6,322 → 0 |
+| Insert / `count_documents` | sync  |        0.9% → 100% |  709 → 26 | 1,126 → 101 |          2.86 → 0.44 (15%) |      8,118 → 0 |
+| Insert / `count_documents` | async |       18.3% → 100% |  825 → 28 | 1,207 → 100 |          3.27 → 0.51 (16%) |      6,812 → 0 |
+| Counts / `count_documents` | sync  |        0.5% → 100% |  684 → 27 |   956 → 101 |          2.85 → 0.45 (16%) |      8,152 → 0 |
+| Counts / `count_documents` | async |       21.3% → 100% |  806 → 28 | 1,187 → 103 |          3.16 → 0.53 (17%) |      6,590 → 0 |
+
+Every targeted cell passes. With the policy, workers served every read from the shared index and sent no request to the owner. Owner CPU fell from 266–310 ms to 41–43 ms per window, and worker CPU fell from 1.39–2.16 s to 0.18–0.43 s. Owner PSS stayed at 41.2–41.5 MiB and combined worker PSS at 167.4–168.9 MiB.
+
+The policies' projected hints enlarge the events that the owner's pipeline delivers, in logical BSON bytes per write:
+
+| Writes                              | Policy | No policy | Policy | Growth |
+| ----------------------------------- | ------ | --------: | -----: | -----: |
+| Inserts into the read collection    | Insert |       329 |    364 |    +35 |
+| Updates of the read collection      | Counts |       297 |    347 |    +50 |
+| Inserts into the configured sibling | Insert |       333 |    368 |    +35 |
+| Updates of the configured sibling   | Counts |       333 |    383 |    +50 |
+
+Sizes without a policy differ between rows only through the written document's `_id` and the collection name. The updated documents of the read collection have integer `_id` values, while inserted documents and the sibling's documents have `ObjectId` values. An `ObjectId` lengthens the document key by 8 bytes and the resume token by 24 bytes, so the sibling's updates are 36 bytes larger than the read collection's, including the 4 bytes of its longer name. Each row compares the same writes, so the growth column does not depend on this difference.
+
+### Criterion 2: ineligible reads
+
+`find()` under updates, with the policies measured in sequence after the run without a policy:
+
+| Policy | API   |  Hits | Total CPU s (change) | Owner CPU µs per write |
+| ------ | ----- | ----: | -------------------: | ---------------------: |
+| None   | sync  |  0.7% |                 2.72 |                  3,026 |
+| Insert | sync  |  0.8% |         2.84 (+4.8%) |                  3,177 |
+| Counts | sync  |  0.4% |         2.75 (+1.3%) |                  3,006 |
+| None   | async | 25.1% |                 3.04 |                  2,788 |
+| Insert | async | 21.6% |         3.21 (+5.6%) |                  2,968 |
+| Counts | async | 24.5% |         3.04 (+0.1%) |                  2,825 |
+
+Owner CPU per write divides all owner CPU, including about 6,300–8,200 worker requests per window, by the completed writes. The counts policy passes. The insert policy's async cell fails, as it did with the first implementation, which used 7.7% more total CPU. Its hits were also 3.5 points lower, and 5.4 points lower with the first implementation.
+
+An update is not an insert, so under the insert policy it invalidates every group of the namespace and withdraws the same rows that the namespace withdrawal removes without a policy. The remaining differences are the proofs that workers compute and send after a local miss, and the owner's selective captures. Three measurements located the cost:
+
+- **Admission.** A temporary instrumented owner counted outcomes in six async windows per variant. Per window, the policy runs had 3,012–3,341 misses carrying proofs against 3,046–3,286 plain misses, admitted 1,027–1,056 results against 1,016–1,057, declined 1,956–2,295 admissions as stale against 1,989–2,252, and served 159–209 owner hits against 157–177. Admission rejection, the generation fence and the group lifecycle therefore do not explain fewer hits.
+- **Interleaved windows.** Twelve invocations alternated the variants as none, insert, insert, none, giving 18 windows of each. In the async cell, the insert policy's median total CPU was 3.10 s against 3.04 s (+2.0%; mean +2.7%), and its median hits were 23.7% against 24.8% (mean 23.5% against 24.9%). For the sync cell, it was 2.80 s against 2.79 s (+0.6%), with 0.6% hits for both variants. Owner CPU per window rose by 11 ms (async) and 8 ms (sync). In a permutation test across invocation medians, only the async owner CPU increase stands out from the variation between invocations (p = 0.013). Total CPU and hits do not (p = 0.31 and 0.27). The same test across individual windows, which overstates the independence of windows from one invocation, gives p = 0.015 for total CPU and p = 0.04 for hits.
+- **Native work.** An owner capture with a partition took 0.63 µs, against 0.20 µs without one, and a worker's `read_proofs` took 1.06 µs. At about 3,200 proof-carrying misses per window, the native capture accounts for about 1.4 ms of the 11 ms owner increase. The remainder is the owner's Python handling and transport of the proof fields, about 3 µs per miss.
+
+The policy's cost on ineligible reads is therefore an inherent per-miss cost: worker proofs and the owner's processing of them, about 1–3% of total CPU. The campaign's 5.6% and 7.7% exceeded every interleaved estimate, and both campaigns measured the runs without a policy first. Hits were lower with the policy in every measurement: by 3.5 and 5.4 points in the campaigns and by 1–1.5 points in the interleaved windows. The admission trace does not explain the interleaved reduction, and it is not distinguishable from variation between invocations, so it remains unexplained. Criterion 2 is not met: the cost needed the maintainer's approval, as the failure rules require.
+
+### Criterion 3: unconfigured sibling
+
+Reads of the unconfigured collection, with the policy's write kind sent to the configured sibling:
+
+| Sibling writes | API   | Total CPU s none → policy | Interleaved, 18 windows each |
+| -------------- | ----- | ------------------------: | ---------------------------: |
+| Inserts        | sync  |      0.57 → 0.64 (+11.9%) |        0.610 → 0.617 (+1.1%) |
+| Inserts        | async |       0.69 → 0.67 (−2.5%) |         0.697 → 0.697 (0.0%) |
+| Updates        | sync  |       0.64 → 0.65 (+1.1%) |                            — |
+| Updates        | async |       0.69 → 0.71 (+2.6%) |                            — |
+
+Hits stayed at 100% and events grew by 35 bytes per insert and 50 bytes per update, so both policies pass. The campaign's +11.9% for sync inserts contradicted the −8.6% that the first implementation measured for the same cell. The read collection's path did not differ between the two implementations. The cell was therefore repeated with twelve interleaved invocations, as for criterion 2, and its windows did not separate. Owner CPU per window rose by 1.1 ms (sync, p = 0.019 across invocations), or about 11 µs per write for decoding the projected hints.
+
+### Criterion 4: retained results
+
+| Run                           | API   | Owner CPU µs per write | Increment |
+| ----------------------------- | ----- | ---------------------: | --------: |
+| Insert policy, group index    | sync  |                    276 |       +21 |
+| Insert policy, group index    | async |                    271 |       −25 |
+| Matched run without a policy  | sync  |                    255 |         — |
+| Matched run without a policy  | async |                    297 |         — |
+| Insert policy, validity check | sync  |                    600 |    ≈ +345 |
+| Insert policy, validity check | async |                    665 |    ≈ +368 |
+
+The group index passes the amended criterion: its increments are within the 20–40 µs by which the matched runs differ between APIs. It fails the original criterion. Because the matched run records no write, each increment also includes the bookkeeping that an owner without a policy does for a write to a cached collection, so the amended criterion overstates the policy's cost. Both runs served 100% hits. Owner PSS was 44.0–44.1 MiB with the policy and 43.3–43.5 MiB without it. The difference of 0.6 MiB covers the 1,024 groups with their guards and group index entries. Combined worker PSS was 172.1–173.6 MiB in both runs. In the native microbenchmark, `record_write` with 1,024 retained rows took 0.3 µs with the group index, against 40 µs with the validity check.
+
+### Criterion 5: no regression without policies
+
+Each cell ran both wheels in one invocation each, with the wheel order alternating between cells. Medians of three windows, `main` → this change:
+
+| Reads / writes              | API   | Process-local median µs | Process-local CPU s | Shared median µs | Shared CPU s |
+| --------------------------- | ----- | ----------------------: | ------------------: | ---------------: | -----------: |
+| `find()` / none             | sync  |               190 → 188 |         0.99 → 0.98 |        186 → 182 |  1.00 → 0.97 |
+| `find()` / none             | async |             61.5 → 70.0 |         0.48 → 0.59 |      74.0 → 62.8 |  0.62 → 0.54 |
+| `find()` / updates          | sync  |               539 → 541 |         2.39 → 2.40 |        681 → 658 |  2.75 → 2.73 |
+| `find()` / updates          | async |               634 → 651 |         3.14 → 3.19 |        776 → 771 |  3.10 → 3.05 |
+| `count_documents` / none    | sync  |               101 → 125 |         0.57 → 0.64 |        109 → 115 |  0.65 → 0.66 |
+| `count_documents` / none    | async |             29.0 → 24.2 |         0.41 → 0.29 |      39.4 → 31.8 |  0.53 → 0.45 |
+| `count_documents` / updates | sync  |               585 → 553 |         2.55 → 2.48 |        712 → 696 |  2.87 → 2.84 |
+| `count_documents` / updates | async |               684 → 681 |         3.33 → 3.31 |        830 → 829 |  3.33 → 3.30 |
+
+In one cell, every repetition of this change was worse than every repetition of `main`: process-local async `find()` without writes, for total CPU. The first implementation's campaign flagged the same cell. Two further cells separated in favor of this change: shared sync `find()` without writes, and process-local sync `count_documents` under updates, both for total CPU. The flagged cell runs only process-local code without a policy, which this change does not modify, and native microbenchmarks of process-local hits measured about 2.1 µs (`lookup_namespace`) and 2.7 µs (`lookup_find`) with either wheel. Three interleaved runs repeated the cell with `--paths independent --models async`, alternating the wheels as A, B, B, A:
+
+| Run                        | Invocations | Pooled median µs | Pooled total CPU s | Pairs separated | Permutation p, latency / CPU |
+| -------------------------- | ----------: | ---------------: | -----------------: | --------------: | ---------------------------: |
+| This change against `main` |          12 |      70.6 / 62.9 |      0.592 / 0.541 |          1 of 6 |                  0.07 / 0.05 |
+| `main` against itself      |          12 |      64.7 / 64.9 |      0.553 / 0.575 |          1 of 6 |                  0.92 / 0.61 |
+| This change against `main` |          24 |      74.1 / 70.5 |      0.604 / 0.587 |         1 of 12 |                  0.63 / 0.59 |
+
+Each invocation has three windows. A pair is separated when every window of one invocation of the pair is worse than every window of the other, for either metric. The permutation test compares the invocation medians of the two wheels. The first run suggested a slowdown of about 12% at the edge of significance. The larger run, made on mains power, measured 5% higher latency and 3% more CPU. Those differences fall within the variation between invocations, which reaches 53–160 µs for one wheel. The equal separation frequencies are consistent with this result, but they are not the evidence for it. Criterion 5 passes: no slowdown reproduced. The runs cannot exclude a difference of a few percent in this cell.
+
+### Criterion 6: shared advantage
+
+| Path                 | API   | Hits | Median µs | P99 µs |      Total CPU s | PSS MiB owner + workers |
+| -------------------- | ----- | ---: | --------: | -----: | ---------------: | ----------------------: |
+| Process-local, 2 MiB | sync  |   0% |       581 |    957 | 2.56 (2.44–2.60) |                   178.1 |
+| Shared, 8 MiB        | sync  | 100% |        73 |    231 | 0.64 (0.56–0.65) |            45.3 + 177.5 |
+| Process-local, 2 MiB | async |   0% |       645 |  1,233 | 3.21 (3.20–3.24) |                   179.3 |
+| Shared, 8 MiB        | async | 100% |        67 |    192 | 0.69 (0.68–0.70) |            45.1 + 179.0 |
+
+The shared cache passes, at 21–25% of the process-local total CPU. The working set holds 4 MiB of documents, and every process-local manager reads through all of it. A 2 MiB manager therefore evicts each result before it reads that result again.
+
+### Production decision
+
+The counts policy meets every criterion and ships. The insert policy meets criteria 1, 3, 4 as amended, 5 and 6, but not criterion 2. On ineligible `find()` reads, it cost 1–3% of total CPU in the interleaved measurement and 5.6% in the campaign, against the 5% threshold, and it reduced interleaved hits by 1–1.5 points for a reason that remains unexplained. On 2026-12-10, the maintainer approved this cost and the remaining uncertainty about the hit reduction without further investigation: the measured benefits justify the overhead of an opt-in policy. Both policies ship.
+
+### Reproduce
+
+Build each wheel with `just build` in its checkout and copy it into the `dist/` directory of this checkout before each run, because the recipe installs the wheel from there. The common arguments are:
+
+```bash
+common=(--workloads hot --samples 1024 --hot-keys 32 --result-documents 8 --document-bytes 256 --read-rate 2000 --repetitions 3 --diagnostics)
+writes=(--write-interval 0.02)
+just benchmark-shared-cache -- "${common[@]}" "${writes[@]}" --method find --paths shared --write-operation insert --output /tmp/agents/c1-insert-find-none.json
+just benchmark-shared-cache -- "${common[@]}" "${writes[@]}" --method find --paths shared --write-operation insert --selective insert --output /tmp/agents/c1-insert-find-policy.json
+just benchmark-shared-cache -- "${common[@]}" "${writes[@]}" --method find --paths shared --write-operation insert --selective insert --repetitions 1 --event-bytes --output /tmp/agents/c1-insert-find-policy-events.json
+```
+
+For criterion 1, repeat the first two commands with `--method count_documents`, and for the counts policy, use `--method count_documents` and `--selective counts` without `--write-operation`. Repeat each cell of criteria 1–3 with `--repetitions 1 --event-bytes` for its event bytes; `--event-bytes` requires the write interval, and criteria 4–6 have no instrumentation runs. Criterion 2 runs `--method find` under updates without a policy, with `--selective insert` and with `--selective counts`. Criterion 3 adds `--write-collection unrelated` and, for the policy runs, `--policy-collection unrelated`. Criterion 5 runs `--paths independent shared` with `--method find` and `--method count_documents`, with and without the write interval, alternating the two wheels. Criterion 4 runs the policy and the matched run, each with and without writes; the runs without writes take neither `--write-operation` nor `--write-collection`:
+
+```bash
+c4=("${common[@]}" --hot-keys 1024 --method count_documents --paths shared)
+just benchmark-shared-cache -- "${c4[@]}" "${writes[@]}" --write-operation insert --selective insert --output /tmp/agents/c4-writes.json
+just benchmark-shared-cache -- "${c4[@]}" --selective insert --output /tmp/agents/c4-idle.json
+just benchmark-shared-cache -- "${c4[@]}" "${writes[@]}" --write-operation insert --write-collection unrelated --output /tmp/agents/c4-base-writes.json
+just benchmark-shared-cache -- "${c4[@]}" --output /tmp/agents/c4-base-idle.json
+```
+
+Criterion 6 runs:
+
+```bash
+just benchmark-shared-cache -- "${common[@]}" "${writes[@]}" --hot-keys 512 --document-bytes 1024 --method find --paths shared independent --write-operation insert --selective insert --shared-budget-bytes 8388608 --budget-bytes 2097152 --max-entry-bytes 1048576 --warmup single-pass --output /tmp/agents/c6.json
+```
+
+The interleaved runs invoke a single cell twelve or more times, alternating the variants as A, B, B, A, with `--models async` where only the asynchronous cell is compared.
+
+The native microbenchmarks run from this checkout with `PYTHONPATH=. uv run python` and print microseconds per call. They reuse helpers from `tests/`:
+
+```python
+import time
+import timeit
+
+from client_query_cache import CacheConfig, SelectiveInvalidation
+from client_query_cache._core.canonical import canonicalize
+from client_query_cache._core.codec import encode_value
+from client_query_cache._core.find_reads import PreparedFindRead, find_read_shape
+from client_query_cache._core.keys import NamespaceId
+from client_query_cache._core.selective_invalidation import (
+    partition_scalar,
+    read_proofs,
+)
+from client_query_cache._shared_index import LocalCacheCore, OwnerIndex, SharedOwnerCore
+from tests.epoch_helpers import current_epoch
+from tests.shared_cache.index_helpers import assign_slot, shape_key
+
+
+def per_call(call, number=200_000):
+    return min(timeit.repeat(call, number=number, repeat=7)) / number * 1e6
+
+
+namespace = NamespaceId("db", "posts")
+owner = OwnerIndex(4096, 64 << 20, 1, 4, 1, 60 * 10**9)
+owner.set_progress(0, time.monotonic_ns())
+shared = SharedOwnerCore(
+    CacheConfig(max_namespaces=4), owner, ["db"], 4, 30.0, invalidation=True
+)
+assign_slot(shared, namespace)
+epoch = current_epoch(shared, namespace)
+for key in range(1024):
+    capture = shared.capture_namespace_generation(
+        namespace, partition=partition_scalar(key), expected_epoch=epoch
+    )
+    shared.admit_namespace_published(
+        capture, ("count", key), encode_value(key), shape_key(("count", key))
+    )
+unrelated = partition_scalar(-1)
+print(
+    "record_write, 1,024 retained rows",
+    per_call(lambda: shared.record_write(namespace, 0, partition=unrelated), 20_000),
+)
+assert owner.published() == 1024
+shared.close()
+
+local = LocalCacheCore(CacheConfig(), invalidation=True)
+local.try_current_epoch(namespace)
+partition = partition_scalar(17)
+print(
+    "capture without partition",
+    per_call(lambda: local.capture_namespace_generation(namespace).release()),
+)
+print(
+    "capture with partition",
+    per_call(
+        lambda: local.capture_namespace_generation(
+            namespace, partition=partition
+        ).release()
+    ),
+)
+policy = SelectiveInvalidation(insert_partition_field="group")
+print(
+    "read_proofs",
+    per_call(
+        lambda: read_proofs(
+            policy, None, {"group": 17}, collation=None, count=False, hinted=False
+        )
+    ),
+)
+
+plain = LocalCacheCore(CacheConfig())
+plain.try_current_epoch(namespace)
+for key in range(32):
+    plain.admit_namespace(
+        plain.capture_namespace_generation(namespace),
+        ("find", key),
+        [{"_id": key, "payload": "x" * 256}] * 8,
+    )
+print(
+    "lookup_namespace hit",
+    per_call(lambda: plain.lookup_namespace(namespace, ("find", 3))),
+)
+
+
+documents = [
+    {"_id": key, "group": 3, "ordinal": key, "payload": "x" * 256} for key in range(8)
+]
+shape = find_read_shape(
+    {"group": 3}, None, [("ordinal", 1)], 0, 0, collation=None, codec="codec"
+)
+prepared = PreparedFindRead(canonicalize(shape.family), 0)
+plain.admit_namespace(
+    plain.capture_namespace_generation(namespace),
+    prepared.discriminator,
+    documents,
+    find_source=prepared.source,
+)
+print(
+    "lookup_find hit", per_call(lambda: plain.lookup_find(namespace, prepared), 50_000)
+)
+```
+
+The 40 µs for `record_write` came from the same benchmark against the replaced validity-check implementation, which this branch no longer contains. The admission counts came from a temporary harness run with a spawned owner that wrapped `SharedCacheOwner._handle_request` and `SharedCacheOwner._admit`. The wrappers counted `select-find` replies by whether the request carried proofs and counted the outcome of each `admit_namespace_published` call, and the owner wrote the counts to a file when it closed.
