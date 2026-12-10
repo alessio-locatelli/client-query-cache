@@ -68,7 +68,7 @@ No unknowns; no follow-up is needed.
 | Index published rows by selective group (chosen) | Write cost depends on the invalidated rows, not on the retained rows | Membership must stay consistent through eviction, replacement and reclamation; one map entry per group |
 | Filter published rows by validity                | Reuses guard validation without new state                            | Visits every retained row of a namespace with selective groups on every write                          |
 
-Validity filtering was implemented first. With one count result retained in each of the 1,024 groups, it added about 345–368 µs of owner CPU per write to a matched run without a policy, so the [production acceptance](../../../docs/development/reports/shared-worker-cache/selective-invalidation/results.md#production-acceptance) measurements required the group index. Group membership replaces namespace membership rather than duplicating it, so the index adds one map entry per group with published rows, at most 1,024.
+Validity filtering was implemented first. With one count result retained in each of the 1,024 groups, it added about 345–368 µs of owner CPU per write to a matched run without a policy, so the [production acceptance](../../../../docs/development/reports/shared-worker-cache/selective-invalidation/results.md#production-acceptance) measurements required the group index. Group membership replaces namespace membership rather than duplicating it, so the index adds one map entry per group with published rows, at most 1,024.
 
 ### D5. No protocol version change
 
@@ -76,6 +76,6 @@ The new request fields are optional. An owner ignoring them caches conservativel
 
 ## Risks / Trade-offs
 
-- [A configured database pays the projected-hint stream and routing costs for all its writes, including for unconfigured collections in it] → The pipeline already scopes projections to configured collections; the [production acceptance criteria](../../../docs/development/reports/shared-worker-cache/selective-invalidation/results.md#production-acceptance) bound the cost for an ineligible read and for an unconfigured sibling collection.
+- [A configured database pays the projected-hint stream and routing costs for all its writes, including for unconfigured collections in it] → The pipeline already scopes projections to configured collections; the [production acceptance criteria](../../../../docs/development/reports/shared-worker-cache/selective-invalidation/results.md#production-acceptance) bound the cost for an ineligible read and for an unconfigured sibling collection.
 - [A misbehaving worker could send a wrong proof and keep a stale result] → The same worker can already admit wrong values; proofs do not widen the trusted boundary.
 - [Owner-wide group capacity is shared by all workers] → Groups beyond 1,024 fall back to ordinary guards, as in process-local managers.

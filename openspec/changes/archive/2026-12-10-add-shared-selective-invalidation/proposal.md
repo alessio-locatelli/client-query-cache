@@ -2,7 +2,7 @@
 
 ## Why
 
-Shared `find()` and `count_documents()` results are unpublished after every write to their collection, so write churn that cannot affect them drops shared hit rates to 0.5–7.9%. The [registered ceiling measurements](../../../docs/development/reports/shared-worker-cache/selective-invalidation/results.md) for [issue #339](https://github.com/alessio-locatelli/client-query-cache/issues/339) show that both process-local selective-invalidation policies keep every hot result cached and that a shared cache without these invalidations, which excludes the policies' shared-owner costs, uses 16–30% of the conservative shared CPU. This upper bound justifies implementing the policies for shared deployments, and the report's production acceptance criteria decide whether each ships.
+Shared `find()` and `count_documents()` results are unpublished after every write to their collection, so write churn that cannot affect them drops shared hit rates to 0.5–7.9%. The [registered ceiling measurements](../../../../docs/development/reports/shared-worker-cache/selective-invalidation/results.md) for [issue #339](https://github.com/alessio-locatelli/client-query-cache/issues/339) show that both process-local selective-invalidation policies keep every hot result cached and that a shared cache without these invalidations, which excludes the policies' shared-owner costs, uses 16–30% of the conservative shared CPU. This upper bound justifies implementing the policies for shared deployments, and the report's production acceptance criteria decide whether each ships.
 
 ## What Changes
 
