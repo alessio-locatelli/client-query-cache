@@ -8,6 +8,15 @@ Consider it for frequently read author feeds and counts in a collection receivin
 writes for many authors: an insert for one author need not invalidate another
 author's results.
 
+## Options
+
+`SelectiveInvalidation` has two independent options, both off by default:
+
+- `insert_partition_field` names a top-level document field that separates unrelated inserts, such as `"author_id"`. A cached `find()` or `count_documents()` result whose filter requires one value of that field, such as `{"author_id": 42}`, survives inserts of documents with a different value.
+- `update_dependencies_for_counts=True` lets a cached `count_documents()` result survive updates that change only fields its filter does not reference. The library reads those fields from the filter: a count of `{"author_id": 42, "published": True}` survives an update of `views`, but not of `published`.
+
+A policy with neither option enabled has no effect. The [API reference](../reference/api.md#selective-invalidation) lists the supported filters and values.
+
 ## Configure a collection
 
 The synchronous example assumes `client` is an existing PyMongo `MongoClient`
@@ -95,12 +104,7 @@ writes have the following effects after their change events have been processed:
 | Update `published`           | Invalidated        | Invalidated         |
 | Replace or delete a document | Invalidated        | Invalidated         |
 
-Enable either option independently. Insert partitioning lets a supported author
-feed or count survive inserts for other authors. Count dependencies let a count
-survive updates to unrelated fields, such as a change to `views` when the query
-depends only on `author_id` and `published`. Updates still invalidate feeds.
-Index hints disable count retention through updates, while a separately supported
-insert partition can still protect that count.
+Updates still invalidate feeds, because `update_dependencies_for_counts` applies only to counts. Index hints disable count retention through updates, while a separately supported insert partition can still protect that count.
 
 ## Costs and limitations
 
