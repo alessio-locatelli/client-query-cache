@@ -10,12 +10,7 @@ author's results.
 
 ## Options
 
-`SelectiveInvalidation` has two independent options, both off by default:
-
-- `insert_partition_field` names a top-level document field that separates unrelated inserts, such as `"author_id"`. A cached `find()` or `count_documents()` result whose filter requires one value of that field, such as `{"author_id": 42}`, survives inserts of documents with a different value.
-- `update_dependencies_for_counts=True` lets a cached `count_documents()` result survive updates that change only fields its filter does not reference. The library reads those fields from the filter: a count of `{"author_id": 42, "published": True}` survives an update of `views`, but not of `published`.
-
-A policy with neither option enabled has no effect. The [API reference](../reference/api.md#selective-invalidation) lists the supported filters and values.
+See the [`SelectiveInvalidation` API reference](../reference/api.md#selective-invalidation) for option definitions, defaults, and supported filters. The examples use both options to keep author feeds and counts cached across unrelated writes.
 
 ## Configure a collection
 
@@ -89,7 +84,7 @@ with SharedCacheServer(
     # Pass connection to workers and wait for them to finish within this block.
 ```
 
-Sync and asyncio workers inherit the policies from `connection` and read through their [`SharedCacheManager`](../reference/shared-cache.md#worker-managers-and-reads) without further configuration. Each policy must name one of the server's databases.
+Sync and asyncio workers inherit this policy from `connection` when they attach their [`SharedCacheManager`](../reference/shared-cache.md#worker-managers-and-reads).
 
 ## Which results stay cached
 
@@ -103,8 +98,6 @@ writes have the following effects after their change events have been processed:
 | Update only `views`          | Invalidated        | Preserved           |
 | Update `published`           | Invalidated        | Invalidated         |
 | Replace or delete a document | Invalidated        | Invalidated         |
-
-Updates still invalidate feeds, because `update_dependencies_for_counts` applies only to counts. Index hints disable count retention through updates, while a separately supported insert partition can still protect that count.
 
 ## Costs and limitations
 
@@ -120,15 +113,4 @@ rates. Use the [eligibility exercise](eligibility.md) to check that your reads a
 being cached, then [monitoring](../operations/monitoring.md) to compare hit rate,
 request latency, application and MongoDB CPU, memory, and stream activity.
 
-When a write cannot be shown to be irrelevant, cached results are invalidated as
-usual. Unsupported cases can still be cached if otherwise eligible. If the manager has no room to track another partition value or set of count fields, queries that need one use normal collection-wide invalidation.
-See the [API reference](../reference/api.md#selective-invalidation)
-for supported query shapes, bounds, and fallback rules. Other read methods retain
-their existing behavior; writes and administration use `.raw` or the original
-PyMongo handles. `SharedCacheManager` does not accept these policies; configure
-them on `SharedCacheServer`.
-
-The existing [eventual-consistency contract](consistency.md) applies. Selective
-retention adds no read-after-write barrier: a cached read can still precede
-processing of a relevant event. Use direct PyMongo reads when fresh server
-execution is required.
+When evaluating your workload, check the [query eligibility, capacity, and fallback rules](../reference/api.md#selective-invalidation). For a read that must observe a preceding write, follow the [direct PyMongo read example](consistency.md#read-after-write).
