@@ -328,17 +328,16 @@ for their meaning and limitations.
 For configuration examples and workload trade-offs, see the
 [selective invalidation guide](../usage/selective-invalidation.md).
 
-`SelectiveInvalidation` is exported from the package root, `synchronous`, and
-`asynchronous`. Process-local managers and
-[`SharedCacheServer`](shared-cache.md#server-and-connection) accept
-`invalidation`; shared workers inherit the server's policies, and
-`SharedCacheManager` accepts none. Namespace keys
-must be valid nonempty `(database, collection)` names. The partition field must be
-one top-level name without dots, a leading `$`, or NUL; the count option requires
-a built-in Boolean. Invalid configuration raises `CacheConfigurationError` before
-streams open. Caller changes to the input mapping do not affect the manager.
+`SelectiveInvalidation(insert_partition_field=None, update_dependencies_for_counts=False)` is an immutable policy for one collection, exported from the package root, `synchronous`, and `asynchronous`. Both options are off by default and can be enabled independently:
 
-Insert proofs apply only to otherwise eligible `find()` and `count_documents()`
+| Parameter                        | Type and default      | Meaning                                                                                                                                                                                                                                                                     |
+| -------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `insert_partition_field`         | `str \| None`, `None` | A top-level field that separates unrelated inserts. A cached `find()` or `count_documents()` result whose filter requires one value of this field survives inserts of documents with a different value. The name must be nonempty and contain no dots, leading `$`, or NUL. |
+| `update_dependencies_for_counts` | `bool`, `False`       | Keeps cached `count_documents()` results through updates that change only fields the count's filter does not reference. The library extracts those fields from the filter. The value must be a built-in Boolean.                                                            |
+
+Process-local managers and [`SharedCacheServer`](shared-cache.md#server-and-connection) accept `invalidation`, a mapping from `(database, collection)` names to policies; shared workers inherit the server's policies, and `SharedCacheManager` accepts none. Namespace keys must be valid nonempty names. A policy with neither option enabled has no effect. Invalid configuration raises `CacheConfigurationError` before streams open. Caller changes to the input mapping do not affect the manager.
+
+Insert proofs (`insert_partition_field`) apply only to otherwise eligible `find()` and `count_documents()`
 reads with a direct scalar equality or sole `$eq` on the configured field,
 including explicit `$and` conjunctions. Unrelated conjuncts do not remove an
 independent proof. Conflicting or unsupported uses of that field, disjunctions
@@ -350,7 +349,7 @@ distinct from numbers; integer subtypes compare by value. Double and decimal
 partition values invalidate conservatively, including when numerically equal to
 an integer query. Missing or unproved insert hints invalidate conservatively.
 
-Count dependency extraction supports empty filters, plain field equality (including
+Count dependency extraction (`update_dependencies_for_counts`) supports empty filters, plain field equality (including
 null and embedded document/array equality), `$eq`, `$ne`, `$gt`, `$gte`, `$lt`,
 `$lte`, `$in`, `$nin`, `$exists`, and recursively supported `$and`, `$or`, and `$nor`.
 It collects all referenced fields. Paths may be dotted, with at most 32 paths of
