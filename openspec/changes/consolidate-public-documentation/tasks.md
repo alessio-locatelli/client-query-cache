@@ -2,14 +2,14 @@
 
 ## 1. Compatibility guidance
 
-- [ ] 1.1 Apply [the installation source decision](design.md#use-the-existing-installation-requirements-as-the-public-source). Search `README.md`, `context7.json`, and public guides for each minimum and its alternate spellings. Review remaining matches in context and verify readers at each entry point have the essential prerequisites and can find the local replica-set setup where relevant.
-- [ ] 1.2 Apply [the support evidence decision](design.md#use-support-evidence-at-the-installation-boundary). Review public claims covered by [the support limitation requirement](specs/public-library-documentation/spec.md#requirement-material-support-limitations-have-a-documented-reason) and verify each reason or link against its source.
+- [x] 1.1 Apply [the installation source decision](design.md#use-the-existing-installation-requirements-as-the-public-source). Search `README.md`, `context7.json`, and public guides for each minimum and its alternate spellings. Review remaining matches in context and verify readers at each entry point have the essential prerequisites and can find the local replica-set setup where relevant.
+- [x] 1.2 Apply [the support evidence decision](design.md#use-support-evidence-at-the-installation-boundary). Review public claims covered by [the support limitation requirement](specs/public-library-documentation/spec.md#requirement-material-support-limitations-have-a-documented-reason) and verify each reason or link against its source.
 
 ## 2. Selective invalidation and rendering
 
-- [ ] 2.1 Apply [the API reference and usage guide decision](design.md#keep-the-api-contract-in-the-reference-and-the-worked-example-in-the-guide). Review the README and public guides for repeated explanations using [the canonical-source requirement](specs/public-library-documentation/spec.md#requirement-published-guides-preserve-canonical-sources-and-working-links). Compare the selective-invalidation pages before and after the edit to verify that readers can still find the full API contract, worked outcomes, and workload guidance.
-- [ ] 2.2 Apply [the parameter markup decision](design.md#put-the-union-type-in-ordinary-markdown-prose). Verify the [literal-pipe scenario](specs/public-library-documentation/spec.md#scenario-an-api-type-contains-a-literal-pipe), retained headings, and Markdown export using GitHub's Markdown preview and `just docs-build`.
-- [ ] 2.3 Update [Writing guidelines](../../../CONTRIBUTING.md#writing-guidelines) with practical editing guidance for the [documentation delta](specs/public-library-documentation/spec.md). Verify that the guidance covers the canonical sources, when to explain support limits, and how to preview the verified rendering workaround.
+- [x] 2.1 Apply [the API reference and usage guide decision](design.md#keep-the-api-contract-in-the-reference-and-the-worked-example-in-the-guide). Review the README and public guides for repeated explanations using [the canonical-source requirement](specs/public-library-documentation/spec.md#requirement-published-guides-preserve-canonical-sources-and-working-links). Compare the selective-invalidation pages before and after the edit to verify that readers can still find the full API contract, worked outcomes, and workload guidance.
+- [x] 2.2 Apply [the parameter markup decision](design.md#put-the-union-type-in-ordinary-markdown-prose). Verify the [literal-pipe scenario](specs/public-library-documentation/spec.md#scenario-an-api-type-contains-a-literal-pipe), retained headings, and Markdown export using GitHub's Markdown preview and `just docs-build`.
+- [x] 2.3 Update [Writing guidelines](../../../CONTRIBUTING.md#writing-guidelines) with practical editing guidance for the [documentation delta](specs/public-library-documentation/spec.md). Verify that the guidance covers the canonical sources, when to explain support limits, and how to preview the verified rendering workaround.
 
 ## 3. Edition integration
 

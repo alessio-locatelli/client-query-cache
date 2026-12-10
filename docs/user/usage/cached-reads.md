@@ -96,7 +96,7 @@ product = cached_products.find_one(
 
 With simple collation, `find_one({"_id": order_id})` can keep its cached result when another order changes. The same applies if the filter also checks a tenant or another field alongside that exact `_id`. By contrast, a cached list of active orders normally loses its result after any write to the orders collection.
 
-A process-local `find_one()` can also keep a result found by equality on the fields of a qualifying unique index when a different document changes. The query’s collation must match the index, and partial, sparse and hashed indexes do not qualify. See the [single-document lookup rules](../reference/api.md#single-document-reads). Separately, process-local `find()` and `count_documents()` can opt into [selective invalidation](selective-invalidation.md) for writes that cannot affect their results.
+A process-local `find_one()` can also keep a result found by equality on the fields of a qualifying unique index when a different document changes. The query’s collation must match the index, and partial, sparse and hashed indexes do not qualify. See the [single-document lookup rules](../reference/api.md#single-document-reads). For reads such as author feeds and counts, consider [selective invalidation](selective-invalidation.md).
 
 ## Why only reads are cached
 

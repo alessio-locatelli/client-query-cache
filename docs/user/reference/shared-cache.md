@@ -19,26 +19,7 @@ with SharedCacheServer(
 
 `SharedCacheServer(mongodb_uri, databases, *, config=SharedCacheConfig(), client_options=None, invalidation=None)` starts an owner process immediately. `databases` is a nonempty tuple of distinct, nonempty database names. `client_options` configures the owner's PyMongo client. Owner change streams use a fixed 100 ms maximum idle wait; the shared API exposes no await-time override.
 
-`invalidation` configures [selective invalidation](api.md#selective-invalidation) for the whole shared cache. It accepts the same mapping from `(database, collection)` names to `SelectiveInvalidation` as a process-local `CacheManager`, with the same validation, and each database must also appear in `databases`; otherwise the constructor raises `CacheConfigurationError` before starting the owner. The server copies the policies at construction and keeps them across `restart()`. Workers inherit them from `connection`, so `SharedCacheManager` has no `invalidation` argument:
-
-```python
-from client_query_cache import SelectiveInvalidation, SharedCacheServer
-
-with SharedCacheServer(
-    mongodb_uri,
-    ("blog",),
-    invalidation={
-        ("blog", "posts"): SelectiveInvalidation(
-            insert_partition_field="author_id",
-            update_dependencies_for_counts=True,
-        )
-    },
-) as cache_server:
-    connection = cache_server.connection
-    # Pass connection to workers and wait for them to finish within this block.
-```
-
-The owner keeps one change stream per configured database for all workers, and a policy adds event data to that stream. Process-local managers each open their own streams, so each manager pays that cost separately.
+`invalidation` configures [selective invalidation](api.md#selective-invalidation) for the whole shared cache. See the [shared configuration example](../usage/selective-invalidation.md#configure-a-shared-cache).
 
 `cache_server.connection` is a picklable `SharedCacheConnection` carrying the credentials to read and submit cached values across all configured databases. Check [which workers may receive it](../operations/shared-cache.md#security-and-monitoring) before passing it on.
 
