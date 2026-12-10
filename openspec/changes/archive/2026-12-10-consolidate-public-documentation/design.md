@@ -30,7 +30,7 @@ A plain-language type in the table would preserve the columns at the cost of the
 
 Explain the free-threaded exclusion in the requirements section using the package's published `abi3` wheels and the distinct free-threaded ABI. Keep the explanation limited to the package's current compatibility rather than claiming source builds are impossible or that future support has been rejected. [PyPI distribution files](https://pypi.org/project/client-query-cache/#files) · [PyO3 ABI documentation](https://pyo3.rs/v0.30.1/building-and-distribution#py_limited_apiabi3abi3t)
 
-Link platform readers to the portability investigation for the native and libc boundaries and to the macOS and Windows issue for process-local work. The latter has a narrower scope than the general platform exclusion. [Portability investigation](https://github.com/alessio-locatelli/client-query-cache/issues/340) · [Process-local support issue](https://github.com/alessio-locatelli/client-query-cache/issues/357) · [Feasibility report](../../../docs/development/reports/platform-portability/feasibility.md#shared-memory-portability-constraints)
+Link platform readers to the portability investigation for the native and libc boundaries and to the macOS and Windows issue for process-local work. The latter has a narrower scope than the general platform exclusion. [Portability investigation](https://github.com/alessio-locatelli/client-query-cache/issues/340) · [Process-local support issue](https://github.com/alessio-locatelli/client-query-cache/issues/357) · [Feasibility report](../../../../docs/development/reports/platform-portability/feasibility.md#shared-memory-portability-constraints)
 
 ## Risks / Trade-offs
 
@@ -40,4 +40,4 @@ A strict site build checks links and inputs but can succeed with misleading visi
 
 ## Migration Plan
 
-Land the development correction first. Follow the [stable documentation correction procedure](../../../docs/development/stable-documentation.md), including verification on the published site, for the guides applicable to the released API.
+Land the development correction first. Follow the [stable documentation correction procedure](../../../../docs/development/stable-documentation.md), including verification on the published site, for the guides applicable to the released API.
