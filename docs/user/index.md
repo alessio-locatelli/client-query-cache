@@ -21,7 +21,7 @@ The second lookup can reuse the first result. Keep `products` for writes, admini
 
 ## Install and start
 
-Caching requires standard (GIL-enabled) CPython 3.14+, PyMongo 4.18.1+, Linux x86-64 or ARM64 with glibc 2.28+, and a MongoDB 8.0+ replica set or sharded cluster. Check the [database permissions and installation instructions](getting-started/installation.md#requirements), then try the [synchronous](getting-started/synchronous.md) or [asyncio](getting-started/asyncio.md) quick start.
+Caching requires a supported MongoDB replica set or sharded cluster with database change-stream access. Check the [Python, PyMongo, platform, and database requirements](getting-started/installation.md#requirements), then try the [synchronous](getting-started/synchronous.md) or [asyncio](getting-started/asyncio.md) quick start.
 
 ## Operate the application
 

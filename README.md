@@ -21,7 +21,7 @@ The chart illustrates a process-local cache hit. Savings depend on your workload
 
 ## Quick start
 
-Check the [Python, platform, and MongoDB requirements](https://alessio-locatelli.github.io/client-query-cache/getting-started/installation/#requirements) before installing.
+This quick start uses the published package. Check its [Python, platform, and MongoDB requirements](https://alessio-locatelli.github.io/client-query-cache/getting-started/installation/#requirements) before installing. If you’re installing from a checkout of `main`, see the [development requirements](https://alessio-locatelli.github.io/client-query-cache/dev/getting-started/installation/#requirements).
 
 ```bash
 uv add client-query-cache
@@ -29,7 +29,7 @@ uv add client-query-cache
 
 Or use `pip install client-query-cache`.
 
-Caching needs a MongoDB 8.0+ replica set or sharded cluster with change-stream access. Reads on a standalone server go through PyMongo. To try the example locally, [start a single-member replica set](https://alessio-locatelli.github.io/client-query-cache/getting-started/installation/#local-mongodb).
+Caching needs a supported MongoDB replica set or sharded cluster with database change-stream access. Reads on a standalone server bypass the cache and go through PyMongo. To try the example locally, [start a single-member replica set](https://alessio-locatelli.github.io/client-query-cache/getting-started/installation/#local-mongodb).
 
 ```python
 from pymongo import MongoClient
