@@ -328,12 +328,12 @@ for their meaning and limitations.
 For configuration examples and workload trade-offs, see the
 [selective invalidation guide](../usage/selective-invalidation.md).
 
-`SelectiveInvalidation` is exported from the package root, `synchronous`, and
-`asynchronous`. Only process-local managers accept `invalidation`. Namespace keys
-must be valid nonempty `(database, collection)` names. The partition field must be
-one top-level name without dots, a leading `$`, or NUL; the count option requires
-a built-in Boolean. Invalid configuration raises `CacheConfigurationError` before
-streams open. Caller changes to the input mapping do not affect the manager.
+`SelectiveInvalidation(insert_partition_field=None, update_dependencies_for_counts=False)` is an immutable policy for one collection, exported from the package root, `synchronous`, and `asynchronous`. Both options are off by default and can be enabled independently:
+
+- `insert_partition_field` has type `str | None` and defaults to `None`. It names a top-level field that separates unrelated inserts. A cached `find()` or `count_documents()` result whose filter requires one value of this field survives inserts of documents with a different value. The name must be nonempty and contain no dots, leading `$`, or NUL.
+- `update_dependencies_for_counts` has type `bool` and defaults to `False`. It keeps cached `count_documents()` results through updates that change only fields the count's filter does not reference. The library extracts those fields from the filter. The value must be a built-in Boolean.
+
+Process-local managers accept `invalidation`, a mapping from `(database, collection)` names to policies. Namespace keys must be valid nonempty names. A policy with neither option enabled has no effect. Invalid configuration raises `CacheConfigurationError` before streams open. Caller changes to the input mapping do not affect the manager.
 
 Insert proofs apply only to otherwise eligible `find()` and `count_documents()`
 reads with a direct scalar equality or sole `$eq` on the configured field,

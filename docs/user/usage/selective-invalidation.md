@@ -8,6 +8,10 @@ Consider it for frequently read author feeds and counts in a collection receivin
 writes for many authors: an insert for one author need not invalidate another
 author's results.
 
+## Options
+
+See the [`SelectiveInvalidation` API reference](../reference/api.md#selective-invalidation) for option definitions, defaults, and supported filters. The examples use both options to keep author feeds and counts cached across unrelated writes.
+
 ## Configure a collection
 
 The synchronous example assumes `client` is an existing PyMongo `MongoClient`
@@ -70,13 +74,6 @@ writes have the following effects after their change events have been processed:
 | Update `published`           | Invalidated        | Invalidated         |
 | Replace or delete a document | Invalidated        | Invalidated         |
 
-Enable either option independently. Insert partitioning lets a supported author
-feed or count survive inserts for other authors. Count dependencies let a count
-survive updates to unrelated fields, such as a change to `views` when the query
-depends only on `author_id` and `published`. Updates still invalidate feeds.
-Index hints disable count retention through updates, while a separately supported
-insert partition can still protect that count.
-
 ## Costs and limitations
 
 Selective invalidation is not automatically faster. It adds MongoDB and application
@@ -90,16 +87,4 @@ rates. Use the [eligibility exercise](eligibility.md) to check that your reads a
 being cached, then [monitoring](../operations/monitoring.md) to compare hit rate,
 request latency, application and MongoDB CPU, memory, and stream activity.
 
-When a write cannot be shown to be irrelevant, cached results are invalidated as
-usual. Unsupported cases can still be cached if otherwise eligible. If the manager
-has no room to track an additional query for selective caching, that query uses
-normal collection-wide invalidation.
-See the [API reference](../reference/api.md#selective-invalidation)
-for supported query shapes, bounds, and fallback rules. Other read methods retain
-their existing behavior; writes and administration use `.raw` or the original
-PyMongo handles. `SharedCacheManager` does not accept these policies.
-
-The existing [eventual-consistency contract](consistency.md) applies. Selective
-retention adds no read-after-write barrier: a cached read can still precede
-processing of a relevant event. Use direct PyMongo reads when fresh server
-execution is required.
+When evaluating your workload, check the [query eligibility, capacity, and fallback rules](../reference/api.md#selective-invalidation). For a read that must observe a preceding write, follow the [direct PyMongo read example](consistency.md#read-after-write).

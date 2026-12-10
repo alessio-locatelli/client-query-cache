@@ -11,9 +11,13 @@
 | MongoDB caching   | MongoDB 8.0+ on a replica set or sharded cluster                                                                                         |
 | Database access   | Collection reads and metadata (`listCollections`, plus `listIndexes` for unique-key discovery), and database-level `changeStream` access |
 
+Free-threaded CPython uses a distinct binary interface and cannot load the package's published `abi3` wheels. See the [PyPI wheel files](https://pypi.org/project/client-query-cache/1.0.0/#files) and [PyO3's explanation of the two interfaces](https://pyo3.rs/v0.30.1/building-and-distribution#py_limited_apiabi3abi3t).
+
+The package ships one native extension for process-local and shared caching. It includes Linux-specific shared-memory and descriptor support, and the published Linux wheels target glibc. See the [portability investigation](https://github.com/alessio-locatelli/client-query-cache/issues/340) and the [native and libc constraints](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/platform-portability/feasibility.md#shared-memory-portability-constraints). Follow the [macOS and Windows issue](https://github.com/alessio-locatelli/client-query-cache/issues/357) for process-local caching on those platforms.
+
 For shared caching, also review the [owner and worker security requirements](../operations/shared-cache.md#security-and-monitoring).
 
-On reachable standalone MongoDB servers or versions below the minimum, reads run through PyMongo without caching. The manager logs a warning when it cannot establish a database change stream; see [stream health](../operations/monitoring.md#bypass-reasons-and-stream-health). Uncached reads still require a reachable server that can serve the operation; a missing server can raise PyMongo's `ServerSelectionTimeoutError`.
+On reachable standalone MongoDB servers or versions below the minimum, reads run through PyMongo without caching. To enable caching for local development, [start a single-member replica set](#local-mongodb). The manager logs a warning when it cannot establish a database change stream; see [stream health](../operations/monitoring.md#bypass-reasons-and-stream-health). Uncached reads still require a reachable server that can serve the operation; a missing server can raise PyMongo's `ServerSelectionTimeoutError`.
 
 ## Install
 
