@@ -778,8 +778,6 @@ def apply(
     else:
         available = value >= 0
         core.set_database_available(_NAMESPACE.database, available=available)
-        if available != admitted.available:
-            admitted.invalidate_everything()
         admitted.available = available
 
 
@@ -813,6 +811,15 @@ _CANDIDATE_CORES: dict[str, Callable[[CacheConfig], LocalCacheCore]] = {
 
 @pytest.mark.parametrize("candidate", _CANDIDATE_CORES)
 @settings(max_examples=100, deadline=None)
+# A cached identity can survive a temporary loss of stream availability.
+@example(
+    operations=[
+        ("identity", 0, 0),
+        ("availability", 0, -1),
+        ("availability", 0, 0),
+        ("read", 0, 0),
+    ]
+)
 @example(
     operations=[
         ("lookup", 0, 0),
