@@ -353,7 +353,7 @@ Research adapters SHALL serve exact positive-limit find hits from shared publica
 
 ### Requirement: Research result publication respects all writes
 
-Every processed collection write SHALL invalidate its published find results, including writes with identities that cannot be canonicalized. Unrelated identity publications SHALL remain usable. Eviction, namespace reset, database availability and owner loss SHALL retain their existing safety behavior.
+Every processed collection write SHALL invalidate its published find results, including writes with identities that cannot be canonicalized, unless a configured selective-invalidation proof shows that the write cannot affect them. Unrelated identity publications SHALL remain usable. Eviction, namespace reset, database availability and owner loss SHALL retain their existing safety behavior.
 
 #### Scenario: A write changes sorted membership
 
@@ -362,8 +362,9 @@ Every processed collection write SHALL invalidate its published find results, in
 
 #### Scenario: A write crosses capture
 
-- **WHEN** a write occurs after miss capture and before admission
+- **WHEN** a write occurs after miss capture and before admission, and no configured selective-invalidation proof shows that it cannot affect the result, including every unknown or unproved write
 - **THEN** the result is not published
+- **AND** a write that a configured proof shows cannot affect the result does not prevent publication
 
 ### Requirement: Scoped current-release optimizations retain complete evidence
 
