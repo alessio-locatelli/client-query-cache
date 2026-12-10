@@ -9,7 +9,7 @@ import pytest
 
 from development.benchmarks.stream_cost import guard_check
 from development.benchmarks.stream_cost.errors import BenchmarkSetupError
-from development.benchmarks.stream_cost.guard_decision import Decision
+from development.benchmarks.stream_cost.guard_decision import BLOCK_PAIRS, Decision
 from development.benchmarks.stream_cost.guard_report import (
     CaseReport,
     build_guard_report,
@@ -49,8 +49,8 @@ def _case_report(case: str, profile: str) -> CaseReport:
         profile=profile,
         decision=Decision.WITHIN_BOUNDARY,
         reason="upper stability bound stays within the 10% boundary",
-        base_seconds=(0.02,) * 7,
-        head_seconds=(0.021,) * 7,
+        base_seconds=(0.02,) * BLOCK_PAIRS,
+        head_seconds=(0.021,) * BLOCK_PAIRS,
         base_median_seconds=0.02,
         head_median_seconds=0.021,
         median_ratio=1.05,
@@ -174,8 +174,8 @@ def test_main_writes_report_and_exits_on_failure(
                 profile="small",
                 decision=decision,
                 reason="reason",
-                base_seconds=(0.02,) * 7,
-                head_seconds=(0.021,) * 7,
+                base_seconds=(0.02,) * BLOCK_PAIRS,
+                head_seconds=(0.021,) * BLOCK_PAIRS,
                 base_median_seconds=0.02,
                 head_median_seconds=0.021,
                 median_ratio=1.05,
