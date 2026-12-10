@@ -35,7 +35,7 @@
     "Check shared-read eligibility: shared caching requires portable keys, standard dict documents, no custom codec registry and simple explicit/default collation; aggregates must stay within one collection. Other requests fall back to PyMongo.",
     "Preserve all query and authorization predicates when using either manager. Never remove tenant filters or change query semantics to obtain cache hits; credential or role changes alone do not invalidate cached documents.",
     "Never log or persist SharedCacheConnection. Give it only to workers that may read every cached value and submit values for the others. The owner and workers must use the same MongoDB deployment and credentials with equivalent read access.",
-    "Use Linux x86-64 or ARM64 with glibc 2.28+; shared hosts also need Linux 5.1+, memfd sealing and /proc. For caching, use MongoDB 8.0+ replica sets or sharded clusters with collection reads, metadata and database-level changeStream access.",
+    "Check docs/user/getting-started/installation.md#requirements for supported versions, host requirements, and permissions. Caching needs a supported MongoDB replica set or sharded cluster with database-level changeStream access.",
     "Size memory from measured peaks across workers and the shared owner; budget_bytes bounds BSON, not RSS or container memory; max_entries and max_key_bytes bound only entries and key size. Streams invalidate data; LRU eviction frees capacity."
   ]
 }
