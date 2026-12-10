@@ -7,7 +7,7 @@ from enum import StrEnum
 
 from client_query_cache._types import NonNegativeFloat, PositiveFloat
 
-MATERIAL_SLOWDOWN = 1.30
+MATERIAL_SLOWDOWN = 1.10
 BLOCK_PAIRS = 15
 MINIMUM_BLOCK_SECONDS = 0.005
 
@@ -51,15 +51,16 @@ def evaluate_case(base: tuple[float, ...], head: tuple[float, ...]) -> CaseDecis
     allowance = 3 * standard_error
     lower = max(0.0, median_ratio - allowance)
     upper = median_ratio + allowance
+    boundary = f"{MATERIAL_SLOWDOWN - 1:.0%}"
     if lower > MATERIAL_SLOWDOWN:
         decision = Decision.REGRESSION
-        reason = "stable slowdown exceeds the 30% boundary"
+        reason = f"stable slowdown exceeds the {boundary} boundary"
     elif upper <= MATERIAL_SLOWDOWN:
         decision = Decision.WITHIN_BOUNDARY
-        reason = "upper stability bound stays within the 30% boundary"
+        reason = f"upper stability bound stays within the {boundary} boundary"
     else:
         decision = Decision.INCONCLUSIVE
-        reason = "variation overlaps the 30% boundary"
+        reason = f"variation overlaps the {boundary} boundary"
     return CaseDecision(
         decision=decision,
         base_median_seconds=statistics.median(base),

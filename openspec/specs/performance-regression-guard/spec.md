@@ -41,7 +41,7 @@ CI SHALL provide a stable guard status for pull requests that do not affect its 
 
 ### Requirement: Guard decisions compare matched base and proposed runs
 
-Each case SHALL compare base and proposed revisions on the same runner with matched data, warmup, counterbalanced repetitions, and a predeclared 30% slowdown boundary.
+Each case SHALL compare base and proposed revisions on the same runner with matched data, warmup, counterbalanced repetitions, and a predeclared 10% slowdown boundary.
 
 #### Scenario: A stable material slowdown is observed
 

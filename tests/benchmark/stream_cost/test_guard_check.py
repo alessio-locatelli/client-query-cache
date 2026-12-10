@@ -48,7 +48,7 @@ def _case_report(case: str, profile: str) -> CaseReport:
         case=case,
         profile=profile,
         decision=Decision.WITHIN_BOUNDARY,
-        reason="upper stability bound stays within the 30% boundary",
+        reason="upper stability bound stays within the 10% boundary",
         base_seconds=(0.02,) * 7,
         head_seconds=(0.021,) * 7,
         base_median_seconds=0.02,

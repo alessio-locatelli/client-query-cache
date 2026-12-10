@@ -205,8 +205,9 @@ def report_to_summary(report: GuardReport) -> str:
             "",
             (
                 f"Guard {status}: base {report.base_revision} vs head "
-                f"{report.head_revision}, {report.material_slowdown_boundary:.0%} "
-                f"boundary, {report.block_pairs} paired blocks; Python "
+                f"{report.head_revision}, "
+                f"{report.material_slowdown_boundary - 1:.0%} slowdown boundary, "
+                f"{report.block_pairs} paired blocks; Python "
                 f"{report.base_python_version} vs {report.head_python_version}."
             ),
         )

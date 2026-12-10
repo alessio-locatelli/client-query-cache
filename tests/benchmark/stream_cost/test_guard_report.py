@@ -153,6 +153,8 @@ def test_report_to_json_and_summary_omit_documents_and_credentials(
 
     assert payload["base_revision"] == "base-sha"
     assert payload["passed"] is True
+    assert payload["material_slowdown_boundary"] == pytest.approx(1.10)
+    assert "10% slowdown boundary" in summary
     assert "mongodb://unused" not in str(payload)
     assert "mongodb://unused" not in summary
     cases = cast("list[JsonDict]", payload["cases"])

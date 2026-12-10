@@ -28,7 +28,7 @@ ORDINARY_NOISE_HEAD_BLOCKS = (
     0.0249,
     0.0251,
 )
-# Ratios span both sides of the 30% boundary; the spread makes this inconclusive.
+# Ratios span both sides of the slowdown boundary; the spread makes this inconclusive.
 NOISY_HEAD_BLOCKS = (
     0.021,
     0.022,
@@ -51,11 +51,12 @@ NOISY_HEAD_BLOCKS = (
 @pytest.mark.parametrize(
     ("head", "expected"),
     [
-        ((0.04,) * BLOCK_PAIRS, Decision.REGRESSION),
+        ((0.02875,) * BLOCK_PAIRS, Decision.REGRESSION),
         ((0.021,) * BLOCK_PAIRS, Decision.WITHIN_BOUNDARY),
         (ORDINARY_NOISE_HEAD_BLOCKS, Decision.WITHIN_BOUNDARY),
         (NOISY_HEAD_BLOCKS, Decision.INCONCLUSIVE),
     ],
+    ids=["stable-15-percent-slowdown", "faster", "ordinary-noise", "inconclusive"],
 )
 def test_paired_decision(
     head: tuple[NonNegativeFloat, ...], expected: Decision
