@@ -2,7 +2,7 @@
 
 Every pull request runs the **Cache hot-path performance guard** check ([merge enforcement](../../CONTRIBUTING.md#required-checks)). It compares the base and proposed revisions on the same runner for a small set of representative operations: cached `find_one` hits (synchronous and asynchronous), bounded `find` admission, and change-event invalidation, each at two document sizes. The check skips its timed comparison, and passes immediately, when a pull request changes no Python code, native code, dependency lockfile, Rust toolchain selection, or guard input.
 
-The guard measures repeated, alternating blocks of both revisions and only fails a case when the proposed revision is stably 30% or more slower than the base revision. Ordinary run-to-run noise is reported as an inconclusive warning instead of a failure, so occasional runner variance does not block unrelated work. A missing baseline, an incompatible workload, or another setup problem is reported as a distinct measurement failure rather than a silent pass.
+The guard measures repeated, alternating blocks of both revisions. A case fails for a performance regression when the lower stability bound indicates a slowdown greater than 10% relative to the base revision. If the stability bounds straddle 10%, the comparison is inconclusive and produces a warning. A missing baseline, an incompatible workload, or another setup problem is reported as a distinct measurement failure.
 
 Both revisions run the proposed revision's workload and generators; the runner copies those files into each isolated checkout and verifies matching digests. Each checkout retains its own library, dependencies and native build. Workload changes therefore need review alongside library changes.
 
