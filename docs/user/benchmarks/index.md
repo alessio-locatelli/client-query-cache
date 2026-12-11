@@ -21,7 +21,9 @@ Before enabling the cache for a workload, weigh these factors — each is covere
   favorable.
 - **Document size.** Larger documents cost more to admit and encode into the cache and are more likely to exceed
   `max_entry_bytes` and bypass entirely. Compare the small/medium/large report variants for a workload with a
-  document size similar to yours.
+  document size similar to yours. If your application repeatedly reads large, nested results, profile cyclic garbage
+  collection while it decodes those results. If collection accounts for a meaningful share of read latency, test
+  threshold changes against your application's memory use and tail latency. See the [garbage collection benchmark](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/research/garbage-collection.md).
 - **Stream health.** Caching only helps while a database's change stream is healthy; a database with frequent
   network interruptions, or a MongoDB server or topology that can't provide change streams at all (see
   [system requirements](../getting-started/installation.md#requirements)), bypasses the cache for that traffic instead of
