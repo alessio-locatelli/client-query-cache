@@ -8,17 +8,18 @@ This capability lets a maintainer turn a reviewed set of merged changes into a v
 
 ### Requirement: The repository maintains a version-keyed changelog
 
-`CHANGELOG.md` SHALL contain an "Unreleased" section for merged changes not yet published and one dated `[X.Y.Z] - YYYY-MM-DD` section per published release. Entry eligibility and wording SHALL follow the editing policy in root `CHANGELOG.md`'s opening HTML comment.
+`CHANGELOG.md` SHALL use `## Unreleased` when it contains entries for merged changes not yet published and `<!-- ## Unreleased -->` when there are no such entries. It SHALL contain one dated `[X.Y.Z] - YYYY-MM-DD` section per published release. Entry eligibility and wording SHALL follow the editing policy in root `CHANGELOG.md`'s opening HTML comment.
 
 #### Scenario: A release is cut
 
 - **WHEN** a maintainer prepares a new release
-- **THEN** the "Unreleased" section is renamed to the new version and date, and a new empty "Unreleased" section is opened above it
+- **THEN** the populated `## Unreleased` section is renamed to the new version and date, or a dated section is added if there are no eligible entries
+- **AND** `<!-- ## Unreleased -->` appears above the new release section
 
 #### Scenario: A package behavior bug is fixed
 
 - **WHEN** a merged change fixes a bug in the package's public behavior and qualifies under the changelog editing policy
-- **THEN** its entry is added under "Unreleased"
+- **THEN** its entry is added under `## Unreleased`, uncommenting the heading if this is the first entry
 
 #### Scenario: Only documentation publication changes
 

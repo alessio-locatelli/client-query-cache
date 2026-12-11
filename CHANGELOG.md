@@ -8,10 +8,15 @@ Describe the final effect on package users once, without review history.
 Exclude internal refactoring, CI,
 development tooling, tests/coverage, documentation publishing, OpenSpec
 completion, and coding-agent achievements. Put internal rationale in commit
-bodies or OpenSpec. An empty Unreleased section is valid.
+bodies or OpenSpec.
+
+Keep the `## Unreleased` heading in an HTML comment while it has no entries.
+Remove the comment markers when adding the first eligible entry. When cutting
+a release, rename the populated heading to the version and date and insert a
+new commented-out `## Unreleased` heading above it.
 -->
 
-## Unreleased
+<!-- ## Unreleased -->
 
 ## [1.1.0] - 2026-12-10
 
