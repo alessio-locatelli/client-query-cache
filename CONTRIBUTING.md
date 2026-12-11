@@ -341,8 +341,9 @@ Before the first release, complete the [one-time PyPI publishing setup](docs/dev
 ### Per-release steps
 
 1. Bump the `version` field in `pyproject.toml`'s `[project]` table to the new `X.Y.Z`.
-2. In `CHANGELOG.md`, rename "Unreleased" to `[X.Y.Z] - YYYY-MM-DD` and open a new empty
-   "Unreleased" section above it.
+2. In `CHANGELOG.md`, rename the populated `## Unreleased` heading to
+   `## [X.Y.Z] - YYYY-MM-DD` and insert `<!-- ## Unreleased -->` above it.
+   If the placeholder is already commented out, add the dated section below it.
 3. Commit these changes.
 4. Validate that exact commit on stable CPython 3.15 before publishing support for
    that release line. Select an exact stable patch in `UV_PYTHON` and run the
