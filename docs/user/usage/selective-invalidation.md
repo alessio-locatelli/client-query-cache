@@ -103,7 +103,12 @@ writes have the following effects after their change events have been processed:
 
 Selective invalidation is not automatically faster. It adds MongoDB and application
 processing and extra event data to the existing change stream in exchange for
-fewer database reads. Each process-local manager pays this cost on its own
+fewer database reads. In the [process-local measurements](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/selective-invalidation.md#costs-and-acceptance),
+a policy enlarged each event by 35 bytes per insert and 47 bytes per update. When
+the writes could not help the cached reads, it added 36–67 µs of application CPU
+per update, about 0.4–0.7% of one CPU at 100 updates per second, and 5–26% more
+MongoDB CPU. When they could, the policies reduced MongoDB CPU by 24–92% in the
+measured workloads. Each process-local manager pays this cost on its own
 stream; a shared owner pays it once per database for all its workers. It can help with expensive counts or large feeds that are
 read frequently between unrelated writes. Mostly matching writes or infrequent
 reads offer less opportunity to recover that extra cost.

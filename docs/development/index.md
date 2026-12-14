@@ -8,6 +8,7 @@ Start with [CONTRIBUTING](../../CONTRIBUTING.md) for the development environment
 - [Stream-cost benchmark protocols](stream-cost-benchmarks.md): report accounting, retained studies and reproduction commands.
 - [Performance regression guard](performance-regression-guard.md): measurements and maintainer review policy.
 - [Memory regression tests](memory-regression-tests.md): opt-in allocation checks, calibration, and failure traces.
+- [Documentation evidence campaign, December 2026](./reports/documentation-evidence/2026-12/summary.md): staleness after acknowledged writes, silent stream stalls, server contention, and the refreshed figures the public guides cite.
 - [Process memory measurements](./reports/process-memory/summary.md): cached versus direct process memory by entry shape, retention after release, and reproduction guidance.
 - [Parallel test execution](parallel-test-execution.md): worker defaults, coverage, diagnostics, and serial troubleshooting.
 - [Concurrency stress tests](concurrency-stress-tests.md): mixed CRUD, admission and recovery races, and longer local runs.

@@ -84,6 +84,8 @@ Reproduce the isolated comparison by running `micro` sequentially on each revisi
 
 ## Find miss cost
 
+The [December 2026 documentation evidence campaign](../reports/documentation-evidence/2026-12/summary.md#shared-cache-identity-reads) measured the current miss cost with the public shared-cache harness.
+
 [Issue #258](https://github.com/alessio-locatelli/client-query-cache/issues/258) was evaluated on 2026-10-17 against main commit `355a6bd`, using the topology and seeded feed described above. The `find-cost` subcommand separates miss cost from hit-rate changes. Each repetition measures 1,024 direct reads, 1,024 forced misses, 4,096 exact hits, and 4,096 compatible hits supplied by limit-40 sources. Authors cycle over the same 32 hot keys. Phase order reverses on odd repetitions. Forced misses advance the core's write generation before each timed read, preserving warm collection metadata; invalidation, correctness assertions, and the separate 128-miss profile are outside the timing samples. Driver commands and cache counters verify every miss and hit.
 
 Two baseline/corrected-candidate pairs each ran five repetitions per phase with no concurrent validation work. Revision order was baseline first in pair 1 and candidate first in pair 2. Values below are medians of the per-repetition mean microseconds, shown as **baseline / candidate**.

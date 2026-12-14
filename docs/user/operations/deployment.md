@@ -52,11 +52,11 @@ Size `max_namespaces` for all distinct database/collection pairs the manager nee
 
 ### Memory beyond the cache budget
 
-In the project's native-core measurements, 64,001 cached 59-byte results added
-about 38 MiB of process memory with short filters and 262 MiB with long filters,
-despite holding only 3.6 MiB of BSON. The [measurement record](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/process-memory/summary.md#native-core-residency)
-identifies the historical revision, environment and workload. These figures
-illustrate the effect of entry shape; they are not current memory guarantees.
+On 2026-12-14, 64,001 cached 59-byte results added about 38 MiB of process
+memory with short filters and 262 MiB with long filters, while holding only 3.6 MiB
+of BSON: about 10 and 73 times the charged bytes. The [measurement](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/documentation-evidence/2026-12/summary.md#process-memory)
+identifies the revision, environment and workload. These figures illustrate the
+effect of entry shape; your entries' shape determines your ratio.
 
 Compare hit rate and peak memory as you adjust the limits. Close cursors you stop reading. A cursor fetching a result can hold data outside the stored cache budget.
 
