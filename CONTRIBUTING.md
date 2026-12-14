@@ -258,6 +258,7 @@ These guidelines apply to benchmarks, stress tests, reports, research notes, exp
 - **Track a file** when it provides lasting value for future maintenance, engineering decisions, understanding non-obvious design constraints, diagnosing problems, or reproducing important behavior. **Use the PR description** for concise findings, decisions, or reproduction instructions that matter to reviewing the change but do not justify a tracked file; summarize rather than copy temporary artifacts. **Add nothing** to the repository or PR description when it provides neither lasting maintenance value nor meaningful review value, and keep disposable experiments and intermediate outputs local.
 - **Measure current versions.** Run new or repeated measurements with the latest stable MongoDB server, PyMongo and Python releases. Update the repository pins in a separate pull request before measuring. If the latest release has a known critical bug or regression, use the previous one and record the exception with a link to its tracking issue.
 - **Delete superseded results.** When a new measurement replaces a tracked report or section, delete the old one and update links to it. Preserve findings, decision evidence and measurement dimensions that the new measurement does not replace, or link them at their last revision. Git history keeps the rest.
+- **Audit reports before each minor or major release.** In a separate pull request, review every report and research note under `docs/development/`, whenever it was written. A decision record, negative result or frozen protocol stays while the decision it supports holds. Repeat a measurement that a public guide or a current decision cites when its measured code path, a dependency or a default has changed since it was measured, following _Measure current versions_; a report whose evidence still holds needs no rerun. Delete a measurement that no current decision or guide depends on, following _Delete superseded results_. Link each remaining report from the [development index](docs/development/index.md) or from the document that relies on it. Reproduction commands must run on the current checkout unless they name a historical revision to check out; keep that revision's paths, and keep a frozen registration's protocol unchanged.
 - Keep raw benchmark and diagnostic outputs untracked, regardless of size: they can be regenerated. Track only a concise prose summary in Markdown, including the commands needed to reproduce the measurements.
 - Track a JSON file only when it is genuinely important for future developers, such as a fixed reproduction configuration, and keep it under 200 lines. Do not minify or reformat large payloads to evade this limit.
 
@@ -342,6 +343,8 @@ The same check is also available as the manual "Release verification" GitHub Act
 Before the first release, complete the [one-time PyPI publishing setup](docs/development/pypi-publishing-setup.md).
 
 ### Per-release steps
+
+Before a minor or major release, merge the [report audit](#benchmarks-and-artifacts).
 
 1. Bump the `version` field in `pyproject.toml`'s `[project]` table to the new `X.Y.Z`.
 2. In `CHANGELOG.md`, rename the populated `## Unreleased` heading to
