@@ -69,9 +69,9 @@ The same workloads with process-local managers show what each policy already doe
 | `count_documents` / updates | sync  |                              0.6% → 100% |                    89 |                    0.80 |                      169 / 209 |
 | `count_documents` / updates | async |                              0.7% → 100% |                    86 |                    1.29 |                      170 / 210 |
 
-With 32 hot keys and four workers, the shared owner adds about 40 MiB rather than saving memory, as in the [collection-read study](../collection-reads.md#new-methods-without-writes). Process-local policies already reach full hit rates here, at 0.06–0.34 s more total CPU than the ceiling because every worker reads and routes its own stream. A shared policy is worth most where sharing already is: large working sets that would otherwise be held by every worker.
+With 32 hot keys and four workers, the shared owner adds about 40 MiB rather than saving memory, as in the [collection-read study](../collection-reads.md#methods-without-writes). Process-local policies already reach full hit rates here, at 0.06–0.34 s more total CPU than the ceiling because every worker reads and routes its own stream. A shared policy is worth most where sharing already is: large working sets that would otherwise be held by every worker.
 
-In the `find()` control under updates, the process-local policy left hits at 0.5–1.2%, against 0.5–0.6% without it. Its total CPU was 2.79 s (sync) and 3.95 s (async), against 3.51 s and 4.07 s without it; the difference is within the windows' variation. The conservative shared cache reached 0.4–7.0% hits, matching the historical measurements.
+In the `find()` control under updates, the process-local policy left hits at 0.5–1.2%, against 0.5–0.6% without it. Its total CPU was 2.79 s (sync) and 3.95 s (async), against 3.51 s and 4.07 s without it; the difference is within the windows' variation. The conservative shared cache reached 0.4–7.0% hits, matching the [earlier collection-read measurements](https://github.com/alessio-locatelli/client-query-cache/blob/8317ae6387d7a57b6d08c4e7ff1a9c5b84a6de52/docs/development/reports/shared-worker-cache/collection-reads.md#concurrent-writes-at-a-matching-read-rate).
 
 ### Decision
 
