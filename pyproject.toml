@@ -267,6 +267,11 @@ ignore = [
 # observe stream routing through private modules.
 "development/research/invalidation_scope/*" = ["import-private-name"]
 "development/research/collection_adapter/*" = ["import-private-name"]
+# The default is enabled by ALL. We override it because these documentation-evidence drivers
+# reuse the repository's constrained type aliases and benchmark helpers.
+"development/research/staleness_window/*" = ["import-private-name"]
+"development/research/stream_stall/*" = ["import-private-name"]
+"development/research/server_contention/*" = ["import-private-name"]
 # Cold child-process imports keep dependency initialization out of the memory baseline;
 # the same workload intentionally accepts both sync and async, raw and cached objects.
 "development/research/process_memory/measure.py" = [
@@ -322,6 +327,9 @@ omit = [
   "development/research/invalidation_scope/*",
   "development/research/native_build_profile/*",
   "development/research/native_local_integration/*",
+  "development/research/staleness_window/*",
+  "development/research/stream_stall/*",
+  "development/research/server_contention/*",
   "tests/benchmark/real_server/test_cache_benefit.py",
 ]
 
