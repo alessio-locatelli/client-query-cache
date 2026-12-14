@@ -36,7 +36,7 @@ invalidation observed after: <elapsed> ms
 
 The hit count and elapsed time vary. Repeated calls reuse one calculation and produce MongoDB query-cache hits. The program then changes an order from EUR 80 to EUR 100. Changing source orders alone does **not** expire the stored report: cachier controls function-result expiry and clearing. Clearing removes the stored report, and the program waits until a call recalculates the EUR 220 total.
 
-Clearing does **not** guarantee immediate freshness. A process-local lookup may return the previous report until change-stream invalidation arrives. See [consistency limits](../usage/consistency.md) before adapting this pattern to an application that requires fresh reads.
+Clearing does **not** guarantee immediate freshness. A process-local lookup may return the previous report until change-stream invalidation arrives. See [how long a cached read can stay stale](../usage/consistency.md#how-long-a-cached-read-can-stay-stale) before adapting this pattern to an application that requires fresh reads.
 
 Use this pattern for calculations that tolerate stale reads and are safe to repeat without unwanted side effects (idempotent calculations). The adapter also caches cachier's calculation status. With independent managers, stale status can cause duplicate calculations or, in the synchronous path, unnecessary waiting. Do not rely on it for strict coordination between workers. In [cachier 4.2.0](https://github.com/python-cachier/cachier/blob/v4.2.0/src/cachier/core.py#L421-L590), synchronous calls can wait for an ongoing calculation; asyncio calls recalculate rather than use that wait path, and do not honor `wait_for_calc_timeout`. These programs check sequential calls only.
 

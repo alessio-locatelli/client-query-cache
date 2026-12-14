@@ -4,20 +4,13 @@ Use these measurements to understand the cost of process-local caching and Mongo
 
 ## Reports
 
-The [historical stream-cost summary](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/stream-cost/v1/summary.md)
-records a phased workload comparison from version 0.1.0. It is not a measurement
-of the current release. For concurrent writes across workers, use the
-[separate study](index.md#multiple-workers-with-concurrent-writes).
+The [December 2026 stream-cost matrix](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/documentation-evidence/2026-12/summary.md#stream-cost-matrix) ran every workload on the current code. Each workload samples 50–110 operations, so its percentages are not stable estimates. For sustained costs, use [what caching costs](index.md#what-caching-costs) and the [concurrent-write study](index.md#multiple-workers-with-concurrent-writes).
 
 A hit avoids a database round trip. Misses add admission work; writes add invalidation work. Compare CPU, memory, network traffic and tail latency alongside hits, using matching workloads and environments. A smaller latency number alone does not establish lower total cost.
 
 ### Change-stream resource cost
 
-The historical balanced workload showed that avoided document fetches can
-outweigh polling traffic for larger results while increasing MongoDB CPU.
-Its small, sequential read/write sample does not predict current workload costs.
-The [measurement record](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/stream-cost/v1/summary.md#balanced-resource-comparison)
-retains the values, environment and limitations.
+In the balanced workloads, with reads and writes in equal numbers, cached runs used 11–22 ms more MongoDB CPU over the whole run than direct reads (+34% to +74%). They received 55% and 95% fewer bytes with 2 KB and 20 KB documents, where avoided document fetches outweighed polling traffic, and 57% more with 200-byte documents.
 
 ### Change-stream await time
 

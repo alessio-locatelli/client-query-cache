@@ -12,18 +12,18 @@ Shared-path windows record the owner's effective capacities and telemetry settin
 
 ## Release measurements
 
-Measured on 2026-12-14 using the installed 1.1.0 portable wheel, CPython 3.15.2, PyMongo 4.20.3, an AMD Ryzen 3 210 with eight logical CPUs, Fedora 45 with Linux kernel 7.3.8 and glibc 2.44. MongoDB used the repository's pinned `mongo:9.0.8` image in a disposable replica set limited to two CPUs and 1 GiB. Tests and builds were stopped during measurement. Latency comes from a run with `--validate --disable-telemetry`; memory comes from a second run with `--validate --diagnostics`, which also confirmed every hit and miss. Results below are medians of the three window statistics; each window contains 8,000 reads across four workers. CPU and PSS sum the workers and shared owner, excluding MongoDB and the harness parent. The measured CPU columns include worker memory sampling. The [campaign report](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/documentation-evidence/2026-12/summary.md#shared-cache-identity-reads) records the environment and reproduction.
+Measured on 2026-12-14 with the installed 1.1.0 wheel; the [campaign report](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/documentation-evidence/2026-12/summary.md#shared-cache-identity-reads) records the environment and reproduction. Results are medians of three windows of 8,000 reads across four workers. Latency comes from a run with telemetry disabled, as in production. CPU and PSS come from a second run with `--diagnostics`, whose shared cold windows wait for every admission to complete before sampling the owner's CPU; they sum the workers and shared owner, excluding MongoDB and the harness parent.
 
 ### Hot reads
 
 | Model | Path        | Median µs | P95 µs | P99 µs | Measured CPU seconds | Total PSS MiB |
 | ----- | ----------- | --------: | -----: | -----: | -------------------: | ------------: |
-| Sync  | Direct      |    257.67 | 318.82 | 376.60 |                 1.29 |         168.9 |
-| Sync  | Independent |      6.29 |  10.46 |  13.57 |                 0.06 |         242.5 |
-| Sync  | Shared      |      5.99 |   8.18 |   9.99 |                 0.05 |         241.4 |
-| Async | Direct      |    360.82 | 450.21 | 705.85 |                 2.34 |         170.6 |
-| Async | Independent |      7.51 |   9.21 |  13.44 |                 0.07 |         244.0 |
-| Async | Shared      |      6.67 |   8.67 |  11.10 |                 0.06 |         242.8 |
+| Sync  | Direct      |     258.5 |  319.4 |  361.7 |                 1.29 |         169.1 |
+| Sync  | Independent |       6.5 |   10.4 |   15.3 |                 0.07 |         242.6 |
+| Sync  | Shared      |       6.1 |    8.2 |   11.1 |                 0.06 |         241.5 |
+| Async | Direct      |     357.2 |  445.0 |  614.5 |                 2.24 |         170.6 |
+| Async | Independent |       7.2 |   10.3 |   16.4 |                 0.07 |         244.2 |
+| Async | Shared      |       6.5 |   10.6 |   12.1 |                 0.06 |         243.1 |
 
 Every cached hot window recorded 8,000 hits and no MongoDB CPU. Shared and independent hits were within 1 µs of each other at the median and about 98% lower than direct reads. Sharing reduced active database streams from four to one; direct reads used none. Total PSS includes the shared owner, about 52 MiB in hot windows. At this worker count and working-set size, removing duplicate documents pays for that additional process: combined worker and owner memory is nearly equal.
 
@@ -31,14 +31,14 @@ Every cached hot window recorded 8,000 hits and no MongoDB CPU. Shared and indep
 
 | Model | Path        | Median µs | P95 µs | P99 µs | Measured CPU seconds | Total PSS MiB |
 | ----- | ----------- | --------: | -----: | -----: | -------------------: | ------------: |
-| Sync  | Direct      |    259.09 | 319.33 | 397.36 |                 1.30 |         169.0 |
-| Sync  | Independent |    308.97 | 381.17 | 503.55 |                 1.67 |         278.5 |
-| Sync  | Shared      |    328.72 | 412.12 | 545.76 |                 1.99 |         288.2 |
-| Async | Direct      |    360.63 | 444.32 | 632.45 |                 2.29 |         170.4 |
-| Async | Independent |    414.11 | 506.14 | 729.62 |                 2.71 |         279.8 |
-| Async | Shared      |    434.10 | 539.00 | 781.67 |                 3.07 |         289.6 |
+| Sync  | Direct      |     261.8 |  322.9 |  357.2 |                 1.30 |         169.2 |
+| Sync  | Independent |     309.0 |  381.3 |  437.4 |                 1.66 |         278.6 |
+| Sync  | Shared      |     324.2 |  400.5 |  466.3 |                 1.95 |         288.4 |
+| Async | Direct      |     355.4 |  441.2 |  614.2 |                 2.28 |         170.6 |
+| Async | Independent |     413.6 |  509.6 |  671.9 |                 2.73 |         280.2 |
+| Async | Shared      |     430.5 |  552.4 |  821.9 |                 3.11 |         290.2 |
 
-Cold windows recorded zero hits, so every read paid for a miss. A miss took 50–54 µs (15–19%) longer than a direct read with independent caches and 70–74 µs (20–27%) longer with sharing, and used more worker CPU. Sharing adds owner work to every miss. These results support using sharing for a reused hot set; measure miss-heavy applications before opting in.
+Cold windows recorded zero hits, so every read paid for a miss. A miss took 47–58 µs (16–18%) longer than a direct read with independent caches and 62–75 µs (21–24%) longer with sharing, and used more worker CPU. Sharing adds owner work to every miss. These results support using sharing for a reused hot set; measure miss-heavy applications before opting in.
 
 The [completed identity study](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/shared-worker-cache/v15/results.md) tests cold `_id` misses against the direct-read bounds of [issue #272](https://github.com/alessio-locatelli/client-query-cache/issues/272), and the [collection-read comparison](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/shared-worker-cache/collection-reads.md) includes cold misses for the other shared read methods. Both measured development revisions with their own workloads.
 
