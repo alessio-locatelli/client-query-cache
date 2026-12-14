@@ -2,7 +2,7 @@
 
 ## 1. Writing guideline
 
-- [ ] 1.1 Add a bullet to `CONTRIBUTING.md#writing-guidelines` that applies the ADDED requirements in `specs/public-library-documentation/spec.md` to anyone editing public documentation, `--help` text or `context7.json` (design D1). Verify with `just lint`.
+- [x] 1.1 Add a bullet to `CONTRIBUTING.md#writing-guidelines` that applies the ADDED requirements in `specs/public-library-documentation/spec.md` to anyone editing public documentation, `--help` text or `context7.json` (design D1). Verify with `just lint`.
 
 ## 2. Campaign setup
 
