@@ -42,8 +42,8 @@ The combined campaign measured hot generic `find_one` CPU reductions of about
 17–34%. Cold identity reads showed no resolved effect. F initially added about
 1.8 MiB at 64,001 small entries: every local entry could hold an unused shared
 arena descriptor. F2 moved those blocks into shared residency, restoring equal
-or lower warm memory than M. The [memory report](../process-memory/summary.md#native-core-residency)
-owns the residency figures and close/allocator limitations.
+or lower warm memory than M. The [memory report at the time](https://github.com/alessio-locatelli/client-query-cache/blob/b388443400ffd7d3c828fb274ffdcf4d37cc8300/docs/development/reports/process-memory/summary.md#native-core-residency)
+held the residency figures and close/allocator limitations.
 
 ## Boundaries retained in Python
 

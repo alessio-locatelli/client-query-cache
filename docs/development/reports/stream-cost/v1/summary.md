@@ -1,34 +1,6 @@
-# Historical stream-cost measurements
+# Stream-cost decision evidence
 
-The [December 2026 documentation evidence campaign](../../documentation-evidence/2026-12/summary.md#stream-cost-matrix) repeated this matrix on the current code.
-
-These 0.1.0 observations support the workload/resource trade-off illustrated
-in public guidance. They predate the native cache engine and are not current
-performance estimates. The matrix at `cf3c1ff` used Python 3.14.6, PyMongo 4.18.1,
-MongoDB 8.0.4, one isolated replica-set member, one CPU and 1 GiB server memory.
-The retained output did not identify client CPU/kernel details, limiting
-cross-host interpretation. No confidence intervals were acquired.
-
-## Balanced resource comparison
-
-Each cell seeded 100 documents, warmed two reads, then sampled 50 reads and
-50 writes (seeds 6/7/8 for small/medium/large). Reads preceded writes rather than
-running concurrently. Payload profiles were 200/2,000/20,000 bytes.
-Raw and cached runs used separate disposable collections. CPU includes each
-whole MongoDB run; the difference is not isolated stream CPU. Bytes cover only
-the dedicated client/container connection, excluding unrelated traffic.
-
-| Payload profile | Raw / cached MongoDB CPU, s | CPU change | Received bytes change | Sent bytes change |
-| --------------- | --------------------------: | ---------: | --------------------: | ----------------: |
-| Small           |         0.057811 / 0.071912 |     +24.4% |                +57.2% |            −11.4% |
-| Medium          |         0.064072 / 0.080596 |     +25.8% |                −55.0% |            −11.4% |
-| Large           |         0.073944 / 0.077959 |      +5.4% |                −94.5% |            −11.4% |
-
-Avoided document fetches outweighed polling traffic only for the larger
-documents in this sample. These very short single-run observations neither
-establish stable percentages nor predict interleaved-write behavior. Idle,
-read-heavy and write-dominant matrix cells used 0/0, 100/10 and 10/100 sampled
-reads/writes; they provide no additional retained decision claim.
+For current workload costs, see the [December 2026 stream-cost matrix](../../documentation-evidence/2026-12/summary.md#stream-cost-matrix).
 
 ## Consolidated stream decision
 

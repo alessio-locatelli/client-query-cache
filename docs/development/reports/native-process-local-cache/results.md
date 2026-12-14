@@ -33,7 +33,7 @@ filtered-read group PSS increases were below 0.9 MiB across owner plus four
 workers. Import took about 83–98 ms; first empty manager setup added roughly
 0.1 ms CPU and 0.2 MiB PSS with F.
 
-The [memory report](../process-memory/summary.md#native-core-residency) retains
+The [memory report at the time](https://github.com/alessio-locatelli/client-query-cache/blob/b388443400ffd7d3c828fb274ffdcf4d37cc8300/docs/development/reports/process-memory/summary.md#native-core-residency) retained
 equal-residency and allocator-close costs. Offered-load contention cells used
 one/four threads, 80,000 reads at 4,000/s and 1,000 invalidations per window;
 median CPU changes were −19.7%/−17.8%, with mixed one-thread CPU directions.
