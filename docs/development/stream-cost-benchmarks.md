@@ -12,9 +12,10 @@ The `just benchmark-stream-cost` recipe loads the bridge automatically.
 
 ## Reports
 
-The [historical measurement summary](./reports/stream-cost/v1/summary.md)
-retains the balanced resource comparison and serial-router decision. Raw
-benchmark output stays untracked. Generate matched reports for current code.
+The [December 2026 stream-cost matrix](./reports/documentation-evidence/2026-12/summary.md#stream-cost-matrix)
+holds the current workload results, and the [decision evidence](./reports/stream-cost/v1/summary.md)
+retains the serial-router decision. Raw benchmark output stays untracked. Generate
+matched reports for current code.
 
 The version-1 report format retains `measurement.logical_metrics.cache.shared_budget_bytes` as its serialized budget field. The collector fills it from the current `CacheSnapshot.budget_bytes` attribute; the report field is independent of the Python API name.
 
@@ -42,7 +43,7 @@ Choose a workload by the traffic you expect: `idle` for a connected cache with n
 
 Generated balanced reports record a `change_stream_cost_comparison` section: the same workload run once through the raw path (no change stream) and once through the cache path (watching the change stream), each measured on its own disposable collection so the two runs cannot interfere with each other. It presents each path's MongoDB container CPU time side by side, plus a `delta_seconds` field (cache minus raw) and a `delta_percent` field (that delta as a percentage of the raw path's own CPU time, or `null` when the raw path measured zero) — read those fields rather than subtracting or dividing the two numbers yourself. When the report was generated with `--direct-path-proxy`, the section also presents each path's dedicated-connection bytes sent and received side by side, plus a matching `delta` and `delta_percent` (cache minus raw, per direction, and that delta as a percentage of the raw path's own bytes); without that flag, `direct_path_bytes` and its `delta`/`delta_percent` are `null` and `available` is `false`, rather than the section being omitted. The workload's `sample_reads` and `sample_writes` counts (in `workload.parameters`) tell you how many operations that delta covers, so you can also divide it into a per-operation figure yourself.
 
-The [historical balanced comparison](./reports/stream-cost/v1/summary.md#balanced-resource-comparison)
+The [current balanced comparison](./reports/documentation-evidence/2026-12/summary.md#stream-cost-matrix)
 illustrates how avoided document fetches can offset stream bytes while MongoDB
 CPU still increases. Its short phased workload does not predict concurrent
 read/write cost. Compare matching parameters and environments, and measure the

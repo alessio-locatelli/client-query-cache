@@ -1,52 +1,13 @@
 # Process memory beyond the BSON budget
 
-The [December 2026 documentation evidence campaign](../documentation-evidence/2026-12/summary.md#process-memory) repeated the native-core residency cells for short and long filters on the current code.
-
 These measurements support capacity planning and diagnosis of retained memory.
 They are dated observations, not memory bounds for the current release.
 Configuration and ownership rules belong in the [API reference](../../../user/reference/api.md#optional-retention-limits)
 and [architecture guide](../../architecture.md).
 
-## Native-core residency
+## Residency by entry shape
 
-The ordinary-wheel adoption campaign compared the Python core at
-`1f70de76b6bc9fdcc4ab7cf0d4a8a4d784d9588e` with the native core at
-`cd9967d0592edc06568748c081926a3136b1c6fd`, using harness
-`34cb5fa4187a9c7ad22ea6aab1a99d02ec16278c`. Five paired blocks alternated
-M/F and F/M. Both APIs used CPython 3.14.7, PyMongo 4.18.2, psutil 7.2.2,
-an Intel Core i3-13100, Linux/Fedora Toolbx and glibc 2.43. MongoDB was the
-pinned `mongo:9.0.4` single-member replica set. Fresh measured processes ran
-separately from MongoDB; server memory is excluded.
-
-The native column below is baseline-adjusted cached-minus-direct warm PSS,
-with limits disabled. Short/long-filter cells held 64,001 entries and 3,776,008
-BSON bytes in both implementations. Documents held 14,001 entries. Values are
-medians of five blocks; sync/async results agree within 0.1 MiB.
-
-| Shape                                              | Native warm growth, MiB | Native PSS bytes/entry | Python-core growth, MiB |
-| -------------------------------------------------- | ----------------------: | ---------------------: | ----------------------: |
-| 4.4 KB documents by `_id`                          |                    66.6 |                  4,990 |                    66.2 |
-| 59-byte results, one-field filter                  |                    37.7 |                    617 |                    44.8 |
-| 59-byte results, per-request 48-value `$in` filter |                   261.8 |                  4,289 |                   268.9 |
-
-The long-filter cell retained about 73 times its charged BSON in process memory.
-Moving metadata into Rust did not remove the Python filter objects retained by
-canonical keys. At equal residency, the later native-internals campaign
-(`c931b679` to final `ed92c9c2`) measured 38.18 MiB for short filters and
-262.39 MiB for long filters, versus 67.08 MiB for the document cell. That campaign
-also found that embedding a shared-arena descriptor in every local entry added
-about 29 bytes per entry; keeping arena blocks in shared-owner residency removed
-that cost. See [native migration evidence](../native-internals/results.md).
-
-Normal close and explicit diagnostic trimming differ. Native document processes
-ended near 104–105 MiB absolute PSS, while Python-core processes ranged about
-43–109 MiB; both returned to about 41–43 MiB after glibc `malloc_trim(0)`.
-Synchronous long-filter close differences had mixed signs (−0.81 to +5.86 MiB,
-median +2.71 MiB). Five fill/close cycles plateaued: native fifth-close medians
-were 46.98/46.81 MiB sync/async, versus 48.04/48.19 MiB for the Python core.
-These observations support allocator retention as a diagnostic alternative to
-a leak, but do not prove that every later memory-growth symptom is harmless.
-The library does not trim the allocator.
+The [December 2026 measurement](../documentation-evidence/2026-12/summary.md#process-memory) gives the current memory growth for short and long filters. The earlier [native-core residency study](https://github.com/alessio-locatelli/client-query-cache/blob/ff9348340c4af1c6a0590e4ad9ca4c0124a8f7be/docs/development/reports/process-memory/summary.md#native-core-residency) remains available at its revision for the findings this measurement did not repeat: 4.4 KB documents, the Python-core comparison at equal residency, the per-entry cost of shared-arena descriptors, allocator trimming after close, and five fill/close cycles that plateaued.
 
 ## Cursor capture and allocator retention
 
