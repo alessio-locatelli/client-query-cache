@@ -33,8 +33,8 @@ Measure the chosen manager against direct reads under your own query mix and wri
 
 ## Illustrative read latency
 
-![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 103 microseconds; direct Atlas M0 read, 65.5 milliseconds; cached read in either deployment, 8.01 microseconds.](../assets/benchmark-latency-light.svg#gh-light-mode-only)
-![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 103 microseconds; direct Atlas M0 read, 65.5 milliseconds; cached read in either deployment, 8.01 microseconds.](../assets/benchmark-latency-dark.svg#gh-dark-mode-only)
+![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 115 microseconds; direct Atlas M0 read, 63.5 milliseconds; cached read in either deployment, 7.47 microseconds.](../assets/benchmark-latency-light.svg#gh-light-mode-only)
+![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 115 microseconds; direct Atlas M0 read, 63.5 milliseconds; cached read in either deployment, 7.47 microseconds.](../assets/benchmark-latency-dark.svg#gh-dark-mode-only)
 
 Direct reads in two deployments show the range: the local-server row is the median from a `read_heavy`, small-document run of the [stream cost benchmark](stream-cost.md#reproduce); the remote row is the median of one batch from the [real-server benchmark](https://github.com/alessio-locatelli/client-query-cache/blob/main/CONTRIBUTING.md#real-server-benchmark) against the hosted deployment named in the chart — plotted on a logarithmic axis given the size of the gap. A cache hit never touches the network, so one cached-read row covers both deployments. It shows the median of repeated hits on a CPU already running at full speed; after the CPU idles, for example while other requests wait on the network, power saving can make the same hit several times slower. No number is a universal performance guarantee for your own workload or deployment — see [Stream cost benchmarks](stream-cost.md) for the full local workload matrix and how to reproduce it.
 
