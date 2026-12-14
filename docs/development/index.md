@@ -9,6 +9,12 @@ Start with [CONTRIBUTING](../../CONTRIBUTING.md) for the development environment
 - [Performance regression guard](performance-regression-guard.md): measurements and maintainer review policy.
 - [Memory regression tests](memory-regression-tests.md): opt-in allocation checks, calibration, and failure traces.
 - [Documentation evidence campaign, December 2026](./reports/documentation-evidence/2026-12/summary.md): staleness after acknowledged writes, silent stream stalls, server contention, and the refreshed figures the public guides cite.
+- [Native migration constraints](./reports/native-internals/results.md): measured boundaries of the November 2026 move to Rust and the parts kept in Python.
+- [Shared find preparation](./reports/shared-worker-cache/current-costs/results.md): the retained query encoder and the rejected family-selection designs.
+- [Shared selective invalidation](./reports/shared-worker-cache/selective-invalidation/results.md): the registered ceiling, production acceptance and the policies that shipped for shared caches.
+- [Read-through collection adapter evaluation](./research/read-through-collection-adapter-evaluation.md): why cached reads stay on explicit views instead of a transparent collection wrapper.
+- [Hyperopt integration feasibility](./research/hyperopt-integration-feasibility.md): why the MongoTrials backend cannot serve as an example with supported PyMongo releases.
+- [Worker fault recovery constraint](./reports/worker-fault-recovery/research-outcome.md): why quantitative recovery-time measurements remain pending.
 - [Process memory measurements](./reports/process-memory/summary.md): cached versus direct process memory by entry shape, retention after release, and reproduction guidance.
 - [Parallel test execution](parallel-test-execution.md): worker defaults, coverage, diagnostics, and serial troubleshooting.
 - [Concurrency stress tests](concurrency-stress-tests.md): mixed CRUD, admission and recovery races, and longer local runs.

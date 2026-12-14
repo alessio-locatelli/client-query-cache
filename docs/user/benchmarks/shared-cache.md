@@ -40,8 +40,6 @@ Every cached hot window recorded 8,000 hits and no MongoDB CPU. Shared and indep
 
 Cold windows recorded zero hits, so every read paid for a miss. A miss took 47–58 µs (16–18%) longer than a direct read with independent caches and 62–75 µs (21–24%) longer with sharing, and used more worker CPU. Sharing adds owner work to every miss. These results support using sharing for a reused hot set; measure miss-heavy applications before opting in.
 
-The [completed identity study](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/shared-worker-cache/v15/results.md) tests cold `_id` misses against the direct-read bounds of [issue #272](https://github.com/alessio-locatelli/client-query-cache/issues/272), and the [collection-read comparison](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/shared-worker-cache/collection-reads.md) includes cold misses for the other shared read methods. Both measured development revisions with their own workloads.
-
 Native implementation and profile attribution are in the [maintainer reference](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/shared-cache.md#profile-attribution-for-the-public-release-workload).
 
 ## Reproduce

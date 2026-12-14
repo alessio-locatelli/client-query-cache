@@ -100,15 +100,15 @@ The weakest probe, one direct worker, selected 3,663 reads/s. Its validation fai
 
 ## Reproduction
 
-From the repository root, after the [contributor setup](../../../../../CONTRIBUTING.md):
+From the repository root, after the [contributor setup](../../../../../CONTRIBUTING.md), compare the paths under the frozen `config.json`:
 
 ```console
-source scripts/testcontainers-bridge.sh
-uv run -- python -m benchmarks.stream_cost.shared_cache.run --smoke --config reports/concurrent-worker-workload/v1/config.json --output benchmark-reports/concurrent-worker-workload/smoke.json
-uv run -- python -m benchmarks.stream_cost.shared_cache.run --calibrate-baselines --config reports/concurrent-worker-workload/v1/config.json --output benchmark-reports/concurrent-worker-workload/calibration.json
-uv run -- python -m benchmarks.stream_cost.shared_cache.run --freeze benchmark-reports/concurrent-worker-workload/calibration.json --config reports/concurrent-worker-workload/v1/config.json
-uv run -- python -m benchmarks.stream_cost.shared_cache.run --phase steady --config reports/concurrent-worker-workload/v1/config.json --output benchmark-reports/concurrent-worker-workload/steady.json
-uv run -- python -m benchmarks.stream_cost.shared_cache.analysis benchmark-reports/concurrent-worker-workload/steady.json --config reports/concurrent-worker-workload/v1/config.json --phase steady --blocks 12
+source development/scripts/testcontainers-bridge.sh
+uv run -- python -m development.benchmarks.stream_cost.shared_cache.run --smoke --config docs/development/reports/concurrent-worker-workload/v1/config.json --output .cache/benchmark-reports/concurrent-worker-workload/smoke.json
+uv run -- python -m development.benchmarks.stream_cost.shared_cache.run --phase steady --config docs/development/reports/concurrent-worker-workload/v1/config.json --output .cache/benchmark-reports/concurrent-worker-workload/steady.json
+uv run -- python -m development.benchmarks.stream_cost.shared_cache.analysis .cache/benchmark-reports/concurrent-worker-workload/steady.json --config docs/development/reports/concurrent-worker-workload/v1/config.json --phase steady --blocks 12
 ```
 
-Use a new output path for every run; raw reports stay untracked. A run interrupted by the host can continue with `--resume <earlier report>` in the same recorded environment, including revision, registration, host and MongoDB image, and with the same `--only` limit. The analysis pools only reports from one recorded environment and rejects reports measured with uncommitted changes under `benchmarks/`, `src/` or `reports/`. A report produced with `--only` is labelled exploratory, and the analysis rejects it.
+`--freeze` rewrites the rates in the configuration it is given, so recalibrating creates a new protocol. Copy `config.json` into a new registration version, set its `status` to `pending-calibration`, commit it, and run `--calibrate-baselines` and then `--freeze <calibration report>` against the copy; commit the frozen copy before its first comparison window.
+
+Use a new output path for every run; raw reports stay untracked. A run interrupted by the host can continue with `--resume <earlier report>` in the same recorded environment, including revision, registration, host and MongoDB image, and with the same `--only` limit. The analysis pools only reports from one recorded environment and rejects reports measured with uncommitted changes under `development/benchmarks/`, `src/` or `docs/development/reports/`. A report produced with `--only` is labelled exploratory, and the analysis rejects it.
