@@ -17,7 +17,7 @@ with CacheManager(client) as manager:
 
 The second lookup can reuse the first result. Keep `products` for writes, administration and reads you want MongoDB to execute. The cached view supports [six read methods](usage/cached-reads.md#read-methods) and sends calls with unsupported query options through PyMongo. In a service, create the manager at startup, reuse it across requests, and close it before the client at shutdown.
 
-**When data changes**, MongoDB sends a notification on a change stream. If another client edits the book, a cached read can still return the old description until the manager processes that notification and removes the stored result. There is no fixed expiry time or guaranteed maximum delay. For a read that must see your write, use the [direct PyMongo session example](usage/consistency.md#read-after-write).
+**When data changes**, MongoDB sends a notification on a change stream. If another client edits the book, a cached read can still return the old description until the manager processes that notification and removes the stored result. In [measurements](usage/consistency.md#how-long-a-cached-read-can-stay-stale), that usually took milliseconds, but there is no fixed expiry time or guaranteed maximum delay. For a read that must see your write, use the [direct PyMongo session example](usage/consistency.md#read-after-write).
 
 ## Install and start
 
