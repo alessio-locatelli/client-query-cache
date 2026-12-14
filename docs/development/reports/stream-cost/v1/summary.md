@@ -1,5 +1,7 @@
 # Historical stream-cost measurements
 
+The [December 2026 documentation evidence campaign](../../documentation-evidence/2026-12/summary.md#stream-cost-matrix) repeated this matrix on the current code.
+
 These 0.1.0 observations support the workload/resource trade-off illustrated
 in public guidance. They predate the native cache engine and are not current
 performance estimates. The matrix at `cf3c1ff` used Python 3.14.6, PyMongo 4.18.1,

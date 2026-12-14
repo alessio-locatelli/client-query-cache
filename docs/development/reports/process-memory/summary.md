@@ -1,5 +1,7 @@
 # Process memory beyond the BSON budget
 
+The [December 2026 documentation evidence campaign](../documentation-evidence/2026-12/summary.md#process-memory) repeated the native-core residency cells for short and long filters on the current code.
+
 These measurements support capacity planning and diagnosis of retained memory.
 They are dated observations, not memory bounds for the current release.
 Configuration and ownership rules belong in the [API reference](../../../user/reference/api.md#optional-retention-limits)

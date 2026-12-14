@@ -46,11 +46,11 @@ Use the PyMongo collection for writes. `find()` returns an async cursor immediat
 
 The `async with` block closes the manager before the client. Outside a context manager, call `await cache_manager.close()` before `await client.close()`. The manager owns its background streams and cached data, and you own the client. Keep both alive across application requests; see [deployment](../operations/deployment.md).
 
-Even an awaited read can return the old value until the manager processes the write’s change notification. Use a direct PyMongo read with suitable session and concerns for freshness requirements; see [consistency](../usage/consistency.md). Eligible cache misses read from the primary with `majority` read concern even though this program leaves read concern unspecified, so they can differ from a direct read that uses the deployment's default, normally `local`; see [bypass conditions](../reference/api.md#bypass-conditions).
+Even an awaited read can return the old value until the manager processes the write’s change notification, usually within milliseconds but with [no guaranteed maximum](../usage/consistency.md#how-long-a-cached-read-can-stay-stale). Use a direct PyMongo read with suitable session and concerns for freshness requirements; see [consistency](../usage/consistency.md). Eligible cache misses read from the primary with `majority` read concern even though this program leaves read concern unspecified, so they can differ from a direct read that uses the deployment's default, normally `local`; see [bypass conditions](../reference/api.md#bypass-conditions).
 
 ## Optional uvloop
 
-Consider [uvloop](https://github.com/MagicStack/uvloop) for process-local workloads dominated by cache misses on `_id` lookups. Matched measurements with 4 KiB documents found lower miss latency with four worker processes, each awaiting one read at a time. This evidence does not establish a speedup for cache hits, shared caching or concurrent requests on one loop. Measure your application's workload before choosing a loop.
+Consider [uvloop](https://github.com/MagicStack/uvloop) for process-local workloads dominated by cache misses on `_id` lookups. With 4 KiB documents and four worker processes, each awaiting one read at a time, a miss took 391 µs at the median with uvloop against 414 µs with asyncio, about 5% less. This single run does not establish a speedup for cache hits, shared caching or concurrent requests on one loop; the [campaign report](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/documentation-evidence/2026-12/summary.md#uvloop) records it. Measure your application's workload before choosing a loop.
 
 If your application installs uvloop, replace the example's final line with:
 
