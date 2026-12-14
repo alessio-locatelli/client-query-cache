@@ -55,7 +55,7 @@ curl -X PATCH http://127.0.0.1:8000/products/book \
   -d '{"description":"An updated description"}'
 ```
 
-PATCH uses PyMongo's `find_one_and_update(..., return_document=AFTER)` with majority write concern. Its response comes from the write, while subsequent GETs can lag until invalidation arrives. Stop with Ctrl+C for graceful cleanup.
+PATCH uses PyMongo's `find_one_and_update(..., return_document=AFTER)` with majority write concern. Its response comes from the write, while subsequent GETs can lag until invalidation arrives, [usually for milliseconds](../usage/consistency.md#how-long-a-cached-read-can-stay-stale). Stop with Ctrl+C for graceful cleanup.
 
 ## Application lifecycle
 

@@ -73,13 +73,13 @@ Suppose four workers each use one manager, actively cache two databases, and hav
 
 Application baseline memory, retained responses and concurrent miss captures come on top of those budgets. Use measured per-worker peaks to set container limits; result size alone cannot predict that memory.
 
-For an economic comparison, measure the application's change in CPU, memory, and database usage at the same request rate, then apply your provider's prices. Read/write ratio and document size alone cannot predict the hit rate or savings.
+For an economic comparison, measure the application's change in CPU, memory, and database usage at the same request rate, then apply your provider's prices. [What caching costs](../benchmarks/index.md#what-caching-costs) explains which resources a plan may charge for. Read/write ratio and document size alone cannot predict the hit rate or savings.
 
 ## Multi-worker servers
 
 Gunicorn, Uvicorn and Granian can run independent `CacheManager` instances in worker lifespans. The [FastAPI catalogue launcher](../examples/fastapi.md#running-several-workers) demonstrates this under Uvicorn. Every worker warms and retains its own data, so account for the worker count when setting budgets.
 
-With frequent writes, independent caches can reduce read latency while increasing MongoDB CPU: every worker consumes each event and may refetch the same invalidated document. The [concurrent-write measurements](../benchmarks/index.md#multiple-workers-with-concurrent-writes) demonstrate that tradeoff. Measure application and database CPU at the same request rate.
+With frequent writes, independent caches can reduce read latency while increasing MongoDB CPU: every worker consumes each event and may refetch the same invalidated document. In the [concurrent-write measurements](../benchmarks/index.md#multiple-workers-with-concurrent-writes), caching cut MongoDB CPU by 35% with one worker and raised it by 21% with four. Measure application and database CPU at the same request rate.
 
 <a id="shared-identity-reads"></a>
 
