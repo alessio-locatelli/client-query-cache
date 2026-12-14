@@ -14,8 +14,8 @@ Keep your existing PyMongo client and queries. Use a [cached collection view](ht
 - **[Synchronous](https://alessio-locatelli.github.io/client-query-cache/getting-started/synchronous/) and [asyncio](https://alessio-locatelli.github.io/client-query-cache/getting-started/asyncio/) APIs** work with PyMongo’s `MongoClient` and `AsyncMongoClient`, respectively.
 - **[Rust-backed shared caching](https://alessio-locatelli.github.io/client-query-cache/operations/shared-cache/)** lets workers on one host reuse the same cached documents in native shared memory and share one change stream per active database.
 
-![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 103 microseconds; direct Atlas M0 read, 65.5 milliseconds; cached read in either deployment, 8.01 microseconds.](docs/user/assets/benchmark-latency-light.svg#gh-light-mode-only)
-![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 103 microseconds; direct Atlas M0 read, 65.5 milliseconds; cached read in either deployment, 8.01 microseconds.](docs/user/assets/benchmark-latency-dark.svg#gh-dark-mode-only)
+![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 133 microseconds; direct Atlas M0 read, 61.8 milliseconds; cached read in either deployment, 7.31 microseconds.](docs/user/assets/benchmark-latency-light.svg#gh-light-mode-only)
+![Illustrative read latency on a logarithmic scale: direct local MongoDB read, 133 microseconds; direct Atlas M0 read, 61.8 milliseconds; cached read in either deployment, 7.31 microseconds.](docs/user/assets/benchmark-latency-dark.svg#gh-dark-mode-only)
 
 The chart illustrates a process-local cache hit. Savings depend on your workload and the round trip to your database. [See the benchmark setup and measurements](https://alessio-locatelli.github.io/client-query-cache/benchmarks/#illustrative-read-latency).
 
