@@ -8,6 +8,7 @@ site_dir = ".cache/site"
 nav = [
   { "Home" = "index.md" },
   { "Use cases" = "use-cases.md" },
+  { "FAQ" = "faq.md" },
   { "Getting started" = [
     { "Should you use this?" = "getting-started/should-you-use-this.md" },
     { "Choose a manager" = "getting-started/choose-a-manager.md" },
@@ -97,6 +98,7 @@ full_output = "llms-full.txt"
 [project.plugins.llmstxt.sections]
 "Home / overview" = ["index.md"]
 "Use cases" = ["use-cases.md"]
+"FAQ" = ["faq.md"]
 "Getting started" = ["getting-started/*.md"]
 "Usage" = ["usage/*.md"]
 "Examples" = ["examples/*.md"]
