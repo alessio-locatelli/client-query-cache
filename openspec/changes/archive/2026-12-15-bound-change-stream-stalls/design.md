@@ -75,9 +75,22 @@ Alternative: record one poll per `try_next()` call. Cons: it changes a public co
 
 `pymongo.timeout()` returns a reusable context that computes its deadline on entry. Each supervisor creates one and enters it for every poll. The context variables it sets belong to the supervisor's own thread or task, so other operations on the client keep their own timeouts. Measured with `timeit`, entering and exiting a reused context took 0.51 µs, against 0.69 µs when a new one is created for each poll. Only the stream processes this per poll; hits never touch it.
 
+Each worker thread or task starts with an empty `contextvars.Context()` instead of a copy of the activating caller's context. An asyncio task copies its creator's context, so a `pymongo.timeout()` around the read that started the stream would otherwise cap every later poll at that caller's deadline and keep the database unavailable once it passed; a free-threaded build's threads copy it too. Resetting only PyMongo's timeout variables would depend on its private `_csot` module, and the stream has no use for a request's other context variables, such as tracing or logging state.
+
 ### D7. The shared owner keeps progress expiry as a backstop
 
 The owner's supervisors get the deadline through the shared code path, as the maintainer chose. Progress expiry still covers failure modes that a deadline inside the supervisor cannot address, such as a suspended or deadlocked owner. With the 100 ms owner await, a stalled owner stream makes the database unavailable after about 2.1 s, so workers see `stream_unavailable` instead of `progress_expired`. The test owner's 0.6 s expiry still fires first, so the existing progress-expiry tests keep testing expiry.
+
+### D9. The owner clears a database when its expired progress revives
+
+Progress expiry only stops hits. Before this change, the first successful `aggregate` or `getMore` after an expiry made the database's retained entries servable again, although the events delivered by that response, or by later ones after a resume, had not been applied yet. A suspended owner can resume without any poll raising an error, so the stalled-poll handling from D3 never runs. `UpstreamProgress` now publishes each successful response before recording it, and `SharedCacheOwner._publish_progress` clears the database, using the helper that the supervisors' clearing also uses, when the previous successful response is older than the progress expiry. The clearing runs under the progress lock and before the native progress update, so neither mapped lookups nor owner requests can serve an entry until it is gone. Clearing bumps the namespace epochs, so captures taken before the expiry cannot be admitted, as in D3.
+
+Alternatives:
+
+- **Clear from the supervisor when it notices a gap between polls.** Cons: the supervisor runs after the response that revived progress, which leaves a window in which retained entries are servable.
+- **Clear inside the shared index when `set_progress` revives an expired lease.** Cons: the index only receives what `SharedOwnerCore` publishes; the namespaces, epochs and lag samples that clearing updates belong to the core, so the index would need to call back into it.
+
+Conclusion: clear in `_publish_progress` before reviving progress. No follow-up needed.
 
 ### D8. Reproduce a stall of the stream's connections in the existing experiment
 
@@ -95,6 +108,7 @@ Conclusion: extend the proxy. No follow-up needed.
 ## Risks / Trade-offs
 
 - [A slow but healthy poll, such as one delayed by a long event-loop block or an overloaded server, exceeds the deadline] → the database is cleared and refilled from MongoDB. With two seconds of grace beyond the configured await, this only happens when invalidations are already seconds behind.
+- [Any gap of more than three seconds between the owner's successful polls, such as a replica-set election, now clears that database's shared cache, even when the stream resumes from its token] → the owner cannot tell whether the resumed responses have been applied before progress revives, so retained entries are discarded as in D3.
 - [Every stall clears the database's cache, which adds MongoDB reads after an incident] → the maintainer accepted this cost for the guarantee in D3. The warning log identifies the database.
 - [Reusing the context returned by `pymongo.timeout()` relies on it being re-entrant in sequence] → the PyMongo compatibility job runs the collection and shared-cache tests, whose managers poll through the reused context, against the minimum and every other supported PyMongo release.
 - [The `try_next()` loop must stay equivalent to `ChangeStream.next()`] → stream unit tests cover events, empty polls, closed streams and failures in both execution models.
