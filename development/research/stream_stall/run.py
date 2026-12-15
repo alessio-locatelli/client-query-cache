@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pymongo
 from pymongo import MongoClient, monitoring
@@ -26,13 +26,19 @@ from client_query_cache import (
 )
 from client_query_cache._types import (
     BsonDict,
+    NonEmptyStr,
     NonNegativeFloat,
     NonNegativeInt,
     PositiveFloat,
 )
 from development.benchmarks.stream_cost.compression_run import _revision
 from development.benchmarks.stream_cost.multiprocess_run import reclaim_workers
-from development.benchmarks.stream_cost.shared_cache.owner import proxy_for
+from development.benchmarks.stream_cost.shared_cache.owner import (
+    ChangeStreamFaultProxy,
+    FaultableProxy,
+    proxy_config_for,
+    proxy_for,
+)
 from development.benchmarks.stream_cost.topology import (
     IsolatedReplicaSet,
     ResourceLimits,
@@ -55,14 +61,24 @@ if TYPE_CHECKING:
         SharedCachedCollection,
     )
 
+
+@dataclass(frozen=True, slots=True)
+class Variant:
+    manager: Literal["local", "shared"]
+    fault: Literal["client", "stream"]
+    options: NonEmptyStr | None = None
+
+
 DOCUMENT_ID = "probe"
 COLLECTION = "probe"
 LIMITS = ResourceLimits(cpus=1.0, memory="1g")
-VARIANTS: dict[str, str | None] = {
-    "local-default": "",
-    "local-timeoutms": "&timeoutMS=2000",
-    "local-sockettimeout": "&socketTimeoutMS=5000",
-    "shared-default": None,
+VARIANTS: dict[str, Variant] = {
+    "local-default": Variant("local", "client"),
+    "local-timeoutms": Variant("local", "client", "&timeoutMS=2000"),
+    "local-sockettimeout": Variant("local", "client", "&socketTimeoutMS=5000"),
+    "local-stream-only": Variant("local", "stream"),
+    "shared-default": Variant("shared", "client"),
+    "shared-stream-only": Variant("shared", "stream"),
 }
 OBSERVED_COMMANDS = frozenset({"find", "aggregate", "getMore", "killCursors"})
 WRITE_INTERVAL_SECONDS = 0.1
@@ -70,6 +86,7 @@ POLL_INTERVAL_SECONDS = 0.01
 WARM_REVISION = 20
 WARM_TIMEOUT_SECONDS = 60.0
 DEADLINE_SECONDS = 120.0
+STREAM_FAULT_SECONDS = 15.0
 RESOLVED_GRACE_SECONDS = 10.0
 RECEIVE_INTERVAL_SECONDS = 0.05
 WRITE_TIMEOUT_MS = 10_000
@@ -89,6 +106,7 @@ class Invocation:
 class Observation:
     pause: NonNegativeFloat | None = None
     pause_wall_clock: NonNegativeFloat | None = None
+    lifted: NonNegativeFloat | None = None
     stopped: NonNegativeFloat | None = None
     end_reason: str | None = None
     invocations: list[Invocation] = field(default_factory=list)
@@ -278,12 +296,31 @@ def receive_next(receiver: Connection, observation: Observation) -> None:
     receive(observation, message)
 
 
-def stale(observation: Observation, invocation: Invocation) -> bool:
-    if invocation.outcome != "hit" or invocation.revision is None:
+def outdated(observation: Observation, invocation: Invocation) -> bool:
+    if invocation.revision is None:
         return False
     return any(
         revision > invocation.revision and acknowledged < invocation.start
         for revision, acknowledged in observation.acknowledgements
+    )
+
+
+def stale(observation: Observation, invocation: Invocation) -> bool:
+    return invocation.outcome == "hit" and outdated(observation, invocation)
+
+
+def first_hit_after_lift(observation: Observation) -> Invocation | None:
+    lifted = observation.lifted
+    assert lifted is not None
+    return next(
+        (
+            invocation
+            for invocation in observation.invocations
+            if invocation.start > lifted
+            and invocation.end is not None
+            and invocation.outcome == "hit"
+        ),
+        None,
     )
 
 
@@ -305,12 +342,28 @@ def analyze(observation: Observation) -> dict[str, object]:
     pause = observation.pause
     assert pause is not None
     assert observation.stopped is not None
+    lifted = observation.lifted
     after = [item for item in observation.invocations if item.start > pause]
-    stale_hits = [item for item in after if stale(observation, item)]
+    during = [item for item in after if lifted is None or item.start < lifted]
+    recovered = (
+        [] if lifted is None else [item for item in after if item.start > lifted]
+    )
+    stale_hits = [item for item in during if stale(observation, item)]
     last_stale = stale_hits[-1] if stale_hits else None
     fallbacks = [
-        item for item in after if item.end is not None and item.outcome != "hit"
+        item for item in during if item.end is not None and item.outcome != "hit"
     ]
+    first_recovered_hit = next(
+        (item for item in recovered if item.outcome == "hit"), None
+    )
+    lift_revision = max(
+        (
+            revision
+            for revision, acknowledged in observation.acknowledgements
+            if lifted is not None and acknowledged < lifted
+        ),
+        default=0,
+    )
     first_fallback = fallbacks[0] if fallbacks else None
     unfinished = next((item for item in after if item.end is None), None)
     censoring = []
@@ -370,6 +423,21 @@ def analyze(observation: Observation) -> dict[str, object]:
             and (last_stale is None or item.start > last_stale.start)
             for item in fallbacks
         ),
+        "outdated_fallback_reads": sum(
+            outdated(observation, item) for item in fallbacks
+        ),
+        "lifted_after_pause_seconds": None if lifted is None else lifted - pause,
+        "pre_lift_hits_after_lift": sum(
+            item.outcome == "hit"
+            and item.revision is not None
+            and item.revision < lift_revision
+            for item in recovered
+        ),
+        "first_hit_after_lift_seconds": (
+            first_recovered_hit.start - lifted
+            if first_recovered_hit is not None and lifted is not None
+            else None
+        ),
         "censoring": censoring,
         "health_after_pause": [
             (moment - pause, status)
@@ -389,7 +457,10 @@ def watch(
     observation: Observation,
     deadline_seconds: PositiveFloat,
     grace_seconds: PositiveFloat,
-    proxy_pause: Callable[[], None],
+    *,
+    pause: Callable[[], None],
+    lift: Callable[[], None] | None,
+    fault_seconds: PositiveFloat,
 ) -> None:
     warm_deadline = time.monotonic() + WARM_TIMEOUT_SECONDS
     while observation.pause is None:
@@ -405,7 +476,7 @@ def watch(
             and latest.revision is not None
             and latest.revision >= WARM_REVISION
         ):
-            proxy_pause()
+            pause()
             observation.pause = time.monotonic()
             observation.pause_wall_clock = time.time()
     while True:
@@ -413,11 +484,23 @@ def watch(
         if now > observation.pause + deadline_seconds:
             observation.end_reason = "deadline"
             break
-        fallback = fallback_after_pause(observation)
-        if fallback is not None:
-            assert fallback.end is not None
-            if now > fallback.end + grace_seconds:
-                observation.end_reason = "resolved"
+        if (
+            lift is not None
+            and observation.lifted is None
+            and now > observation.pause + fault_seconds
+        ):
+            lift()
+            observation.lifted = time.monotonic()
+        if lift is None:
+            settled = fallback_after_pause(observation)
+        elif observation.lifted is None:
+            settled = None
+        else:
+            settled = first_hit_after_lift(observation)
+        if settled is not None:
+            assert settled.end is not None
+            if now > settled.end + grace_seconds:
+                observation.end_reason = "resolved" if lift is None else "recovered"
                 break
         if receiver.poll(RECEIVE_INTERVAL_SECONDS):
             receive_next(receiver, observation)
@@ -434,12 +517,13 @@ def repetition(
     *,
     deadline_seconds: PositiveFloat = DEADLINE_SECONDS,
     grace_seconds: PositiveFloat = RESOLVED_GRACE_SECONDS,
+    fault_seconds: PositiveFloat = STREAM_FAULT_SECONDS,
 ) -> dict[str, object]:
     context = multiprocessing.get_context("spawn")
     database = f"stream_stall_{variant.replace('-', '_')}_{index}"
     observation = Observation()
     stop = threading.Event()
-    options = VARIANTS[variant]
+    selected = VARIANTS[variant]
     with ExitStack() as stack:
         setup = stack.enter_context(MongoClient[BsonDict](uri))
         collection = setup[database].get_collection(
@@ -447,11 +531,21 @@ def repetition(
         )
         collection.insert_one({"_id": DOCUMENT_ID, "revision": 0})
         stack.callback(setup.drop_database, database)
-        proxy = stack.enter_context(proxy_for(uri))
+        lift: Callable[[], None] | None = None
+        if selected.fault == "stream":
+            stream_proxy = stack.enter_context(
+                ChangeStreamFaultProxy(proxy_config_for(uri))
+            )
+            proxy: FaultableProxy = stream_proxy
+            pause = stream_proxy.pause_change_streams
+            lift = stream_proxy.resume
+        else:
+            proxy = stack.enter_context(proxy_for(uri))
+            pause = proxy.pause
         proxied = f"mongodb://127.0.0.1:{proxy.local_port}/?directConnection=true"
         connection = None
-        reader_uri = proxied + (options or "")
-        if options is None:
+        reader_uri = proxied if selected.options is None else proxied + selected.options
+        if selected.manager == "shared":
             server = stack.enter_context(SharedCacheServer(proxied, (database,)))
             connection = server.connection
             reader_uri = uri
@@ -470,7 +564,15 @@ def repetition(
         writer.start()
         stack.callback(join_writer, writer)
         stack.callback(stop.set)
-        watch(receiver, observation, deadline_seconds, grace_seconds, proxy.pause)
+        watch(
+            receiver,
+            observation,
+            deadline_seconds,
+            grace_seconds,
+            pause=pause,
+            lift=lift,
+            fault_seconds=fault_seconds,
+        )
     return (
         {"variant": variant, "repetition": index, "log": log_path.as_posix()}
         | analyze(observation)
@@ -479,6 +581,12 @@ def repetition(
                 asdict(item)
                 for item in observation.invocations
                 if observation.pause is not None and item.start > observation.pause - 1
+            ],
+            "acknowledgements_after_pause": [
+                (revision, acknowledged)
+                for revision, acknowledged in observation.acknowledgements
+                if observation.pause is not None
+                and acknowledged > observation.pause - 1
             ],
         }
     )
@@ -491,6 +599,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--variants", nargs="+", choices=VARIANTS, default=[*VARIANTS])
     parser.add_argument("--repetitions", type=int, default=5)
+    parser.add_argument("--deadline-seconds", type=float, default=DEADLINE_SECONDS)
     parser.add_argument("--output-dir", type=Path, required=True)
     arguments = parser.parse_args(argv)
     arguments.output_dir.mkdir(parents=True, exist_ok=True)
@@ -504,12 +613,18 @@ def main(argv: Sequence[str] | None = None) -> None:
                     variant,
                     index,
                     arguments.output_dir / f"{variant}-{index}.log",
+                    deadline_seconds=arguments.deadline_seconds,
                 )
                 repetitions.append(observed)
                 summary = {
                     key: value
                     for key, value in observed.items()
-                    if key not in {"invocations_after_pause", "commands_after_pause"}
+                    if key
+                    not in {
+                        "invocations_after_pause",
+                        "commands_after_pause",
+                        "acknowledgements_after_pause",
+                    }
                 }
                 print(json.dumps(summary), flush=True)
     (arguments.output_dir / "results.json").write_text(

@@ -83,7 +83,7 @@ The owner's supervisors get the deadline through the shared code path, as the ma
 
 A `FaultableProxy` subclass frames each client-to-server OP_MSG and recognizes database change-stream commands: an `aggregate` with a `$changeStream` stage, or a `getMore` on `$cmd.aggregate`. While a stream fault is active, the proxy holds such a message and everything after it on that connection. Other connections, including PyMongo's monitoring, keep working. The subclass keeps framing out of the base proxy, which other benchmarks use for byte accounting.
 
-`development/research/stream_stall/run.py` gains `local-stream-only` and `shared-stream-only` variants. After the first fallback read, they keep the fault for a fixed window, then lift it and observe recovery. The analysis adds the time stale hits continued, stale results among fallback reads, and stale hits after the fault ended. Running the new variants before the library change gives the comparison.
+`development/research/stream_stall/run.py` gains `local-stream-only` and `shared-stream-only` variants. They keep the fault for a fixed 15 s, then lift it and observe recovery. A fixed window is needed because the fault starts with the stream's next command, so an invalidation that was already in flight can cause an ordinary miss right after the pause, and that miss cannot be told apart from a fallback read. The analysis adds the time stale hits continued, stale results among fallback reads, and stale hits after the fault ended. Running the new variants before the library change gives the comparison.
 
 Alternatives:
 
