@@ -16,10 +16,6 @@ Yes. Switch selected reads to a cached view of a collection; writes and other re
 
 No. Each process caches in its own memory, and `SharedCacheManager` shares one cache among workers on the same host. Workers on different hosts do not share results. Compare [other caching layers](getting-started/should-you-use-this.md#choose-the-caching-layer).
 
-## Can cached reads return stale data?
-
-Yes, until the cache processes the change-stream event for a write. The delay depends on network latency, application activity and stream health, with no guaranteed maximum; see [how long a cached read can stay stale](usage/consistency.md#how-long-a-cached-read-can-stay-stale). Read through PyMongo when a request must see current data.
-
 ## What happens if MongoDB change streams become unavailable?
 
 Once the manager detects the failure, reads bypass the cache and behave like plain PyMongo reads. It reconnects automatically, and caching resumes once the stream is healthy. If the connection stops responding without an error, the manager notices after a short timeout and empties that database's cache. See [how long a cached read can stay stale](usage/consistency.md#how-long-a-cached-read-can-stay-stale) and [retry and error handling](operations/deployment.md#retry-and-error-handling).
