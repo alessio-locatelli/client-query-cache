@@ -16,7 +16,7 @@ In the balanced workloads, with reads and writes in equal numbers, cached runs u
 
 Process-local managers default to a **1,000 ms** maximum idle stream wait. The [recorded comparison](https://github.com/alessio-locatelli/client-query-cache/blob/main/docs/development/reports/stream-cost/await-v1/summary.md) did not qualify any larger setting: incomplete paired comparisons left the active invalidation-lag requirement unresolved. That is inconclusive evidence, not proof that every larger wait is slower.
 
-The wait bounds an idle server poll, not invalidation latency or network-failure detection. See the [API option and timeout interaction](../reference/api.md#change-stream-await-time) before overriding it. The public shared server uses a separate fixed 100 ms wait and exposes no override.
+The wait bounds an idle server poll, not invalidation latency or network-failure detection. See the [API option and timeout interaction](../reference/api.md#change-stream-await-time) before overriding it. The public shared server uses a separate [fixed wait](../reference/shared-cache.md#server-and-connection) and exposes no override.
 
 ### Wire compression
 
