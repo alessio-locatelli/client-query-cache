@@ -8,7 +8,13 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
+import pytest
 from bson.codec_options import CodecOptions
+from pymongo.errors import (
+    NetworkTimeout,
+    OperationFailure,
+    ServerSelectionTimeoutError,
+)
 
 from client_query_cache._core.stream_events import route_change_event
 from client_query_cache._core.stream_health import RetryBackoff
@@ -17,8 +23,8 @@ from client_query_cache._types import BsonDict, NonNegativeFloat, NonNegativeInt
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from unittest.mock import Mock
 
-    import pytest
     from pymongo.asynchronous.database import AsyncDatabase
     from pymongo.synchronous.database import Database
 
@@ -26,6 +32,16 @@ if TYPE_CHECKING:
 
 SUPPORTED_SERVER_VERSION: list[NonNegativeInt] = [*MINIMUM_SERVER_VERSION, 0]
 FAILING_MARKER = "fail"
+CURSOR_CLOSED = object()
+STALL_FAILURES = (
+    pytest.param(NetworkTimeout("no poll response"), True, id="poll-timeout"),
+    pytest.param(
+        ServerSelectionTimeoutError("resume found no server"),
+        True,
+        id="resume-timeout",
+    ),
+    pytest.param(OperationFailure("blip", code=1), False, id="resumable-error"),
+)
 
 
 @dataclass(slots=True)
@@ -63,6 +79,16 @@ def inject_routing_failure(
     return failure
 
 
+def availability_transitions(cache: Mock) -> list[str]:
+    return [
+        "clear"
+        if name == "clear_database"
+        else ("available" if kwargs["available"] else "unavailable")
+        for name, _args, kwargs in cache.mock_calls
+        if name in {"clear_database", "set_database_available"}
+    ]
+
+
 def worker_failures(
     caplog: pytest.LogCaptureFixture, streams_logger: str
 ) -> list[BaseException | None]:
@@ -86,7 +112,14 @@ def _make_server_info(
 
 
 class ScriptedStream:
-    __slots__ = ("_close_error", "_closed_event", "_events", "closed", "resume_token")
+    __slots__ = (
+        "_close_error",
+        "_closed_event",
+        "_events",
+        "_exhausted",
+        "closed",
+        "resume_token",
+    )
 
     def __init__(
         self, events: list[object], *, close_error: Exception | None = None
@@ -95,13 +128,23 @@ class ScriptedStream:
         self._close_error = close_error
         self.resume_token: BsonDict | None = None
         self.closed = False
+        self._exhausted = False
         self._closed_event = threading.Event()
 
-    def next(self) -> BsonDict:
+    @property
+    def alive(self) -> bool:
+        return not (self.closed or self._exhausted)
+
+    def try_next(self) -> BsonDict | None:
         if not self._events:
             self._closed_event.wait()
-            raise StopIteration
+            return None
         item = self._events.pop(0)
+        if item is None:
+            return None
+        if item is CURSOR_CLOSED:
+            self._exhausted = True
+            return None
         if isinstance(item, Exception):
             raise item
         assert isinstance(item, dict)
@@ -166,7 +209,14 @@ def as_database(fake: ScriptedDatabase) -> Database[Any]:
 
 
 class AsyncScriptedStream:
-    __slots__ = ("_close_error", "_closed_event", "_events", "closed", "resume_token")
+    __slots__ = (
+        "_close_error",
+        "_closed_event",
+        "_events",
+        "_exhausted",
+        "closed",
+        "resume_token",
+    )
 
     def __init__(
         self, events: list[object], *, close_error: Exception | None = None
@@ -175,12 +225,22 @@ class AsyncScriptedStream:
         self._close_error = close_error
         self.resume_token: BsonDict | None = None
         self.closed = False
+        self._exhausted = False
         self._closed_event = asyncio.Event()
 
-    async def next(self) -> BsonDict:
+    @property
+    def alive(self) -> bool:
+        return not (self.closed or self._exhausted)
+
+    async def try_next(self) -> BsonDict | None:
         if not self._events:
             await self._closed_event.wait()
         item = self._events.pop(0)
+        if item is None:
+            return None
+        if item is CURSOR_CLOSED:
+            self._exhausted = True
+            return None
         if isinstance(item, Exception):
             raise item
         assert isinstance(item, dict)

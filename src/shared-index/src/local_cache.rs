@@ -691,6 +691,11 @@ impl State {
                 .invalidate(&(Arc::from(names.0.as_ref()), Arc::from(names.1.as_ref())));
         }
     }
+    fn invalidate_database_probes(&mut self, database: &str) {
+        if let Some(shared) = self.shared.as_deref_mut() {
+            shared.probes.invalidate_database(database);
+        }
+    }
     fn residency(&self) -> Option<&shared::Residency> {
         self.shared.as_deref().map(|shared| &shared.residency)
     }
@@ -2939,14 +2944,24 @@ impl LocalOwner {
         Ok(())
     }
     fn invalidate_namespace_metadata_probes_for_database(&self, database: &str) {
-        if let Some(shared) = self
-            .state
+        self.state
             .lock()
             .expect("local owner mutex")
-            .shared
-            .as_deref_mut()
+            .invalidate_database_probes(database);
+    }
+    fn clear_database(&self, database: &str) {
+        let mut retired = Retired::default();
         {
-            shared.probes.invalidate_database(database);
+            let mut state = self.state.lock().expect("local owner mutex");
+            state.invalidate_database_probes(database);
+            let namespaces: Vec<u64> = state
+                .names
+                .get(database)
+                .map(|names| names.order.iter().copied().collect())
+                .unwrap_or_default();
+            for id in namespaces {
+                state.bump(id, false, &mut retired);
+            }
         }
     }
     fn is_database_available(&self, database: &str) -> bool {

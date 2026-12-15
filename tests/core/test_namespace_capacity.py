@@ -242,8 +242,17 @@ def test_an_invalidated_metadata_probe_is_rejected_without_its_replacement(
         assert owner.namespace_metadata_after_probe(namespace, active_token) is not None
 
 
-def test_database_probe_invalidation_preserves_probes_for_other_databases(
+@pytest.mark.parametrize(
+    "invalidate",
+    [
+        SharedOwnerCore.invalidate_namespace_metadata_probes_for_database,
+        SharedOwnerCore.clear_database,
+    ],
+    ids=["probes", "clear"],
+)
+def test_database_wide_invalidation_cancels_only_that_databases_probes(
     make_owner: Callable[..., SharedOwnerCore],
+    invalidate: Callable[[SharedOwnerCore, str], None],
 ) -> None:
     core = make_owner("catalogue", "archive", namespaces=2)
     affected = NamespaceId("catalogue", "products")
@@ -253,7 +262,7 @@ def test_database_probe_invalidation_preserves_probes_for_other_databases(
     assert affected_token is not None
     assert unaffected_token is not None
 
-    core.invalidate_namespace_metadata_probes_for_database("catalogue")
+    invalidate(core, "catalogue")
 
     assert core.namespace_metadata_after_probe(affected, affected_token) is None
     assert core.namespace_metadata_after_probe(unaffected, unaffected_token) is not None

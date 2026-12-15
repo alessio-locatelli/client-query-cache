@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import copy
 import logging
 from typing import TYPE_CHECKING, Any
 
 import bson
+import pymongo
 from bson.errors import BSONError
 from pymongo.errors import OperationFailure, PyMongoError
 
@@ -23,10 +25,12 @@ from client_query_cache._core.selective_invalidation import (
 from client_query_cache._core.stream_activation import StreamActivation
 from client_query_cache._core.stream_events import (
     build_change_stream_pipeline,
+    clear_database,
     is_unresumable_change_stream_error,
     route_change_event,
 )
 from client_query_cache._core.stream_health import (
+    STALLED_STREAM_MESSAGE,
     WORKER_FAILURE_MESSAGE,
     RetryBackoff,
     StreamHealth,
@@ -38,6 +42,7 @@ from client_query_cache._core.stream_health import (
 from client_query_cache._core.stream_options import (
     DEFAULT_MAX_AWAIT_TIME_MS,
     ensure_supported_server,
+    poll_deadline_seconds,
 )
 from client_query_cache._core.stream_startup import stream_startup_failure_message
 from client_query_cache._types import MaxAwaitTimeMs, NonNegativeFloat
@@ -67,6 +72,8 @@ class DatabaseStreamSupervisor:
         "_max_await_time_ms",
         "_metadata_cache",
         "_pipeline",
+        "_poll_deadline",
+        "_poll_seconds",
         "_resume_token",
         "_shutdown_task",
         "_stop_event",
@@ -91,6 +98,8 @@ class DatabaseStreamSupervisor:
         self._backoff = backoff if backoff is not None else RetryBackoff()
         self._failure_backoff = copy.copy(self._backoff)
         self._max_await_time_ms = max_await_time_ms
+        self._poll_seconds = poll_deadline_seconds(max_await_time_ms)
+        self._poll_deadline = pymongo.timeout(self._poll_seconds)
         self._health = StreamHealth.STARTING
         self._stream: AsyncDatabaseChangeStream[Any] | None = None
         self._closed_stream: AsyncDatabaseChangeStream[Any] | None = None
@@ -137,7 +146,7 @@ class DatabaseStreamSupervisor:
             await self.stop()
             message = "stop() was called while start() was still connecting"
             raise StreamLifecycleError(message)
-        self._task = asyncio.ensure_future(self._run())
+        self._task = asyncio.create_task(self._run(), context=contextvars.Context())
         self._task.add_done_callback(self._worker_exited)
         try:
             await asyncio.sleep(0)
@@ -260,17 +269,12 @@ class DatabaseStreamSupervisor:
     async def _process_events(self) -> None:
         processed = False
         while not self._stop_event.is_set():
-            assert self._stream is not None
             if self._cache.enable_telemetry:
                 self._cache.record_stream_poll(self._database.name)
-            try:
-                event = await self._stream.next()
-            except StopAsyncIteration:
-                await self._handle_stream_failure()
+            event = await self._next_event()
+            if event is None:
                 continue
-            except PyMongoError:
-                await self._handle_stream_failure()
-                continue
+            assert self._stream is not None
             self._resume_token = self._stream.resume_token
             must_reopen = route_change_event(
                 self._cache,
@@ -285,6 +289,24 @@ class DatabaseStreamSupervisor:
                 self._failure_backoff.reset()
             if must_reopen:
                 await self._reopen_after_invalidate()
+
+    async def _next_event(self) -> Mapping[str, Any] | None:
+        stream = self._stream
+        assert stream is not None
+        while stream.alive and not self._stop_event.is_set():
+            try:
+                with self._poll_deadline:
+                    event: Mapping[str, Any] | None = await stream.try_next()
+            except PyMongoError as error:
+                if error.timeout:
+                    await self._handle_stalled_stream()
+                else:
+                    await self._handle_stream_failure()
+                return None
+            if event is not None:
+                return event
+        await self._handle_stream_failure()
+        return None
 
     def _record_worker_failure(self, error: Exception) -> None:
         self._set_health(StreamHealth.RECONNECTING)
@@ -311,6 +333,19 @@ class DatabaseStreamSupervisor:
         except ValueError:
             return
         self._cache.record_logical_event_bytes(self._database.name, encoded_length)
+
+    async def _handle_stalled_stream(self) -> None:
+        if self._stop_event.is_set():
+            return
+        self._set_health(StreamHealth.RECONNECTING)
+        logger.warning(
+            STALLED_STREAM_MESSAGE,
+            self._database.name,
+            self._poll_seconds,
+            extra={"database": self._database.name},
+        )
+        self._resume_token = None
+        await self._handle_stream_failure()
 
     async def _handle_stream_failure(self) -> None:
         if self._stop_event.is_set():
@@ -354,11 +389,9 @@ class DatabaseStreamSupervisor:
                 return
 
     def _clear_namespaces_for_database(self) -> None:
-        if self._metadata_cache is not None:
-            self._metadata_cache.remove_database(self._database.name)
-        for namespace in self._cache.namespaces_for_database(self._database.name):
-            self._cache.clear_namespace(namespace)
-        self._cache.discard_lag_samples(self._database.name)
+        clear_database(
+            self._cache, self._database.name, metadata_cache=self._metadata_cache
+        )
 
 
 class ChangeStreamCoordinator:

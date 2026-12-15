@@ -16,7 +16,11 @@ a release, rename the populated heading to the version and date and insert a
 new commented-out `## Unreleased` heading above it.
 -->
 
-<!-- ## Unreleased -->
+## Unreleased
+
+### Bug fixes
+
+- A `CacheManager` no longer keeps serving cached results while its change stream silently stops receiving responses. When a stream poll gets no response within `max_await_time_ms` plus 2 s, the manager stops cache hits for that database, clears its cached data and reopens the stream; reads go to MongoDB meanwhile. A `SharedCacheServer` owner applies the same handling after 2.1 s, in addition to its three-second progress expiry. Stream polls no longer use the client's `timeoutMS` or `socketTimeoutMS`. See [consistency](docs/user/usage/consistency.md#how-long-a-cached-read-can-stay-stale).
 
 ## [1.1.0] - 2026-12-10
 

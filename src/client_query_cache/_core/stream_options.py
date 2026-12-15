@@ -10,9 +10,16 @@ from client_query_cache._core.errors import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from client_query_cache._types import MaxAwaitTimeMs, PositiveFloat
+
 DEFAULT_MAX_AWAIT_TIME_MS = 1_000
 MINIMUM_SERVER_VERSION = (8, 0)
 MAX_AWAIT_TIME_MS = 2**31 - 1
+STREAM_POLL_GRACE_SECONDS = 2.0
+
+
+def poll_deadline_seconds(max_await_time_ms: MaxAwaitTimeMs) -> PositiveFloat:
+    return max_await_time_ms / 1_000 + STREAM_POLL_GRACE_SECONDS
 
 
 def validate_max_await_time_ms(value: int) -> None:
