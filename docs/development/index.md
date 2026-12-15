@@ -8,7 +8,8 @@ Start with [CONTRIBUTING](../../CONTRIBUTING.md) for the development environment
 - [Stream-cost benchmark protocols](stream-cost-benchmarks.md): report accounting, retained studies and reproduction commands.
 - [Performance regression guard](performance-regression-guard.md): measurements and maintainer review policy.
 - [Memory regression tests](memory-regression-tests.md): opt-in allocation checks, calibration, and failure traces.
-- [Documentation evidence campaign, December 2026](./reports/documentation-evidence/2026-12/summary.md): staleness after acknowledged writes, silent stream stalls, server contention, and the refreshed figures the public guides cite.
+- [Documentation evidence campaign, December 2026](./reports/documentation-evidence/2026-12/summary.md): staleness after acknowledged writes, server contention, and the refreshed figures the public guides cite.
+- [Silent change-stream stalls](./reports/stream-stall/summary.md): how long hits continue and how managers recover when a stream stops receiving responses.
 - [Native migration constraints](./reports/native-internals/results.md): measured boundaries of the November 2026 move to Rust and the parts kept in Python.
 - [Shared find preparation](./reports/shared-worker-cache/current-costs/results.md): the retained query encoder and the rejected family-selection designs.
 - [Shared selective invalidation](./reports/shared-worker-cache/selective-invalidation/results.md): the registered ceiling, production acceptance and the policies that shipped for shared caches.

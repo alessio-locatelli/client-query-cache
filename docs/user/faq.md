@@ -22,7 +22,7 @@ Yes, until the cache processes the change-stream event for a write. The delay de
 
 ## What happens if MongoDB change streams become unavailable?
 
-Once the manager detects the failure, reads bypass the cache and behave like plain PyMongo reads. It reconnects automatically, and caching resumes once the stream is healthy. A silently stalled connection can delay detection; see [how long a cached read can stay stale](usage/consistency.md#how-long-a-cached-read-can-stay-stale) and [retry and error handling](operations/deployment.md#retry-and-error-handling).
+Once the manager detects the failure, reads bypass the cache and behave like plain PyMongo reads. It reconnects automatically, and caching resumes once the stream is healthy. If the connection stops responding without an error, the manager notices after a short timeout and empties that database's cache. See [how long a cached read can stay stale](usage/consistency.md#how-long-a-cached-read-can-stay-stale) and [retry and error handling](operations/deployment.md#retry-and-error-handling).
 
 ## Will caching always improve application performance?
 

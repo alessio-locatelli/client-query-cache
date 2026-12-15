@@ -102,7 +102,7 @@ Lag gauges summarize each database's most recent 1,000 invalidation-delivery-lag
 | `view_collection`, `time_series_collection` | The collection type does not support caching.                                                                                               |
 | `metadata_unavailable`                      | Collection metadata could not be established.                                                                                               |
 | `namespace_capacity`                        | Every `max_namespaces` slot is in use. Raise [`max_namespaces`](../reference/api.md#configuration) or reduce collection churn.              |
-| `stream_unavailable`                        | The database stream is unavailable.                                                                                                         |
+| `stream_unavailable`                        | The database stream is unavailable, for example while it reconnects after an error or after a poll that got no response.                    |
 | `admission_invalidated`                     | The stream is available again, but its continuity changed while the read was in progress. The manager skipped storing the fetched result.   |
 
 If several request checks would bypass a read, the first failing check supplies its reason: session, read profile, unsupported options, unsafe filter or pipeline, unsafe projection, then cache-key suitability. These checks precede collection and stream eligibility. A missing collection or unavailable metadata is checked again on later reads. For unexpected bypasses, check the recorded reason first, then the [query and option rules](../reference/api.md#bypass-conditions). Keep the authorization predicates and consistency settings the application requires.
@@ -140,17 +140,17 @@ owner = manager.owner_snapshot()
 
 `SharedCacheStatistics` holds cumulative `hits`, `misses`, ordinary `bypasses` and `oversized_bypasses` for this manager only. Workers are not aggregated, and a restarted worker starts from zero. `bypass_reasons` contains fixed `SharedBypassReasonCount` records with `reason` and `count` fields, one per `SharedBypassReason` in enum order and including zeros; the counts sum to `bypasses`. Oversized results are counted separately, as with the process-local manager. The reasons also used by process-local managers keep the meanings in the [table above](#bypass-reasons-and-stream-health). The rest are specific to shared managers or have a shared-specific meaning:
 
-| Reason                    | Meaning                                                                                                                                                |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `unportable_key`          | The request cannot be encoded as a key shared between workers; see the [shared read contract](../reference/shared-cache.md#worker-managers-and-reads). |
-| `shared_scope`            | The read or the collection uses a non-simple collation, which shared caching does not support.                                                         |
-| `database_not_authorized` | The database is not in the server's `databases`. Add it, or expect these reads to bypass.                                                              |
-| `stream_starting`         | The owner has not yet started the database's stream, or startup failed. Check that database's [owner status](#owner-snapshot).                         |
-| `stream_unavailable`      | The owner's stream for the database is not available, for example while reconnecting.                                                                  |
-| `progress_expired`        | The owner has had no successful stream poll for three seconds. New reads go to MongoDB until polling resumes.                                          |
-| `namespace_capacity`      | Every `namespaces` slot is taken. Raise `namespaces` or reduce collection churn.                                                                       |
-| `metadata_refresh`        | The worker's collection metadata was stale and refreshed. Occasional occurrences are normal, for example after a collection change.                    |
-| `owner_unavailable`       | The owner did not answer: an outage, a restart, a retry cooldown or an exhausted connection limit.                                                     |
+| Reason                    | Meaning                                                                                                                                                                      |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unportable_key`          | The request cannot be encoded as a key shared between workers; see the [shared read contract](../reference/shared-cache.md#worker-managers-and-reads).                       |
+| `shared_scope`            | The read or the collection uses a non-simple collation, which shared caching does not support.                                                                               |
+| `database_not_authorized` | The database is not in the server's `databases`. Add it, or expect these reads to bypass.                                                                                    |
+| `stream_starting`         | The owner has not yet started the database's stream, or startup failed. Check that database's [owner status](#owner-snapshot).                                               |
+| `stream_unavailable`      | The owner's stream for the database is not available, for example while it reconnects after a poll that missed its [deadline](../reference/api.md#change-stream-await-time). |
+| `progress_expired`        | The owner has had no successful stream poll for three seconds, for example while it is suspended. New reads go to MongoDB until polling resumes.                             |
+| `namespace_capacity`      | Every `namespaces` slot is taken. Raise `namespaces` or reduce collection churn.                                                                                             |
+| `metadata_refresh`        | The worker's collection metadata was stale and refreshed. Occasional occurrences are normal, for example after a collection change.                                          |
+| `owner_unavailable`       | The owner did not answer: an outage, a restart, a retry cooldown or an exhausted connection limit.                                                                           |
 
 ### Owner snapshot
 
@@ -184,7 +184,8 @@ owner = manager.owner_snapshot()
 | `evictions` rising with `cache_bytes` near its limit                                                             | The budget is too small for the working set. Raise `budget_bytes`, or lower per-entry size.                                                                                                                      |
 | `index_entries` near its limit while `cache_bytes` has headroom                                                  | The index is full. Raise `slots`.                                                                                                                                                                                |
 | Rising `stream_starting` with `startup_failed`                                                                   | The owner cannot open the stream. Check MongoDB reachability and permissions.                                                                                                                                    |
-| Rising `progress_expired` with `progress_expired` status                                                         | The owner's stream stalled. Check owner load and MongoDB health.                                                                                                                                                 |
+| Rising `stream_unavailable` with `unavailable` status                                                            | The owner's stream is reconnecting. After a poll that got no response, the owner logs a warning naming the database. Check the network path and MongoDB health.                                                  |
+| Rising `progress_expired` with `progress_expired` status                                                         | The owner is not polling its stream, for example because its process is suspended or starved of CPU. Check owner load.                                                                                           |
 
 A worker-health endpoint can combine both scopes:
 
