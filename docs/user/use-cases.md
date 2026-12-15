@@ -1,6 +1,6 @@
 # Use cases
 
-These hypothetical examples show where a repeated MongoDB read can save a round trip and where an application needs current data. A cached result can stay stale after a write until the cache processes the change, usually for milliseconds; see [how long a cached read can stay stale](usage/consistency.md#how-long-a-cached-read-can-stay-stale) and [which queries can be cached](reference/api.md#bypass-conditions).
+These hypothetical examples show where a repeated MongoDB read can save a round trip and where an application needs current data. A cached result can stay stale after a write until the cache processes the change, which took milliseconds in measurements with a healthy change stream; see [how long a cached read can stay stale](usage/consistency.md#how-long-a-cached-read-can-stay-stale) and [which queries can be cached](reference/api.md#bypass-conditions).
 
 ## Travel: reuse destination content across itineraries
 
