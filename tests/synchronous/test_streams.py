@@ -8,13 +8,14 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 from bson.binary import UuidRepresentation
 from bson.codec_options import CodecOptions
 from pymongo.errors import (
     ConnectionFailure,
+    NetworkTimeout,
     OperationFailure,
     ServerSelectionTimeoutError,
 )
@@ -37,12 +38,15 @@ from client_query_cache.synchronous._streams import (
     DatabaseStreamSupervisor,
 )
 from tests.stream_fakes import (
+    CURSOR_CLOSED,
     FAILING_MARKER,
+    STALL_FAILURES,
     SUPPORTED_SERVER_VERSION,
     RecordingBackoff,
     ScriptedDatabase,
     ScriptedStream,
     as_database,
+    availability_transitions,
     inject_routing_failure,
     worker_failures,
 )
@@ -51,6 +55,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from concurrent.futures import Future
 
+    from faker import Faker
     from pymongo.synchronous.database import Database
 
 
@@ -98,16 +103,16 @@ class _BlockingCloseStream(ScriptedStream):
 
 
 class _CloseRaisesStream:
-    __slots__ = ("close_started", "release_next", "resume_token")
+    __slots__ = ("alive", "close_started", "release_next", "resume_token")
 
     def __init__(self) -> None:
+        self.alive = True
         self.close_started = threading.Event()
         self.release_next = threading.Event()
         self.resume_token: BsonDict | None = None
 
-    def next(self) -> BsonDict:
+    def try_next(self) -> None:
         self.release_next.wait(timeout=2)
-        raise StopIteration
 
     def close(self) -> None:
         self.close_started.set()
@@ -115,14 +120,15 @@ class _CloseRaisesStream:
 
 
 class _StreamStopsThenFails:
-    __slots__ = ("_error", "_stop_event", "resume_token")
+    __slots__ = ("_error", "_stop_event", "alive", "resume_token")
 
     def __init__(self, stop_event: threading.Event, error: Exception) -> None:
         self._stop_event = stop_event
         self._error = error
+        self.alive = True
         self.resume_token: BsonDict | None = None
 
-    def next(self) -> BsonDict:
+    def try_next(self) -> BsonDict:
         self._stop_event.set()
         raise self._error
 
@@ -417,6 +423,94 @@ def test_reconnects_using_the_saved_resume_token(
     _wait_until(lambda: stream1.closed)
 
 
+@pytest.mark.parametrize(("failure", "stalled"), STALL_FAILURES)
+def test_a_poll_that_misses_its_deadline_reopens_a_cleared_stream(
+    make_supervisor: Callable[..., DatabaseStreamSupervisor],
+    caplog: pytest.LogCaptureFixture,
+    failure: Exception,
+    *,
+    stalled: bool,
+) -> None:
+    caplog.set_level(logging.WARNING, logger=_STREAMS_LOGGER)
+    cache = _mock_cache()
+    database = ScriptedDatabase(
+        "db",
+        [ScriptedStream([_insert_event("tok-1"), failure]), ScriptedStream([])],
+    )
+    supervisor = make_supervisor(as_database(database), cache, backoff=_FAST_BACKOFF)
+    watch_calls_after_reconnect = 2
+
+    supervisor.start()
+    _wait_until(lambda: len(database.watch_calls) == watch_calls_after_reconnect)
+    _wait_until(lambda: supervisor.healthy)
+
+    transitions = availability_transitions(cache)
+    assert transitions[transitions.index("available") :] == [
+        "available",
+        "unavailable",
+        *(["clear"] if stalled else []),
+        "available",
+    ]
+    assert ("resume_after" in database.watch_calls[1]) is not stalled
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == _STREAMS_LOGGER and record.levelno == logging.WARNING
+    ]
+    assert [record.__dict__["database"] for record in warnings] == (
+        ["db"] if stalled else []
+    )
+
+
+@pytest.mark.parametrize(("failure", "stalled"), STALL_FAILURES)
+def test_a_stalled_poll_discards_entries_and_fences_spanning_admissions(
+    make_supervisor: Callable[..., DatabaseStreamSupervisor],
+    failure: Exception,
+    faker: Faker,
+    *,
+    stalled: bool,
+) -> None:
+    cache = CacheCore()
+    interrupted = _GatedStream([_insert_event("tok-1"), failure])
+    database = ScriptedDatabase("db", [interrupted, ScriptedStream([])])
+    supervisor = make_supervisor(as_database(database), cache, backoff=_FAST_BACKOFF)
+    supervisor.start()
+    namespace = NamespaceId("db", "coll")
+    primed_identity, spanning_identity = faker.uuid4(), faker.uuid4()
+    primed = cache.begin_identity_admission(namespace, primed_identity)
+    cache.admit_identity(primed, "full", {"v": faker.word()})
+    spanning = cache.begin_identity_admission(namespace, spanning_identity)
+    watch_calls_after_reconnect = 2
+
+    interrupted.release.set()
+    _wait_until(lambda: len(database.watch_calls) == watch_calls_after_reconnect)
+    _wait_until(lambda: supervisor.healthy)
+
+    assert cache.lookup_identity(namespace, primed_identity, "full").hit is not stalled
+    assert cache.admit_identity(spanning, "full", {"v": faker.word()}) is (
+        AdmissionOutcome.DECLINED_UNAVAILABLE
+    )
+
+
+def test_empty_polls_continue_one_counted_iteration_call(
+    make_supervisor: Callable[..., DatabaseStreamSupervisor],
+) -> None:
+    cache = CacheCore(CacheConfig(enable_telemetry=True))
+    namespace = NamespaceId("db", "coll")
+    primed = cache.begin_identity_admission(namespace, "doc-1")
+    cache.admit_identity(primed, "full", {"v": "primed"})
+    database = ScriptedDatabase("db", [ScriptedStream([None, None, _insert_event()])])
+    supervisor = make_supervisor(as_database(database), cache)
+    iteration_calls = 2
+
+    supervisor.start()
+    _wait_until(lambda: cache.stream_cost_snapshot("db").invalidations == 1)
+    supervisor.stop()
+
+    assert cache.lookup_identity(namespace, "doc-1", "full").hit is False
+    assert cache.stream_cost_snapshot("db").stream_polls == iteration_calls
+
+
 def test_retries_with_backoff_after_a_transient_reopen_failure(
     make_supervisor: Callable[..., DatabaseStreamSupervisor],
 ) -> None:
@@ -446,9 +540,9 @@ class _GatedStream(ScriptedStream):
         super().__init__(events)
         self.release = threading.Event()
 
-    def next(self) -> BsonDict:
+    def try_next(self) -> BsonDict | None:
         self.release.wait(timeout=2)
-        return super().next()
+        return super().try_next()
 
 
 class _GatedBackoff:
@@ -765,20 +859,29 @@ def test_stop_event_set_during_an_unresumable_clear_exits_the_retry_loop(
     _wait_until(lambda: len(database.watch_calls) == watch_calls_before_stop)
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(OperationFailure("blip", code=1), id="resumable-error"),
+        pytest.param(NetworkTimeout("no poll response"), id="poll-timeout"),
+    ],
+)
 def test_handle_stream_failure_is_a_no_op_once_stop_was_already_requested(
     make_supervisor: Callable[..., DatabaseStreamSupervisor],
+    caplog: pytest.LogCaptureFixture,
+    failure: Exception,
 ) -> None:
+    caplog.set_level(logging.WARNING, logger=_STREAMS_LOGGER)
     database = ScriptedDatabase("db", [])
     supervisor = make_supervisor(
         as_database(database), _mock_cache(), backoff=_FAST_BACKOFF
     )
-    database._script.append(
-        _StreamStopsThenFails(supervisor._stop_event, OperationFailure("blip", code=1))
-    )
+    database._script.append(_StreamStopsThenFails(supervisor._stop_event, failure))
 
     supervisor.start()
 
     assert len(database.watch_calls) == 1
+    assert caplog.records == []
 
 
 def test_start_raises_when_called_more_than_once(
@@ -803,7 +906,7 @@ def test_unexpected_stream_closure_triggers_reconnect_instead_of_staying_healthy
     make_supervisor: Callable[..., DatabaseStreamSupervisor],
     close_error: Exception | None,
 ) -> None:
-    stream1 = ScriptedStream([StopIteration()], close_error=close_error)
+    stream1 = ScriptedStream([CURSOR_CLOSED], close_error=close_error)
     database = ScriptedDatabase("db", [stream1, ScriptedStream([])])
     supervisor = make_supervisor(
         as_database(database), _mock_cache(), backoff=_FAST_BACKOFF
@@ -815,11 +918,11 @@ def test_unexpected_stream_closure_triggers_reconnect_instead_of_staying_healthy
     _wait_until(lambda: supervisor.healthy)
 
 
-def test_stream_poll_is_counted_even_when_next_raises(
+def test_stream_poll_is_counted_when_the_cursor_closes(
     make_supervisor: Callable[..., DatabaseStreamSupervisor],
 ) -> None:
     cache = CacheCore(CacheConfig(enable_telemetry=True))
-    stream1 = ScriptedStream([StopIteration()])
+    stream1 = ScriptedStream([CURSOR_CLOSED])
     database = ScriptedDatabase("db", [stream1, ScriptedStream([])])
     supervisor = make_supervisor(as_database(database), cache, backoff=_FAST_BACKOFF)
 
@@ -904,7 +1007,6 @@ def test_clears_the_cache_when_reconnecting_without_a_resume_token(
     make_supervisor: Callable[..., DatabaseStreamSupervisor],
 ) -> None:
     cache = _mock_cache()
-    cache.namespaces_for_database.return_value = [NamespaceId("db", "coll")]
     stream1 = ScriptedStream([OperationFailure("blip before any event", code=1)])
     database = ScriptedDatabase("db", [stream1, ScriptedStream([])])
     supervisor = make_supervisor(as_database(database), cache, backoff=_FAST_BACKOFF)
@@ -913,8 +1015,7 @@ def test_clears_the_cache_when_reconnecting_without_a_resume_token(
     supervisor.start()
     _wait_until(lambda: len(database.watch_calls) == watch_calls_after_reconnect)
     calls_to_clear = 2
-    assert cache.clear_namespace.call_count == calls_to_clear
-    cache.clear_namespace.assert_any_call(NamespaceId("db", "coll"))
+    assert cache.clear_database.call_args_list == [call("db")] * calls_to_clear
     assert "resume_after" not in database.watch_calls[1]
     assert "start_after" not in database.watch_calls[1]
     _wait_until(lambda: supervisor.healthy)
@@ -924,7 +1025,6 @@ def test_clears_known_namespaces_when_resume_history_is_lost(
     make_supervisor: Callable[..., DatabaseStreamSupervisor],
 ) -> None:
     cache = _mock_cache()
-    cache.namespaces_for_database.return_value = [NamespaceId("db", "coll")]
     stream1 = ScriptedStream([_insert_event("tok-1"), OperationFailure("blip", code=1)])
     database = ScriptedDatabase(
         "db",
@@ -936,8 +1036,7 @@ def test_clears_known_namespaces_when_resume_history_is_lost(
     supervisor.start()
     _wait_until(lambda: len(database.watch_calls) == watch_calls_after_recovery)
     calls_to_clear = 2
-    assert cache.clear_namespace.call_count == calls_to_clear
-    cache.clear_namespace.assert_any_call(NamespaceId("db", "coll"))
+    assert cache.clear_database.call_args_list == [call("db")] * calls_to_clear
     assert "resume_after" not in database.watch_calls[2]
     assert "start_after" not in database.watch_calls[2]
     _wait_until(lambda: supervisor.healthy)
@@ -979,8 +1078,7 @@ def test_reopens_with_start_after_following_a_database_invalidation_event(
     _wait_until(lambda: len(database.watch_calls) == watch_calls_after_reopen)
     assert database.watch_calls[1]["start_after"] == invalidate_event["_id"]
     assert "resume_after" not in database.watch_calls[1]
-    assert cache.clear_namespace.call_count == 1
-    cache.clear_namespace.assert_called_once_with(NamespaceId("db", "coll"))
+    cache.clear_database.assert_called_once_with("db")
     cache.drop_namespace.assert_called_once_with(NamespaceId("db", "coll"))
     _wait_until(lambda: supervisor.healthy)
 

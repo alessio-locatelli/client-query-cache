@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from client_query_cache import CacheClosedError, CacheConfig
+from client_query_cache._core.entries import AdmissionOutcome
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._shared_index import LocalCacheCore as CacheCore
 from tests.lifecycle_helpers import is_closed
@@ -99,5 +100,38 @@ def test_close_releases_database_namespace_index(namespace: NamespaceId) -> None
     core.capture_namespace_generation(namespace)
 
     core.close()
+
+    assert core.namespaces_for_database(namespace.database) == []
+
+
+def test_clearing_a_database_clears_only_its_namespaces(
+    namespace: NamespaceId,
+) -> None:
+    core = CacheCore()
+    sibling = NamespaceId(namespace.database, "sibling")
+    other = NamespaceId("other_database", namespace.collection)
+    for cached in (namespace, sibling, other):
+        core.admit_identity(
+            core.begin_identity_admission(cached, "doc-1"), "full", {"v": 1}
+        )
+    pending = core.begin_identity_admission(namespace, "doc-2")
+
+    core.clear_database(namespace.database)
+
+    assert not core.lookup_identity(namespace, "doc-1", "full").hit
+    assert not core.lookup_identity(sibling, "doc-1", "full").hit
+    assert core.lookup_identity(other, "doc-1", "full").hit
+    assert core.admit_identity(pending, "full", {"v": 2}) is (
+        AdmissionOutcome.DECLINED_STALE
+    )
+    assert core.namespaces_for_database(namespace.database) == [namespace, sibling]
+
+
+def test_clearing_a_closed_database_is_a_no_op(namespace: NamespaceId) -> None:
+    core = CacheCore()
+    core.capture_namespace_generation(namespace)
+    core.close()
+
+    core.clear_database(namespace.database)
 
     assert core.namespaces_for_database(namespace.database) == []

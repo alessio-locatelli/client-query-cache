@@ -265,13 +265,14 @@ async def test_drop_database_clears_the_cache_and_the_stream_recovers(
 
 
 class _NextFailsOnceStream:
-    __slots__ = ("_error", "_real_stream")
+    __slots__ = ("_error", "_real_stream", "alive")
 
     def __init__(self, real_stream: object, error: Exception) -> None:
         self._real_stream = real_stream
         self._error = error
+        self.alive = True
 
-    async def next(self) -> BsonDict:
+    async def try_next(self) -> BsonDict:
         raise self._error
 
     async def close(self) -> None:
@@ -355,7 +356,11 @@ class _PausingStream:
         self._fetched_event = fetched_event
         self._release_event = release_event
 
-    async def next(self) -> BsonDict:
+    @property
+    def alive(self) -> bool:
+        return self._real_stream.alive  # type: ignore[attr-defined,no-any-return]
+
+    async def try_next(self) -> BsonDict:
         event: BsonDict = await self._real_stream.next()  # type: ignore[attr-defined]
         self._fetched_event.set()
         await self._release_event.wait()

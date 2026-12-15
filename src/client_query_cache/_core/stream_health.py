@@ -19,6 +19,11 @@ WORKER_FAILURE_MESSAGE = (
     "change stream worker failed for database %r; reads for this database "
     "bypass the cache while its cached data is cleared and the stream reopens"
 )
+STALLED_STREAM_MESSAGE = (
+    "change stream for database %r received no response within %.1f s; reads "
+    "for this database bypass the cache while its cached data is cleared and "
+    "the stream reopens"
+)
 
 
 class StreamHealth(enum.Enum):

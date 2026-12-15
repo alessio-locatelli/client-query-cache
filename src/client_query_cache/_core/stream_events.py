@@ -178,6 +178,18 @@ def _route_invalidate(
         _record_invalidation(cache, database, event)
 
 
+def clear_database(
+    cache: CacheCore,
+    database: str,
+    *,
+    metadata_cache: NamespaceMetadataCache[Any] | None = None,
+) -> None:
+    if metadata_cache is not None:
+        metadata_cache.remove_database(database)
+    cache.clear_database(database)
+    cache.discard_lag_samples(database)
+
+
 def route_change_event(
     cache: CacheCore,
     database: str,

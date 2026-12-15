@@ -378,15 +378,15 @@ class StressRun:
                     assert self.release_recovery.wait(timeout=10)
                     self.disconnect.clear()
                 stream = original_watch(database, *args, **kwargs)
-                original_next = stream.next
+                original_try_next = stream.try_next
 
-                def interrupted_next() -> Document:
+                def interrupted_try_next() -> Document | None:
                     # Fetch before injecting a disconnect at the delivery boundary.
-                    event = original_next()
+                    event = original_try_next()
                     self.raise_if_disconnected()
                     return event
 
-                self.patches.setattr(stream, "next", interrupted_next)
+                self.patches.setattr(stream, "try_next", interrupted_try_next)
                 return stream
 
             self.patches.setattr(Database, "watch", watched_sync)
@@ -405,14 +405,14 @@ class StressRun:
                     assert await asyncio.to_thread(self.release_recovery.wait, 10)
                     self.disconnect.clear()
                 stream = await original_async_watch(database, *args, **kwargs)
-                original_next = stream.next
+                original_try_next = stream.try_next
 
-                async def interrupted_next() -> Document:
-                    event = await original_next()
+                async def interrupted_try_next() -> Document | None:
+                    event = await original_try_next()
                     self.raise_if_disconnected()
                     return event
 
-                self.patches.setattr(stream, "next", interrupted_next)
+                self.patches.setattr(stream, "try_next", interrupted_try_next)
                 return stream
 
             self.patches.setattr(AsyncDatabase, "watch", watched_async)

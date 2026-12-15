@@ -29,6 +29,7 @@ from client_query_cache._core.find_reads import FindReadShape
 from client_query_cache._core.keys import NamespaceId
 from client_query_cache._core.selective_invalidation import database_policies
 from client_query_cache._core.snapshots import BypassReason
+from client_query_cache._core.stream_events import clear_database
 from client_query_cache._shared.diagnostics import (
     SharedBypassReason,
     SharedStreamStatus,
@@ -128,8 +129,8 @@ class UpstreamProgress(CommandListener):
         if event.command_name in {"getMore", "aggregate"}:
             with self._lock:
                 now_ns = time.monotonic_ns()
-                self.observed[event.database_name] = now_ns / 1e9
                 self._publish(event.database_name, now_ns)
+                self.observed[event.database_name] = now_ns / 1e9
 
     def failed(self, event: CommandFailedEvent) -> None:
         pass
@@ -185,6 +186,7 @@ class SharedCacheOwner:
         "_admission_poll_until",
         "_connections",
         "_database_slots",
+        "_expiry_ns",
         "_handles",
         "_index",
         "_keys",
@@ -216,13 +218,14 @@ class SharedCacheOwner:
             database: slot for slot, database in enumerate(config.databases)
         }
         limits = config.shared_index
+        self._expiry_ns = round(config.limits.progress_expiry_seconds * 1e9)
         self._index = OwnerIndex(
             limits.slots,
             limits.arena_bytes,
             len(config.databases),
             limits.namespaces,
             int(self.incarnation),
-            round(config.limits.progress_expiry_seconds * 1e9),
+            self._expiry_ns,
         )
         self.progress = UpstreamProgress(self._publish_progress)
         self.client: MongoClient[BsonDict] = MongoClient(
@@ -267,6 +270,13 @@ class SharedCacheOwner:
         self._started = time.monotonic() if config.enable_telemetry else 0.0
 
     def _publish_progress(self, database: str, now_ns: NonNegativeInt) -> None:
+        try:
+            previous = self.progress.observed[database]
+        except KeyError:
+            pass
+        else:
+            if now_ns - round(previous * 1e9) > self._expiry_ns:
+                clear_database(self.core, database)
         self._index.set_progress(self._database_slots[database], now_ns)
 
     def bind(self) -> None:

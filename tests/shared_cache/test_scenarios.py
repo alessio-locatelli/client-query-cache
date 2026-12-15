@@ -332,7 +332,7 @@ def test_a_stalled_watch_disables_selection_and_fences_captures(
                 "Payload",
                 select_identity(manager._endpoint, manager, seeded_database, 7),
             )["r"]
-            == "miss"
+            == "refresh"
         )
     )
 
@@ -1171,6 +1171,14 @@ def test_a_killed_owner_stops_local_hits_within_the_detection_bound(
     }
 
 
+def _selection(
+    manager: SharedCacheManager[BsonDict], database: str, key: int
+) -> str | None:
+    reply = select_identity(manager._endpoint, manager, database, key)
+    assert reply is not None
+    return cast("str", reply["reason"] if reply["r"] == "bypass" else reply["r"])
+
+
 @pytest.mark.parametrize("fault", ["sigstop", "watch-pause"])
 def test_a_silent_owner_stops_local_hits_by_the_progress_expiry(
     shared_reads: tuple[SharedCacheManager[BsonDict], Owner],
@@ -1195,7 +1203,35 @@ def test_a_silent_owner_stops_local_hits_by_the_progress_expiry(
 
     assert elapsed <= LIMITS.progress_expiry_seconds + _EXPIRY_SLACK_SECONDS
     assert not manager._local.reader.detached
-    wait_for(lambda: _local_read(manager, seeded_database, 1) is not None)
+    wait_for(lambda: _selection(manager, seeded_database, 1) == "refresh")
+    assert _local_read(manager, seeded_database, 1) is None
+    assert owner.entries() == 0
+
+
+def test_a_stalled_owner_stream_discards_pre_stall_entries_on_both_paths(
+    shared_reads: tuple[SharedCacheManager[BsonDict], Owner], seeded_database: str
+) -> None:
+    manager, owner = shared_reads
+    _prime(manager, seeded_database, 1)
+    capture = select_identity(manager._endpoint, manager, seeded_database, 2)
+    assert capture is not None
+
+    owner.request("pause-watch")
+    wait_for(
+        lambda: (
+            _selection(manager, seeded_database, 3)
+            == SharedBypassReason.STREAM_UNAVAILABLE
+        )
+    )
+    unavailable_read = _local_read(manager, seeded_database, 1)
+    manager._endpoint.send(
+        {"op": "admit", "handle": capture["handle"], "value": bson.encode({"v": {}})}
+    )
+    owner.request("resume-watch")
+    wait_for(lambda: _selection(manager, seeded_database, 1) == "refresh")
+
+    assert unavailable_read is None
+    assert owner.entries() == 0
 
 
 def test_a_replacement_owner_serves_only_its_own_index(

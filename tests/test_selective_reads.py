@@ -163,8 +163,12 @@ class FailingStream:
     def resume_token(self) -> object:
         return self.stream.resume_token
 
+    @property
+    def alive(self) -> bool:
+        return self.stream.alive
+
     @staticmethod
-    def next() -> BsonDict:
+    def try_next() -> BsonDict:
         raise ConnectionFailure("injected established-stream interruption")
 
     def close(self) -> object:
