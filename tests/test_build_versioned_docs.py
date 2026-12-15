@@ -116,12 +116,23 @@ def guide_correction(release_repo: Path) -> Text:
 
 
 @pytest.fixture
+def has_backport() -> bool:
+    return False
+
+
+@pytest.fixture
 def publication_checkout(
-    release_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    release_repo: Path,
+    guide_correction: Text,
+    has_backport: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Path:
     project = Path(__file__).resolve().parents[1]
     checkout = tmp_path / "publication"
-    git(release_repo, "branch", "development", RELEASE_TAG)
+    # Reproduce publication when the correction is also the shallow checkout tip.
+    development = guide_correction if has_backport else RELEASE_TAG
+    git(release_repo, "branch", "development", development)
     run(
         tmp_path,
         "git",
