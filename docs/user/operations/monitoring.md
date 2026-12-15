@@ -140,17 +140,17 @@ owner = manager.owner_snapshot()
 
 `SharedCacheStatistics` holds cumulative `hits`, `misses`, ordinary `bypasses` and `oversized_bypasses` for this manager only. Workers are not aggregated, and a restarted worker starts from zero. `bypass_reasons` contains fixed `SharedBypassReasonCount` records with `reason` and `count` fields, one per `SharedBypassReason` in enum order and including zeros; the counts sum to `bypasses`. Oversized results are counted separately, as with the process-local manager. The reasons also used by process-local managers keep the meanings in the [table above](#bypass-reasons-and-stream-health). The rest are specific to shared managers or have a shared-specific meaning:
 
-| Reason                    | Meaning                                                                                                                                                                      |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unportable_key`          | The request cannot be encoded as a key shared between workers; see the [shared read contract](../reference/shared-cache.md#worker-managers-and-reads).                       |
-| `shared_scope`            | The read or the collection uses a non-simple collation, which shared caching does not support.                                                                               |
-| `database_not_authorized` | The database is not in the server's `databases`. Add it, or expect these reads to bypass.                                                                                    |
-| `stream_starting`         | The owner has not yet started the database's stream, or startup failed. Check that database's [owner status](#owner-snapshot).                                               |
-| `stream_unavailable`      | The owner's stream for the database is not available, for example while it reconnects after a poll that missed its [deadline](../reference/api.md#change-stream-await-time). |
-| `progress_expired`        | The owner has had no successful stream poll for three seconds, for example while it is suspended. New reads go to MongoDB until polling resumes.                             |
-| `namespace_capacity`      | Every `namespaces` slot is taken. Raise `namespaces` or reduce collection churn.                                                                                             |
-| `metadata_refresh`        | The worker's collection metadata was stale and refreshed. Occasional occurrences are normal, for example after a collection change.                                          |
-| `owner_unavailable`       | The owner did not answer: an outage, a restart, a retry cooldown or an exhausted connection limit.                                                                           |
+| Reason                    | Meaning                                                                                                                                                                                                  |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unportable_key`          | The request cannot be encoded as a key shared between workers; see the [shared read contract](../reference/shared-cache.md#worker-managers-and-reads).                                                   |
+| `shared_scope`            | The read or the collection uses a non-simple collation, which shared caching does not support.                                                                                                           |
+| `database_not_authorized` | The database is not in the server's `databases`. Add it, or expect these reads to bypass.                                                                                                                |
+| `stream_starting`         | The owner has not yet started the database's stream, or startup failed. Check that database's [owner status](#owner-snapshot).                                                                           |
+| `stream_unavailable`      | The owner's stream for the database is not available, for example while it reconnects after a poll that missed its [deadline](../reference/api.md#change-stream-await-time).                             |
+| `progress_expired`        | The owner's last successful stream poll is older than its [progress expiry](shared-cache.md#consistency-and-recovery), for example while it is suspended. New reads go to MongoDB until polling resumes. |
+| `namespace_capacity`      | Every `namespaces` slot is taken. Raise `namespaces` or reduce collection churn.                                                                                                                         |
+| `metadata_refresh`        | The worker's collection metadata was stale and refreshed. Occasional occurrences are normal, for example after a collection change.                                                                      |
+| `owner_unavailable`       | The owner did not answer: an outage, a restart, a retry cooldown or an exhausted connection limit.                                                                                                       |
 
 ### Owner snapshot
 
@@ -160,14 +160,14 @@ owner = manager.owner_snapshot()
 - `cache_bytes`, `index_entries`, `namespaces` and `connections` are `SharedCapacityUsage(in_use, limit)` pairs. Their limits are `budget_bytes`, `slots`, `namespaces` and `connections` from [`SharedCacheConfig`](../reference/shared-cache.md#configuration). `evictions` and `rejected_connections` count events since the owner started.
 - `streams` has one `SharedDatabaseHealth` per configured database with a `SharedStreamStatus`.
 
-| Stream status      | Meaning                                                                                    | Worker reads count             |
-| ------------------ | ------------------------------------------------------------------------------------------ | ------------------------------ |
-| `not_started`      | No read has touched the database since the owner started.                                  | `stream_starting` on first use |
-| `starting`         | The stream is being opened.                                                                | `stream_starting`              |
-| `startup_failed`   | The last attempt failed. Check owner logs and MongoDB access; the next read retries.       | `stream_starting`              |
-| `unavailable`      | The stream was established and is currently broken or reconnecting.                        | `stream_unavailable`           |
-| `progress_expired` | The stream appears available, but its last successful poll was at least three seconds ago. | `progress_expired`             |
-| `healthy`          | The stream is available and recently made progress.                                        | hits are possible              |
+| Stream status      | Meaning                                                                                                                                   | Worker reads count             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `not_started`      | No read has touched the database since the owner started.                                                                                 | `stream_starting` on first use |
+| `starting`         | The stream is being opened.                                                                                                               | `stream_starting`              |
+| `startup_failed`   | The last attempt failed. Check owner logs and MongoDB access; the next read retries.                                                      | `stream_starting`              |
+| `unavailable`      | The stream was established and is currently broken or reconnecting.                                                                       | `stream_unavailable`           |
+| `progress_expired` | The stream appears available, but its last successful poll is older than the [progress expiry](shared-cache.md#consistency-and-recovery). | `progress_expired`             |
+| `healthy`          | The stream is available and recently made progress.                                                                                       | hits are possible              |
 
 `healthy` reports stream operation. It does not guarantee that an independent writer's latest change has been processed; see [consistency](../usage/consistency.md).
 
