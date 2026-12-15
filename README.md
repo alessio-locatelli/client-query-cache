@@ -51,7 +51,7 @@ with (
 
 The second lookup can reuse the first result. In a service, create the manager at startup, reuse it across requests, and close it before the client. The [synchronous](https://alessio-locatelli.github.io/client-query-cache/getting-started/synchronous/) and [asyncio](https://alessio-locatelli.github.io/client-query-cache/getting-started/asyncio/) quick starts show how to verify a cache hit.
 
-After a write, including one made by another client, a cached read can return the old value until the cache processes the change notification. In [measurements](https://alessio-locatelli.github.io/client-query-cache/usage/consistency/#how-long-a-cached-read-can-stay-stale), that usually took milliseconds, but there is no fixed expiry or guaranteed maximum delay. If a request must see its own write, use [a direct PyMongo read with the appropriate session and concerns](https://alessio-locatelli.github.io/client-query-cache/usage/consistency/#read-after-write).
+After a write, including one made by another client, a cached read can return the old value until the cache processes the change notification. In [measurements](https://alessio-locatelli.github.io/client-query-cache/usage/consistency/#how-long-a-cached-read-can-stay-stale), that took milliseconds on a healthy change stream, but there is no fixed expiry or guaranteed maximum delay. If a request must see its own write, use [a direct PyMongo read with the appropriate session and concerns](https://alessio-locatelli.github.io/client-query-cache/usage/consistency/#read-after-write).
 
 ```mermaid
 flowchart TB

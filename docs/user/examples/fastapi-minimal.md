@@ -45,6 +45,6 @@ GET: updated description, cache miss
 GET: updated description, cache hit
 ```
 
-The first GET after PATCH can return either description. If the manager has already processed the change event, it fetches the updated value. Otherwise it can still serve the old one. The self-check waits up to five seconds to observe an updated hit. In production there is no guaranteed maximum delay, although [measured delays](../usage/consistency.md#how-long-a-cached-read-can-stay-stale) were milliseconds, and a direct read does not refresh the cache. See [read after write](../usage/consistency.md#read-after-write).
+The first GET after PATCH can return either description. If the manager has already processed the change event, it fetches the updated value. Otherwise it can still serve the old one. The self-check waits up to five seconds to observe an updated hit. In production there is no guaranteed maximum delay, although [measured delays](../usage/consistency.md#how-long-a-cached-read-can-stay-stale) were milliseconds on a healthy change stream, and a direct read does not refresh the cache. See [read after write](../usage/consistency.md#read-after-write).
 
 For deployment flags, pagination, and authorization, use the [catalogue reference](fastapi.md). For exporting counters to your telemetry system, use [monitoring](../operations/monitoring.md).
