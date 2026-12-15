@@ -21,6 +21,11 @@ Each change-stream poll SHALL have a deadline of the manager's `max_await_time_m
 - **WHEN** the application runs reads and writes on the client while its stream polls
 - **THEN** those operations use the client's own timeout settings
 
+#### Scenario: A caller's timeout surrounds activation
+
+- **WHEN** a read inside a caller's `pymongo.timeout()` block starts a database's stream and that block's deadline passes
+- **THEN** the stream's later polls use only their own deadline and the stream stays healthy
+
 ### Requirement: A stalled poll disables caching
 
 When a poll does not complete before its deadline, the manager SHALL make the database unavailable before any cleanup, then clear that database's cached data, discard its saved resume position, and restore availability only after a new stream opens from the current position. Only the stream's own poll responses SHALL keep a database available. Enforcing the deadline SHALL add no work to cache hits.
