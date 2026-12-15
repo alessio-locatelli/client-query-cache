@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, cast, override
 from urllib.parse import urlsplit
 
+import bson
 import psutil
 from pymongo import monitoring
 from pymongo.errors import OperationFailure
@@ -109,13 +110,96 @@ class FaultableProxy(DirectPathByteProxy):
         super()._relay(source, gated, is_sent=is_sent)
 
 
-def proxy_for(uri: str) -> FaultableProxy:
+_LENGTH_BYTES = 4
+_OP_MSG = 2013
+_OP_CODE = slice(12, 16)
+_COMMAND_DOCUMENT = 21
+
+
+def _is_change_stream_command(message: bytearray) -> bool:
+    if int.from_bytes(message[_OP_CODE], "little") != _OP_MSG:
+        return False
+    length = int.from_bytes(
+        message[_COMMAND_DOCUMENT : _COMMAND_DOCUMENT + _LENGTH_BYTES], "little"
+    )
+    match bson.decode(
+        memoryview(message)[_COMMAND_DOCUMENT : _COMMAND_DOCUMENT + length]
+    ):
+        case {"getMore": _, "collection": "$cmd.aggregate"}:
+            return True
+        case {"aggregate": _, "pipeline": [{"$changeStream": _}, *_]}:
+            return True
+        case _:
+            return False
+
+
+class _ChangeStreamSource:
+    __slots__ = ("_pending", "_socket", "_streams_running")
+
+    def __init__(self, source: socket.socket, streams_running: threading.Event) -> None:
+        self._socket = source
+        self._streams_running = streams_running
+        self._pending = bytearray()
+
+    def recv(self, size: NonNegativeInt) -> bytes:
+        chunk = self._socket.recv(size)
+        self._pending += chunk
+        held = False
+        while len(self._pending) >= _LENGTH_BYTES:
+            length = int.from_bytes(self._pending[:_LENGTH_BYTES], "little")
+            if len(self._pending) < length:
+                break
+            held = held or (
+                not self._streams_running.is_set()
+                and _is_change_stream_command(self._pending[:length])
+            )
+            del self._pending[:length]
+        if held:
+            self._streams_running.wait()
+        return chunk
+
+
+class ChangeStreamFaultProxy(FaultableProxy):
+    __slots__ = ("_streams_running",)
+
+    def __init__(self, config: DirectPathProxyConfig) -> None:
+        super().__init__(config)
+        self._streams_running = threading.Event()
+        self._streams_running.set()
+
+    @override
+    def __exit__(self, *exc_info: object) -> None:
+        self._streams_running.set()
+        super().__exit__(*exc_info)
+
+    def pause_change_streams(self) -> None:
+        self._streams_running.clear()
+
+    @override
+    def resume(self) -> None:
+        self._streams_running.set()
+        super().resume()
+
+    @override
+    def _relay(
+        self, source: socket.socket, destination: socket.socket, *, is_sent: bool
+    ) -> None:
+        if is_sent:
+            source = cast(
+                "socket.socket", _ChangeStreamSource(source, self._streams_running)
+            )
+        super()._relay(source, destination, is_sent=is_sent)
+
+
+def proxy_config_for(uri: str) -> DirectPathProxyConfig:
     address = urlsplit(uri)
     assert address.hostname is not None
     assert address.port is not None
-    return FaultableProxy(
-        DirectPathProxyConfig(TOPOLOGY, address.hostname, address.port)
-    )
+    return DirectPathProxyConfig(TOPOLOGY, address.hostname, address.port)
+
+
+def proxy_for(uri: str) -> FaultableProxy:
+    return FaultableProxy(proxy_config_for(uri))
 
 
 def process_sample() -> Message:

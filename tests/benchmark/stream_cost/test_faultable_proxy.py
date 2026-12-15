@@ -1,26 +1,32 @@
 from __future__ import annotations
 
 import socket
+import struct
 import threading
 import time
 from typing import TYPE_CHECKING, cast
 
+import bson
 import pytest
+from bson.int64 import Int64
 
 from development.benchmarks.stream_cost.client import (
     BenchmarkClientTopologyConfig,
     WireCompressor,
 )
 from development.benchmarks.stream_cost.proxy import DirectPathProxyConfig
-from development.benchmarks.stream_cost.shared_cache.owner import FaultableProxy
+from development.benchmarks.stream_cost.shared_cache.owner import (
+    ChangeStreamFaultProxy,
+    FaultableProxy,
+)
 from tests.polling import wait_until
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from faker import Faker
 
-    from client_query_cache._types import NonNegativeInt
+    from client_query_cache._types import BsonDict, NonNegativeInt
 
 pytestmark = pytest.mark.unit
 
@@ -28,6 +34,9 @@ _BUFFER_OVERFLOW_BYTES = 200_000
 _SOCKET_TIMEOUT_SECONDS = 5.0
 _PAUSE_QUIET_SECONDS = 0.2
 _HALF_CLOSE_REPLY_BYTES = 64
+_OP_MSG = 2013
+_OP_QUERY = 2004
+_FIRST_PART_BYTES = 10
 
 
 @pytest.fixture
@@ -66,8 +75,11 @@ def proxy_config(upstream_port: NonNegativeInt) -> DirectPathProxyConfig:
 
 
 @pytest.fixture
-def proxy(proxy_config: DirectPathProxyConfig) -> Iterator[FaultableProxy]:
-    with FaultableProxy(proxy_config) as started:
+def proxy(
+    request: pytest.FixtureRequest, proxy_config: DirectPathProxyConfig
+) -> Iterator[FaultableProxy]:
+    proxy_type: type[FaultableProxy] = getattr(request, "param", FaultableProxy)
+    with proxy_type(proxy_config) as started:
         yield started
 
 
@@ -168,3 +180,92 @@ def test_sever_closes_every_connection(
     proxy.sever()
 
     assert client.recv(1) == b""
+
+
+def _message(op_code: NonNegativeInt, command: BsonDict) -> bytes:
+    body = struct.pack("<IB", 0, 0) + bson.encode(command)
+    return struct.pack("<iiii", 16 + len(body), 1, 0, op_code) + body
+
+
+@pytest.mark.parametrize("proxy", [ChangeStreamFaultProxy], indirect=True)
+@pytest.mark.parametrize("split", [False, True], ids=["whole", "split"])
+@pytest.mark.parametrize(
+    ("op_code", "command", "held"),
+    [
+        (_OP_QUERY, lambda _database, _collection: {"hello": 1}, False),
+        (
+            _OP_MSG,
+            lambda database, collection: {"find": collection, "$db": database},
+            False,
+        ),
+        (
+            _OP_MSG,
+            lambda database, collection: {
+                "getMore": Int64(1),
+                "collection": collection,
+                "$db": database,
+            },
+            False,
+        ),
+        (
+            _OP_MSG,
+            lambda database, collection: {
+                "aggregate": collection,
+                "pipeline": [{"$match": {}}],
+                "$db": database,
+            },
+            False,
+        ),
+        (
+            _OP_MSG,
+            lambda database, _collection: {
+                "getMore": Int64(1),
+                "collection": "$cmd.aggregate",
+                "$db": database,
+            },
+            True,
+        ),
+        (
+            _OP_MSG,
+            lambda database, _collection: {
+                "aggregate": 1,
+                "pipeline": [{"$changeStream": {}}],
+                "$db": database,
+            },
+            True,
+        ),
+    ],
+    ids=[
+        "legacy-opcode",
+        "find",
+        "collection-getmore",
+        "collection-aggregate",
+        "stream-getmore",
+        "stream-aggregate",
+    ],
+)
+def test_a_change_stream_fault_holds_only_change_stream_commands(
+    proxy: FaultableProxy,
+    client: socket.socket,
+    faker: Faker,
+    op_code: NonNegativeInt,
+    command: Callable[[str, str], BsonDict],
+    *,
+    held: bool,
+    split: bool,
+) -> None:
+    assert isinstance(proxy, ChangeStreamFaultProxy)
+    message = _message(op_code, command(faker.word(), faker.word()))
+    proxy.pause_change_streams()
+    if split:
+        client.sendall(message[:_FIRST_PART_BYTES])
+        wait_until(lambda: proxy.bytes_sent == _FIRST_PART_BYTES)
+        client.sendall(message[_FIRST_PART_BYTES:])
+    else:
+        client.sendall(message)
+    if held:
+        time.sleep(_PAUSE_QUIET_SECONDS)
+        assert proxy.bytes_sent < len(message)
+        proxy.resume()
+
+    wait_until(lambda: proxy.bytes_sent == len(message))
