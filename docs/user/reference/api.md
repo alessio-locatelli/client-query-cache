@@ -217,11 +217,7 @@ construction.
 See the [await-time measurements](../benchmarks/stream-cost.md#change-stream-await-time) for the default's
 selection rule, retained evidence, and limitations.
 
-This bounds an idle `getMore` wait. Event delivery and failure detection also depend on the server, network, and
-client timeouts. If you set a nonzero PyMongo `timeoutMS`, it must be greater than `max_await_time_ms`, as required
-by the [driver's change-stream timeout rules](https://github.com/mongodb/specifications/blob/master/source/client-side-operations-timeout/client-side-operations-timeout.md#change-streams).
-Consider `socketTimeoutMS` and network infrastructure idle timeouts when choosing a value; the manager leaves
-your client's timeout settings unchanged.
+This bounds an idle `getMore` wait, not event delivery, which also depends on the server and network. It also sets each change-stream poll's deadline: `max_await_time_ms` plus 2 s. When a poll gets no response by its deadline, the manager stops cache hits for that database, clears its cached data and reopens the stream. A larger value therefore also detects a stalled connection later; see [how long a cached read can stay stale](../usage/consistency.md#how-long-a-cached-read-can-stay-stale). Polls use this deadline instead of your client's `timeoutMS` and `socketTimeoutMS`, while opening and reopening a stream use your client's settings. The manager leaves your client's timeout settings unchanged for your own operations. Consider network infrastructure idle timeouts when choosing a value.
 
 ## Limits
 

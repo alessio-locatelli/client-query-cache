@@ -1,6 +1,6 @@
 # Documentation evidence campaign, December 2026
 
-This campaign measured the performance and freshness figures that the public guides cite, after about 100 commits had changed `src/` since the previous measurements, and measured three cases that no harness covered: application-observed staleness, a silent change-stream stall, and stream work on a busy server. The guides cite these results under the evidence requirements of the [public documentation specification](../../../../../openspec/specs/public-library-documentation/spec.md). Raw outputs remain untracked.
+This campaign measured the performance and freshness figures that the public guides cite, after about 100 commits had changed `src/` since the previous measurements, and measured three cases that no harness covered: application-observed staleness, a silent change-stream stall, and stream work on a busy server. The [stream-stall report](../../stream-stall/summary.md) replaces the stall measurements, which predated the stream poll deadline. The guides cite these results under the evidence requirements of the [public documentation specification](../../../../../openspec/specs/public-library-documentation/spec.md). Raw outputs remain untracked.
 
 ## Environment
 
@@ -44,29 +44,6 @@ The unpaced process-local reader held the GIL almost continuously, and the manag
 Over the network, the 100-write trials gave the same picture: no process-local write and 50 of 99 shared writes had a stale read, with a shared maximum of 64.0 ms. The shared result is consistent with the owner's fixed 100 ms stream wait, which leaves the stream without a pending request for one round trip after every empty response; the process-local default wait is 1,000 ms. This explanation was not measured separately.
 
 Misses from Atlas took 61.0–62.9 ms at the median in these runs; cached hits took 11–12 µs with the 1 ms poll and about 5 µs without it. The driver only measures synchronous managers.
-
-## Silent change-stream stall
-
-`development/research/stream_stall/run.py` pauses a `FaultableProxy` between a cache client and the local replica set. The proxy keeps connections open and forwards nothing, so the stream receives no error. A direct writer commits one update every 100 ms throughout. The reader runs in a child process and records the start, completion and outcome of every cached read every 10 ms, plus PyMongo command events and the manager's stream health.
-
-- Process-local variants send the manager's whole client through the proxy, so misses stall too.
-- The shared variant sends only the owner's client through the proxy; the worker's client stays direct.
-- A repetition ends 10 s after the first completed fallback read, or at a 120 s deadline. No repetition reached the deadline, so no observation is censored.
-
-Five repetitions per variant; ranges span the repetitions:
-
-| Variant                                | Stale hits continued after the stall, s | First fallback read                                 |
-| -------------------------------------- | --------------------------------------: | --------------------------------------------------- |
-| `CacheManager`, PyMongo defaults       |                        58.6 (58.5–58.6) | blocked 30.0 s, then `ServerSelectionTimeoutError`  |
-| `CacheManager`, `socketTimeoutMS=5000` |                        20.2 (20.1–20.4) | blocked 38.4 s, then cancelled by PyMongo           |
-| `CacheManager`, `timeoutMS=2000`       |                           2.0 (2.0–2.0) | `NetworkTimeout` after 2.0 s, five times            |
-| `SharedCacheManager`, defaults         |                           2.9 (2.9–3.0) | about 790 direct misses succeeded, each within 4 ms |
-
-Measured from the acknowledgement of the first write that the stale value did not reflect, staleness was 0.09 s shorter than these times.
-
-With PyMongo defaults, the client's awaited heartbeat failed 28 s after the stall and cleared the connection pool, which failed the in-flight `getMore`. Hits continued while the stream retried and stopped when the retry's server selection failed 30 s later. With `socketTimeoutMS=5000`, the `getMore` failed after 5 s and the resume `aggregate` 5 s later, yet hits continued for another 10 s. With `timeoutMS=2000`, the first failed `getMore` stopped hits. Shared workers stopped hits through the owner's three-second progress-expiry safeguard.
-
-Process-local stale hits exceeded 30 s with defaults, so [issue #626](https://github.com/alessio-locatelli/client-query-cache/issues/626) proposes a bound like the shared owner's. The proxy stalled every connection of the client, including PyMongo's monitoring, and the observed recovery depended on its heartbeat failure and pool clearing. A stall that affects only the change stream may leave fallback reads and monitoring working; its stale-hit duration was not measured.
 
 ## MongoDB server contention
 
@@ -212,10 +189,9 @@ uv run --env-file .env -- python -m development.research.staleness_window.run --
 
 Vary `--manager` and `--target`, and use `--poll-interval 0` for the unpaced reader. Each local run takes about a minute and each 600-write remote run about five. The hosted user needs no permission to drop databases: the driver drops only its own collection.
 
-Stall, contention and the retained harnesses:
+Contention and the retained harnesses:
 
 ```bash
-uv run -- python -m development.research.stream_stall.run --output-dir /tmp/agents/stall
 uv run -- python -m development.research.server_contention.run --output /tmp/agents/server-contention.json
 just benchmark-shared-cache -- --output /tmp/agents/shared-cache.json --validate --disable-telemetry
 just benchmark-shared-cache -- --output /tmp/agents/shared-cache-resources.json --validate --diagnostics
@@ -229,8 +205,8 @@ uv run -- python -m development.research.process_memory.measure run --runs 5 --s
 uv run -- python -m development.research.process_memory.measure summarize /tmp/agents/process-memory.json
 ```
 
-The stall run takes about 17 minutes, the contention run about 17 minutes, each shared-cache run about two minutes, the concurrent-worker steady phase about an hour, the process-memory run about 22 minutes, and the stream-cost matrix seconds; a single stream-cost workload took 3 s.
+The contention run takes about 17 minutes, each shared-cache run about two minutes, the concurrent-worker steady phase about an hour, the process-memory run about 22 minutes, and the stream-cost matrix seconds; a single stream-cost workload took 3 s.
 
 ## Limits
 
-One host and one hosted deployment; the hosted deployment is a shared free tier whose latency varies. The staleness reader polls one document from one thread, so it does not show how an application's own request handling delays its stream. The stall experiment induces one failure, a proxy that stops forwarding; other failures, such as a server that keeps responding to heartbeats while its stream stalls, can behave differently. The contention test uses one expensive query shape at saturation.
+One host and one hosted deployment; the hosted deployment is a shared free tier whose latency varies. The staleness reader polls one document from one thread, so it does not show how an application's own request handling delays its stream. The contention test uses one expensive query shape at saturation.

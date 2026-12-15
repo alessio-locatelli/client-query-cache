@@ -17,7 +17,7 @@ with SharedCacheServer(
     # Pass connection to workers and wait for them to finish within this block.
 ```
 
-`SharedCacheServer(mongodb_uri, databases, *, config=SharedCacheConfig(), client_options=None, invalidation=None)` starts an owner process immediately. `databases` is a nonempty tuple of distinct, nonempty database names. `client_options` configures the owner's PyMongo client. Owner change streams use a fixed 100 ms maximum idle wait; the shared API exposes no await-time override.
+`SharedCacheServer(mongodb_uri, databases, *, config=SharedCacheConfig(), client_options=None, invalidation=None)` starts an owner process immediately. `databases` is a nonempty tuple of distinct, nonempty database names. `client_options` configures the owner's PyMongo client. Owner change streams use a fixed 100 ms maximum idle wait, which also sets their [poll deadline](api.md#change-stream-await-time); the shared API exposes no await-time override.
 
 `invalidation` configures [selective invalidation](api.md#selective-invalidation) for the whole shared cache. See the [shared configuration example](../usage/selective-invalidation.md#configure-a-shared-cache).
 
