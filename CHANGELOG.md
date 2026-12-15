@@ -16,7 +16,9 @@ a release, rename the populated heading to the version and date and insert a
 new commented-out `## Unreleased` heading above it.
 -->
 
-## Unreleased
+<!-- ## Unreleased -->
+
+## [1.1.1] - 2026-12-15
 
 ### Bug fixes
 
