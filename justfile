@@ -213,14 +213,21 @@ docs-build-editions stable_tag="" corrections_ref="":
         advertised="$(git ls-remote origin "refs/heads/docs/${stable_tag}")"
         corrections_ref="${advertised%%$'\t'*}"
         refs=("refs/tags/${stable_tag}:refs/tags/${stable_tag}")
-        if [[ -n "${corrections_ref}" ]]; then
-            refs+=("${corrections_ref}")
-        fi
         # Git: https://git-scm.com/docs/git-fetch/2.56.1
         # --no-tags: The default is inherited remote.origin.tagOpt, otherwise
         # auto-following reachable tags. We override it because assembly needs only
         # the selected release tag.
-        git fetch --no-tags origin "${refs[@]}"
+        fetch_options=(--no-tags)
+        if [[ -n "${corrections_ref}" ]]; then
+            refs+=("${corrections_ref}")
+            shallow="$(git rev-parse --is-shallow-repository)"
+            if [[ "${shallow}" == true ]]; then
+                # Git keeps shallow boundaries by default. Remove them so the
+                # assembler can verify the correction descends from the release tag.
+                fetch_options+=(--unshallow)
+            fi
+        fi
+        git fetch "${fetch_options[@]}" origin "${refs[@]}"
     fi
     uv run --only-group docs -- python -m development.scripts.build_versioned_docs "${stable_tag}" --corrections-ref "${corrections_ref}"
 
