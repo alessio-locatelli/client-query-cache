@@ -137,9 +137,10 @@ def _measurements_by_type(
     for measurement in payload["measurements"]:
         values: list[NonNegativeFloat] = []
         for point in measurement["dataPoints"]:
-            value = point["value"]
-            if value is not None:
-                values.append(value)
+            try:
+                values.append(point["value"])
+            except KeyError:
+                continue
         if values:
             measurements[measurement["name"]] = tuple(values)
     return measurements

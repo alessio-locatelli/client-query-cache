@@ -110,22 +110,29 @@ _METRICS_RESPONSE_WITH_DATA = json.dumps(
         "measurements": [
             {
                 "name": "NETWORK_BYTES_IN",
-                "dataPoints": [{"timestamp": "2026-09-27T17:32:32Z", "value": 1633.7}],
+                "dataPoints": [
+                    {"timestamp": "2026-09-27T17:31:32Z"},
+                    {"timestamp": "2026-09-27T17:32:32Z", "value": 1633.7},
+                    {"timestamp": "2026-09-27T17:33:32Z", "value": 0.0},
+                ],
             },
             {
                 "name": "NETWORK_BYTES_OUT",
-                "dataPoints": [{"timestamp": "2026-09-27T17:32:32Z", "value": None}],
+                "dataPoints": [{"timestamp": "2026-09-27T17:32:32Z"}],
             },
         ],
     }
 )
 
-_METRICS_RESPONSE_ALL_EMPTY = json.dumps(
+_METRICS_RESPONSE_WITHOUT_VALUES = json.dumps(
     {
         "hostId": _HOST_ID,
         "measurements": [
             {"name": "NETWORK_BYTES_IN", "dataPoints": []},
-            {"name": "NETWORK_BYTES_OUT", "dataPoints": []},
+            {
+                "name": "NETWORK_BYTES_OUT",
+                "dataPoints": [{"timestamp": "2026-09-27T17:32:32Z"}],
+            },
         ],
     }
 )
@@ -249,9 +256,9 @@ def test_collect_bandwidth_evidence_returns_none_when_srv_resolution_fails(
         pytest.param(
             {
                 "processes": _PROCESSES_LIST_RESPONSE,
-                "metrics": _METRICS_RESPONSE_ALL_EMPTY,
+                "metrics": _METRICS_RESPONSE_WITHOUT_VALUES,
             },
-            id="all_data_points_are_empty",
+            id="no_data_point_has_a_value",
         ),
     ],
 )
@@ -384,7 +391,7 @@ def test_collect_bandwidth_evidence_returns_evidence_when_data_is_available(
     evidence = collect_bandwidth_evidence(_PROJECT_ID, _MONGODB_URI)
 
     assert evidence == BandwidthEvidence(
-        host_id=_HOST_ID, measurements={"NETWORK_BYTES_IN": (1633.7,)}
+        host_id=_HOST_ID, measurements={"NETWORK_BYTES_IN": (1633.7, 0.0)}
     )
 
 
@@ -404,5 +411,5 @@ def test_collect_bandwidth_evidence_falls_back_to_the_hostname_field(
     evidence = collect_bandwidth_evidence(_PROJECT_ID, _MONGODB_URI)
 
     assert evidence == BandwidthEvidence(
-        host_id=_HOST_ID, measurements={"NETWORK_BYTES_IN": (1633.7,)}
+        host_id=_HOST_ID, measurements={"NETWORK_BYTES_IN": (1633.7, 0.0)}
     )
