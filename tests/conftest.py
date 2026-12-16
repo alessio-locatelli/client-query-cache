@@ -8,11 +8,14 @@ from contextlib import ExitStack, contextmanager
 from copy import copy
 from datetime import datetime
 from decimal import Decimal
+from importlib.machinery import PathFinder
+from importlib.metadata import entry_points
 from pathlib import Path
 from time import monotonic, sleep
 from typing import TYPE_CHECKING, NewType
 
 import pytest
+from _pytest.config import builtin_plugins
 from bson import Decimal128
 from docker.errors import DockerException, ImageNotFound
 from filelock import FileLock
@@ -104,16 +107,67 @@ def pytest_xdist_auto_num_workers() -> Generator[None, NonNegativeInt, NonNegati
 
 @pytest.hookimpl(tryfirst=True)  # pragma: lax no cover (startup; CLI verified)
 def pytest_configure(config: pytest.Config) -> None:
-    if not hasattr(config, "workerinput"):
+    if hasattr(config, "workerinput"):
+        log_destination = config.getoption("log_file") or config.getini("log_file")
+        if log_destination == os.devnull:
+            return
+        log_path = Path(log_destination)
+        worker_id = config.workerinput["workerid"]
+        config.option.log_file = str(
+            log_path.with_name(f"{log_path.stem}-{worker_id}{log_path.suffix}")
+        )
         return
-    log_destination = config.getoption("log_file") or config.getini("log_file")
-    if log_destination == os.devnull:
+
+    _validate_disabled_plugins(config)
+
+
+def _validate_disabled_plugins(config: pytest.Config) -> None:
+    plugin_args = map(str.strip, config.getoption("plugins"))
+    disabled_plugins = {
+        arg.removeprefix("no:") for arg in plugin_args if arg.startswith("no:")
+    }
+    if not disabled_plugins:
         return
-    log_path = Path(log_destination)
-    worker_id = config.workerinput["workerid"]
-    config.option.log_file = str(
-        log_path.with_name(f"{log_path.stem}-{worker_id}{log_path.suffix}")
+
+    known_plugins = builtin_plugins | {ep.name for ep in entry_points(group="pytest11")}
+    unknown_plugins = {
+        name
+        for name in disabled_plugins
+        if not _disabled_plugin_exists(name, known_plugins)
+    }
+
+    if unknown_plugins:
+        raise pytest.UsageError(
+            "Unknown disabled pytest plugins: " + ", ".join(sorted(unknown_plugins))
+        )
+
+
+def _disabled_plugin_exists(
+    name: str,  # An empty name can be supplied with -p no:.
+    known_plugins: set[str],
+) -> bool:
+    # Disabling NAME also blocks pytest_NAME unless NAME already has the prefix.
+    names = (name,) if name.startswith("pytest_") else (name, f"pytest_{name}")
+    return any(
+        candidate in known_plugins or _plugin_module_exists(candidate)
+        for candidate in names
     )
+
+
+def _plugin_module_exists(name: str) -> bool:
+    parts = name.split(".")
+    if not all(parts):
+        return False
+
+    # Look up each component without executing the disabled module or its parents.
+    *packages, module = parts
+    search_locations = None
+    for package in packages:
+        spec = PathFinder.find_spec(package, search_locations)
+        if spec is None or spec.submodule_search_locations is None:
+            return False
+        search_locations = spec.submodule_search_locations
+    return PathFinder.find_spec(module, search_locations) is not None
 
 
 def _wait_for_mongodb_ping(client: MongoClient[BsonDict]) -> None:
