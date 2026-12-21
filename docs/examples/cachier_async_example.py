@@ -32,13 +32,18 @@ class CachedCollection:
 
     def __init__(self, manager: CacheManager[dict[str, Any]]) -> None:
         collection = manager.client[DATABASE_NAME]["function_results"]
+        self.collection = collection
         self.cached_collection = manager.get_cached_collection(collection)
-        self.find_one = self.cached_collection.find_one
+        self.last_lookup: dict[str, Any] | None = None
         self.update_one = collection.update_one
         self.update_many = collection.update_many
         self.delete_many = collection.delete_many
         self.index_information = collection.index_information
         self.create_indexes = collection.create_indexes
+
+    async def find_one(self, query: dict[str, Any]) -> dict[str, Any] | None:
+        self.last_lookup = query
+        return await self.cached_collection.find_one(query)
 
 
 async def run_scenario(manager: CacheManager[dict[str, Any]]) -> None:
@@ -76,9 +81,20 @@ async def run_scenario(manager: CacheManager[dict[str, Any]]) -> None:
         raise SystemExit("initial North sales report should total EUR 200")
     print("initial North sales: EUR 200")
 
-    # Wait for storage writes to settle and for repeated lookups to hit the cache.
-    hits_before = manager.snapshot().hits
+    # Poll the same lookup cachier used before asking it to calculate again.
+    lookup = adapter.last_lookup
+    if lookup is None:
+        raise SystemExit("cachier did not perform a storage lookup")
+    stored = await adapter.collection.find_one(lookup)
+    if stored is None:
+        raise SystemExit("cachier did not store the initial report")
     started = monotonic()
+    while await adapter.cached_collection.find_one(lookup) != stored:
+        if monotonic() - started >= WAIT_TIMEOUT_SECONDS:
+            raise SystemExit("cache warm-up timed out: initial report is still stale")
+        await asyncio.sleep(0.05)
+
+    hits_before = manager.snapshot().hits
     while True:
         for _ in range(5):
             if await report("North") != 200 or calculations != 1:
