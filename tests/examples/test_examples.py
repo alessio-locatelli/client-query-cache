@@ -59,6 +59,8 @@ def example_env() -> Iterator[dict[str, str]]:
     # their own checkout dependency and do not use the project's lockfile.
     env = {**os.environ, "UV_LOCKED": "0"}
     env.pop("PYTHONPATH", None)
+    # Inline scripts always synchronize their own environments and warn on --no-sync.
+    env.pop("UV_NO_SYNC", None)
     source_digests = _source_extension_digests()
     yield env
     assert _source_extension_digests() == source_digests
