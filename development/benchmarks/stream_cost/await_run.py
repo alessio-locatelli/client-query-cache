@@ -522,8 +522,10 @@ def run_bounded_shutdown(
     with reader, writer:
         process.start()
         writer.close()
+        timeout = configuration["shutdown_window_timeout_seconds"]
+        deadline = time.monotonic() + timeout
         try:
-            if not reader.poll(configuration["shutdown_window_timeout_seconds"]):
+            if not reader.poll(timeout):
                 raise BenchmarkSetupError(
                     "shutdown window exceeded its registered deadline"
                 )
@@ -533,13 +535,22 @@ def run_bounded_shutdown(
                 raise BenchmarkSetupError(
                     "shutdown measurement process exited without evidence"
                 ) from error
+            process.join(max(0.0, deadline - time.monotonic()))
+            exitcode = process.exitcode
+            if exitcode is None:
+                raise BenchmarkSetupError(
+                    "shutdown process did not exit before its registered deadline"
+                )
+            if exitcode != 0:
+                message = f"shutdown measurement process exited with code {exitcode}"
+                raise BenchmarkSetupError(message)
             if isinstance(observation, str):
                 raise BenchmarkSetupError(observation)
             return cast("AwaitWindow", observation)
         finally:
             if process.is_alive():
                 process.kill()
-            process.join()
+                process.join()
             process.close()
 
 

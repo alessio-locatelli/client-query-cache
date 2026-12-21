@@ -44,9 +44,12 @@ test selection and conditional skips, including exclusion of the opt-in memory t
 submodule at `docs/specifications/`. Independent example subprocesses and installed wheels are not
 instrumented by this coverage command.
 
-An intermittent combine warning from an incomplete child SQLite coverage file is tracked in
-[issue #354](https://github.com/alessio-locatelli/client-query-cache/issues/354).
-Preserve the named file for diagnosis; a 100% combined report does not resolve that warning.
+Tests of forced worker termination establish the intended signal handlers before reporting
+readiness. This avoids interrupting coverage.py's SIGTERM handler during its SQLite save.
+Workers that return shutdown measurements are given time to exit and save their coverage within
+the registered deadline. See [issue #354](https://github.com/alessio-locatelli/client-query-cache/issues/354).
+If a combine warning recurs, preserve the named file for diagnosis. A 100% combined report
+does not establish that every child saved its coverage.
 
 ## Diagnostics
 

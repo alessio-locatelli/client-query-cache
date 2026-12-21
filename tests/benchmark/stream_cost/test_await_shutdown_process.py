@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import multiprocessing
 from pathlib import Path
-from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, MagicMock
+from typing import TYPE_CHECKING, Literal
+from unittest.mock import AsyncMock, MagicMock, Mock, call
 
 import pytest
 from pymongo.errors import ConnectionFailure
@@ -30,18 +30,22 @@ def configuration() -> AwaitConfiguration:
 
 
 @pytest.mark.parametrize(
-    ("failure", "message"),
+    ("failure", "message", "exitcode"),
     [
-        ("timeout", "registered deadline"),
-        ("exit", "without evidence"),
-        ("error", "failed measurement"),
+        ("timeout", "registered deadline", None),
+        ("exit", "without evidence", 1),
+        ("error", "failed measurement", 0),
+        ("stalled-after-reply", "did not exit before its registered deadline", None),
+        ("failed-exit-after-reply", "exited with code 1", 1),
     ],
+    ids=["timeout", "exit", "error", "stalled-after-reply", "failed-exit-after-reply"],
 )
 def test_bounded_shutdown_reaps_worker_on_failure(
     configuration: AwaitConfiguration,
     monkeypatch: pytest.MonkeyPatch,
     failure: str,
     message: str,
+    exitcode: Literal[0, 1] | None,
 ) -> None:
     context = MagicMock()
     reader, writer = MagicMock(), MagicMock()
@@ -51,8 +55,13 @@ def test_bounded_shutdown_reaps_worker_on_failure(
     if failure == "exit":
         reader.recv.side_effect = EOFError
     process = context.Process.return_value
-    process.is_alive.return_value = failure != "exit"
+    needs_kill = exitcode is None
+    process.is_alive.return_value = needs_kill
+    process.exitcode = exitcode
     monkeypatch.setattr(multiprocessing, "get_context", lambda _: context)
+    monkeypatch.setattr(
+        await_run, "time", Mock(monotonic=Mock(side_effect=(10.0, 11.0)))
+    )
     with pytest.raises(BenchmarkSetupError, match=message):
         await_run.run_bounded_shutdown(
             "mongodb://localhost:27017",
@@ -61,11 +70,13 @@ def test_bounded_shutdown_reaps_worker_on_failure(
             candidate=1000,
             model="sync",
         )
-    reader.poll.assert_called_once_with(
-        configuration["shutdown_window_timeout_seconds"]
-    )
-    assert process.kill.call_count == (failure != "exit")
-    process.join.assert_called_once_with()
+    timeout = configuration["shutdown_window_timeout_seconds"]
+    reader.poll.assert_called_once_with(timeout)
+    assert process.kill.call_count == needs_kill
+    expected_joins = [] if failure in {"timeout", "exit"} else [call(timeout - 1)]
+    if needs_kill:
+        expected_joins.append(call())
+    assert process.join.call_args_list == expected_joins
     process.close.assert_called_once_with()
     writer.close.assert_called_once_with()
 

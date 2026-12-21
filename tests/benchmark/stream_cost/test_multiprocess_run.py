@@ -122,14 +122,19 @@ async def test_schedule_rejects_lateness_without_relaxing_tolerance() -> None:
         await wait_until(60.0, 0.05, "end")
 
 
-def _park() -> None:  # pragma: lax no cover - Killed before child coverage is saved.
-    multiprocessing.Event().wait(60)
+def _park(connection: Connection) -> None:  # pragma: lax no cover - SIGTERM.
+    # Restore default termination before signaling readiness. Coverage's SIGTERM
+    # handler could otherwise be interrupted while saving by SIGKILL escalation.
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    connection.send(None)
+    connection.close()
+    time.sleep(60)
 
 
 def _ignore_term(connection: Connection) -> None:  # pragma: lax no cover - SIGKILL.
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     connection.send(None)
-    multiprocessing.Event().wait(60)
+    time.sleep(60)
 
 
 @pytest.fixture
@@ -161,16 +166,26 @@ def test_shutdown_kills_a_worker_that_ignores_termination(
 def parked_children(
     request: pytest.FixtureRequest,
 ) -> Iterator[tuple[BaseProcess, ...]]:
+    context = multiprocessing.get_context("spawn")
+    pipes = tuple(context.Pipe(duplex=False) for _ in range(request.param))
     children = tuple(
-        multiprocessing.get_context("spawn").Process(target=_park)
-        for _ in range(request.param)
+        context.Process(target=_park, args=(writer,)) for _, writer in pipes
     )
-    for child in children:
-        child.start()
-    yield children
-    reclaim_workers(children, time.monotonic() + 1, graceful=False)
-    for child in children:
-        child.close()
+    try:
+        for child, (_, writer) in zip(children, pipes, strict=True):
+            child.start()
+            writer.close()
+        for reader, _ in pipes:
+            assert reader.poll(10)
+            reader.recv()
+        yield children
+    finally:
+        for reader, writer in pipes:
+            reader.close()
+            writer.close()
+        reclaim_workers(children, time.monotonic() + 1, graceful=False)
+        for child in children:
+            child.close()
 
 
 @pytest.fixture
@@ -402,7 +417,7 @@ def test_bounded_shutdown_terminates_stalled_children(
     shutdown_seconds = 1
     with pytest.raises(BenchmarkSetupError, match="shutdown exceeded"):
         stop_workers(parked_children, shutdown_seconds)
-    assert all(not child.is_alive() for child in parked_children)
+    assert all(child.exitcode == -signal.SIGTERM for child in parked_children)
     assert time.monotonic() - started < shutdown_seconds + 0.1
 
 
