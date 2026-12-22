@@ -79,7 +79,11 @@ typing = [
   "types-psutil>=7.2.2.20260906",
   "types-pyyaml>=6.0.12.20260906",
 ]
-compatibility = [{ include-group = "test" }, "tox>=4.67.5", "tox-uv>=1.37.3"]
+compatibility = [
+  { include-group = "test" },
+  "tox>=4.67.5",
+  "tox-uv-bare>=1.40.1",
+]
 docs = ["mike", "tomli-w>=1.2.0", "zensical>=0.0.74"]
 memory = ["pytest-memray>=1.11.0"]
 pgo = []
