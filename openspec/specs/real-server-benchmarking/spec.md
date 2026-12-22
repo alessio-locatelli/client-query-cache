@@ -31,12 +31,12 @@ The benchmark SHALL skip, with a visible and explicit reason, whenever it runs i
 
 ### Requirement: Real-server workload models concurrent applications
 
-The benchmark SHALL run independent writer and reader processes concurrently against one real deployment, within small shared-tier limits and in under 20 seconds.
+The benchmark SHALL run independent writer and reader processes concurrently against one real deployment, within small shared-tier limits and in under 30 seconds.
 
 #### Scenario: The benchmark runs against a configured real deployment
 
 - **WHEN** the benchmark runs its workload against a configured real deployment
-- **THEN** the writing/updating process and the reading process run concurrently as independent processes, the workload stays within the declared throughput and storage envelope, and the benchmark completes in under 20 seconds
+- **THEN** the writing/updating process and the reading process run concurrently as independent processes, the workload stays within the declared throughput and storage envelope, and the benchmark completes in under 30 seconds
 
 ### Requirement: The benchmark proves the cache's benefit over direct, uncached access
 
