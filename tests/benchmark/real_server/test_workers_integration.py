@@ -48,7 +48,8 @@ def document_ids(seed_documents: list[BsonDict]) -> list[str]:
 def test_preflight_ping_succeeds_against_a_reachable_deployment(
     mongodb_uri: MongoDbUri,
 ) -> None:
-    preflight_ping(mongodb_uri)
+    with MongoClient[BsonDict](mongodb_uri) as client:
+        preflight_ping(client)
 
 
 @pytest.fixture
