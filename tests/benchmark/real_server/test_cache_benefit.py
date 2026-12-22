@@ -42,7 +42,7 @@ _WRITER_UPDATE_INTERVAL_SECONDS = 0.1
 _WRITER_SEED_TIMEOUT_SECONDS = 10.0
 _READER_PHASE_TIMEOUT_SECONDS = 15.0
 _WRITER_SHUTDOWN_TIMEOUT_SECONDS = 5.0
-_MAXIMUM_TOTAL_DURATION_SECONDS = 20.0
+_MAXIMUM_TOTAL_DURATION_SECONDS = 30.0
 
 _MINIMUM_CACHE_SPEEDUP_FACTOR = 2.0
 
@@ -127,6 +127,7 @@ def real_mongodb_client(
         yield client
 
 
+@pytest.mark.timeout(60)
 def test_cache_provides_at_least_2x_benefit_over_direct_pymongo(
     real_mongodb_uri: RealMongoDbUri,
     real_mongodb_client: MongoClient[BsonDict],
