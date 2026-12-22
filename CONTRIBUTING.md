@@ -272,6 +272,8 @@ from `REAL_MONGODB_URI` in an optional `.env` file at the repository root. Use t
 `uv` when it exists. Without a configured `.env`, or in CI, the benchmark skips with an explicit
 reason and every other test still runs.
 
+Keep code that only this benchmark runs, such as its fixtures and cleanup, in `tests/benchmark/real_server/test_cache_benefit.py`, which coverage omits. CI skips the benchmark, so code elsewhere that only it runs passes the 100% coverage gate locally with `.env` and fails it in CI.
+
 Run just this benchmark with:
 
 ```console
