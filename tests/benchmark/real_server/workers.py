@@ -44,7 +44,7 @@ class ReadPhaseResult:
     max_observed_counter: int  # -1 when no counter was observed.
 
 
-def _bounded_mongo_client(
+def bounded_mongo_client(
     uri: str, *, event_listeners: Sequence[CommandListener] = ()
 ) -> MongoClient[BsonDict]:
     return MongoClient[BsonDict](
@@ -56,18 +56,12 @@ def _bounded_mongo_client(
     )
 
 
-def drop_benchmark_collection(uri: str, collection_name: str) -> None:
-    with _bounded_mongo_client(uri) as client:
-        client[DATABASE_NAME][collection_name].drop()
+def preflight_ping(client: MongoClient[BsonDict]) -> None:
+    client.admin.command("hello", read_preference=ReadPreference.PRIMARY)
 
 
-def preflight_ping(uri: str) -> None:
-    with _bounded_mongo_client(uri) as client:
-        client.admin.command("hello", read_preference=ReadPreference.PRIMARY)
-
-
-def run_preflight_and_start_clock(uri: str) -> NonNegativeFloat:
-    preflight_ping(uri)
+def run_preflight_and_start_clock(client: MongoClient[BsonDict]) -> NonNegativeFloat:
+    preflight_ping(client)
     return time.perf_counter()
 
 
@@ -96,8 +90,7 @@ def write_documents_until_stopped(
     collection_name: str,
     ready_event: EventClass,
 ) -> None:
-    drop_benchmark_collection(uri, collection_name)
-    with _bounded_mongo_client(uri) as client:
+    with bounded_mongo_client(uri) as client:
         collection = client[DATABASE_NAME][collection_name]
         collection.insert_many(seed_documents)
         ready_event.set()
@@ -186,7 +179,7 @@ def read_documents_repeatedly(
     collection_name: str,
 ) -> ReadPhaseResult:
     counter = _FindCommandCounter()
-    with _bounded_mongo_client(uri, event_listeners=[counter]) as client:
+    with bounded_mongo_client(uri, event_listeners=[counter]) as client:
         if use_cache:
             manager = CacheManager(client)
             try:

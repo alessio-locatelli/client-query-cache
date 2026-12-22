@@ -13,8 +13,9 @@ from tests.benchmark.real_server.atlas_bandwidth import (
     resolve_atlas_project_id,
 )
 from tests.benchmark.real_server.workers import (
+    DATABASE_NAME,
     ReadPhaseResult,
-    drop_benchmark_collection,
+    bounded_mongo_client,
     read_documents_repeatedly_into_queue,
     run_preflight_and_start_clock,
     seed_document_ids,
@@ -22,9 +23,10 @@ from tests.benchmark.real_server.workers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from faker import Faker
+    from pymongo import MongoClient
 
     from tests.benchmark.real_server.env import RealMongoDbUri
 
@@ -33,7 +35,8 @@ logger = logging.getLogger(__name__)
 pytestmark = pytest.mark.benchmark
 
 _DOCUMENT_COUNT = 18
-_WARMUP_CYCLES = 2
+_CACHED_WARMUP_CYCLES = 2
+_UNCACHED_WARMUP_CYCLES = 1
 _MEASURED_CYCLES = 4
 _WRITER_UPDATE_INTERVAL_SECONDS = 0.1
 _WRITER_SEED_TIMEOUT_SECONDS = 10.0
@@ -95,7 +98,9 @@ def _run_reader_phase(
         args=(result_queue, uri.get_secret_value(), document_ids),
         kwargs={
             "use_cache": use_cache,
-            "warmup_cycles": _WARMUP_CYCLES,
+            "warmup_cycles": (
+                _CACHED_WARMUP_CYCLES if use_cache else _UNCACHED_WARMUP_CYCLES
+            ),
             "measured_cycles": _MEASURED_CYCLES,
             "collection_name": collection_name,
         },
@@ -114,8 +119,17 @@ def _run_reader_phase(
         result_queue.close()
 
 
+@pytest.fixture
+def real_mongodb_client(
+    real_mongodb_uri: RealMongoDbUri,
+) -> Iterator[MongoClient[BsonDict]]:
+    with bounded_mongo_client(real_mongodb_uri.get_secret_value()) as client:
+        yield client
+
+
 def test_cache_provides_at_least_2x_benefit_over_direct_pymongo(
     real_mongodb_uri: RealMongoDbUri,
+    real_mongodb_client: MongoClient[BsonDict],
     make_fake_document: Callable[..., BsonDict],
     faker: Faker,
 ) -> None:
@@ -135,7 +149,7 @@ def test_cache_provides_at_least_2x_benefit_over_direct_pymongo(
             "ready_event": ready_event,
         },
     )
-    overall_start = run_preflight_and_start_clock(real_mongodb_uri.get_secret_value())
+    overall_start = run_preflight_and_start_clock(real_mongodb_client)
     bandwidth_evidence_overhead_seconds = 0.0
 
     try:
@@ -162,7 +176,7 @@ def test_cache_provides_at_least_2x_benefit_over_direct_pymongo(
         if writer.is_alive():
             writer.terminate()  # pragma: no cover (requires a stalled real deployment)
             writer.join()  # pragma: no cover (requires a stalled real deployment)
-        drop_benchmark_collection(real_mongodb_uri.get_secret_value(), collection_name)
+        real_mongodb_client[DATABASE_NAME][collection_name].drop()
 
     overall_duration = (
         time.perf_counter() - overall_start - bandwidth_evidence_overhead_seconds
