@@ -52,8 +52,8 @@ exercised mappings, local ownership, sync/async reads and invalidation, spawned
 shared workers, authentication and lifecycle recovery. The [recorded job](https://github.com/alessio-locatelli/client-query-cache/actions/runs/40758276068/job/123066528463)
 and [release verification](https://github.com/alessio-locatelli/client-query-cache/actions/runs/40758357095)
 provide target execution evidence, not cross-architecture performance evidence.
-macOS/Windows process-local work is tracked in [#357](https://github.com/alessio-locatelli/client-query-cache/issues/357);
-shared support there would need a separate design.
+
+Native macOS and Windows support was [declined](https://github.com/alessio-locatelli/client-query-cache/issues/357#issuecomment-7951219123) because WSL 2 and Linux containers already provide supported targets there; shared caching would additionally need a separate backend for each OS.
 
 musl may provide Linux kernel facilities, but glibc wheels cannot establish
 compatibility. A musllinux build, matching dependency artifacts, libc binding
