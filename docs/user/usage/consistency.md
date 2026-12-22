@@ -59,6 +59,12 @@ With either manager, a hit cursor keeps one isolated result snapshot after consu
 
 Hits skip server execution. They cannot reproduce fresh query errors, network errors or query effects; use `.raw` when execution itself matters.
 
+## Restore a backup in place
+
+Restoring a snapshot or file-system backup into the deployment a manager reads changes data without the change events that invalidate cached results. A manager that keeps running reconnects its stream to the restored deployment and can keep returning results cached before the restore until later writes invalidate them, which may never happen. A `mongorestore` run writes through MongoDB, so its changes invalidate cached results as usual.
+
+Before serving reads that must reflect the restored data, replace the affected caches. Close each process-local `CacheManager` and create a new one, for example by restarting the workers. For a shared cache, have the parent call [`cache_server.restart()`](../operations/shared-cache.md#recover-a-worker-group). Both start with an empty cache.
+
 ## Freshness and authorization
 
 When revocation must take effect immediately, check authorization before retrieving or returning cached content. Read policy directly through PyMongo with the read preference, read concern and session settings your application requires. Use direct reads for content that also requires current server-side access checks. See [shared security](../operations/shared-cache.md#security-and-monitoring) and [process-local security](../operations/deployment.md#security).
