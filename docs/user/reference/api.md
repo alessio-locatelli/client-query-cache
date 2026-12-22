@@ -166,6 +166,7 @@ For the six methods above, these conditions send the read through PyMongo. This 
 - [Time-series collections](https://www.mongodb.com/docs/manual/core/timeseries/timeseries-limitations/) always bypass caching.
   If an ordinary collection takes over the same name, eligible reads can be cached by the existing manager
   once it processes the ordinary collection's creation or rename event.
+- The collection's name starts with `system.`, for example `system.profile` or `system.js`. [Database change streams](https://www.mongodb.com/docs/manual/changeStreams/#watch-a-collection-database-or-deployment) do not report changes to these collections, so the cache could not invalidate their results.
 - The target collection does not yet exist. Later reads recheck its type: a missing document in an existing
   ordinary collection can still be cached, and a namespace later created as an ordinary collection can be cached
   normally from then on.
@@ -289,7 +290,7 @@ The same exception classes apply to synchronous and asyncio managers.
 | `ValueError`              | `cache_manager.get_cached_collection(collection)` receives a collection from a different client. | Pass a collection from `cache_manager.client`.                            |
 
 Every other unsupported or ambiguous condition — a tailable, exhaust, or partial-result `find()`, a `$changeStream` aggregation, an incompatible read preference or read concern, a session-bound
-read, a nondeterministic filter or pipeline, a view, a time-series collection, an oversized result, a database whose
+read, a nondeterministic filter or pipeline, a view, a time-series or system collection, an oversized result, a database whose
 change stream isn't healthy or can't be established — bypasses the cache and returns a normal PyMongo result instead
 of raising. See [deployment guidance](../operations/deployment.md#retry-and-error-handling) for stream-level failures, which
 are retried internally rather than surfaced to callers at all.

@@ -16,7 +16,11 @@ a release, rename the populated heading to the version and date and insert a
 new commented-out `## Unreleased` heading above it.
 -->
 
-<!-- ## Unreleased -->
+## Unreleased
+
+### Bug fixes
+
+- Reads of collections whose names start with `system.`, such as `system.profile` or `system.js`, bypass caching. MongoDB change streams do not report changes to these collections, so cached results previously stayed in place after writes to them. Process-local and shared managers count these bypasses under the new `system_collection` reason. See [bypass conditions](docs/user/reference/api.md#bypass-conditions).
 
 ## [1.1.1] - 2026-12-15
 

@@ -100,6 +100,7 @@ Lag gauges summarize each database's most recent 1,000 invalidation-delivery-lag
 | `uncanonicalizable_key`                     | The request cannot form a stable cache key.                                                                                                 |
 | `missing_collection`                        | The collection does not exist.                                                                                                              |
 | `view_collection`, `time_series_collection` | The collection type does not support caching.                                                                                               |
+| `system_collection`                         | The collection's name starts with `system.`; change streams do not report its changes.                                                      |
 | `metadata_unavailable`                      | Collection metadata could not be established.                                                                                               |
 | `namespace_capacity`                        | Every `max_namespaces` slot is in use. Raise [`max_namespaces`](../reference/api.md#configuration) or reduce collection churn.              |
 | `stream_unavailable`                        | The database stream is unavailable, for example while it reconnects after an error or after a poll that got no response.                    |

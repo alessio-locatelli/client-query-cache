@@ -6,7 +6,10 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Self
 
 from client_query_cache._core.async_cleanup import join_cleanup
-from client_query_cache._core.collection_metadata import CollectionMetadata
+from client_query_cache._core.collection_metadata import (
+    SYSTEM_COLLECTION_PREFIX,
+    CollectionMetadata,
+)
 from client_query_cache._core.errors import CacheClosedError, require_telemetry
 from client_query_cache._core.namespace_metadata import NamespaceMetadataCache
 from client_query_cache._core.selective_invalidation import database_policies
@@ -182,6 +185,8 @@ class SharedCacheManager[DocumentType: Mapping[str, Any]]:
             return cached.bypass_reason or (
                 PROTOTYPE_SCOPE if cached.default_collation is not None else None
             )
+        if namespace.collection.startswith(SYSTEM_COLLECTION_PREFIX):
+            return BypassReason.SYSTEM_COLLECTION
         metadata_version = self._metadata.version
         capacity = await self._endpoint.request(
             {

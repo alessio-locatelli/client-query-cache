@@ -797,7 +797,7 @@ Every ordinary bypass recording SHALL increment the existing ordinary aggregate 
 #### Scenario: A caller inspects the reason vocabulary
 
 - **WHEN** a caller inspects the public bypass reason type
-- **THEN** it distinguishes session-bound reads, incompatible read profiles, unsupported options, unsafe filters, unsafe projections, unsafe pipelines, uncanonicalizable keys, missing collections, views, time-series collections, unavailable metadata, unavailable streams, and invalidated admissions
+- **THEN** it distinguishes session-bound reads, incompatible read profiles, unsupported options, unsafe filters, unsafe projections, unsafe pipelines, uncanonicalizable keys, missing collections, views, time-series collections, system collections, unavailable metadata, unavailable streams, and invalidated admissions
 
 #### Scenario: A missing collection produces a bypass
 

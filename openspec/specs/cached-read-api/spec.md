@@ -217,6 +217,12 @@ The facades SHALL use cache lookup and admission only for confirmed ordinary Mon
 - **WHEN** an independent client inserts a measurement after an earlier facade read and the insert is visible to an equivalent direct read
 - **THEN** a subsequent facade read observes the database result without waiting for a time-series invalidation event
 
+#### Scenario: System collection reads always reach MongoDB
+
+- **WHEN** a caller reads a collection whose name starts with `system.`, such as `system.js` or `system.profile`, which database change streams do not report
+- **THEN** each call executes against MongoDB without a collection-type probe, cache hit or admission, in process-local and shared facades
+- **AND** a write to that collection is visible to the next facade read
+
 ### Requirement: Collection eligibility is rechecked after namespace changes
 
 The facades SHALL recheck collection type after a namespace epoch change and retry inconclusive probes on later reads.

@@ -41,6 +41,10 @@ class CollectionProbeResult:
     default_collation: Mapping[str, Any] | None
 
 
+SYSTEM_COLLECTION_PREFIX = "system."
+SYSTEM_COLLECTION_PROBE = CollectionProbeResult(BypassReason.SYSTEM_COLLECTION, None)
+
+
 def interpret_list_collections_entry(
     entry: Mapping[str, Any] | None,
 ) -> CollectionProbeResult:

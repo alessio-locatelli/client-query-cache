@@ -31,6 +31,7 @@ class SharedBypassReason(StrEnum):
     MISSING_COLLECTION = "missing_collection"
     VIEW_COLLECTION = "view_collection"
     TIME_SERIES_COLLECTION = "time_series_collection"
+    SYSTEM_COLLECTION = "system_collection"
     METADATA_UNAVAILABLE = "metadata_unavailable"
     METADATA_REFRESH = "metadata_refresh"
     NAMESPACE_CAPACITY = "namespace_capacity"
