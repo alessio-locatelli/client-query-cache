@@ -14,6 +14,8 @@ from client_query_cache._core.canonical import canonicalize, is_canonicalizable
 from client_query_cache._core.codec import codec_identity_key
 from client_query_cache._core.collation import collation_document
 from client_query_cache._core.collection_metadata import (
+    SYSTEM_COLLECTION_PREFIX,
+    SYSTEM_COLLECTION_PROBE,
     CollectionMetadata,
     interpret_list_collections_entry,
 )
@@ -219,6 +221,8 @@ class CollectionView[
         return self._forced_database
 
     async def _probe_collection(self) -> CollectionProbeResult | None:
+        if self.name.startswith(SYSTEM_COLLECTION_PREFIX):
+            return SYSTEM_COLLECTION_PROBE
         try:
             cursor = await self._forced_database_handle().list_collections(
                 filter={"name": self.name}

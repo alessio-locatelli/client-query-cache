@@ -39,7 +39,7 @@ READ_METHODS = (
     "estimated_document_count",
     "distinct",
 )
-CollectionKind = Literal["collection", "timeseries", "absent"]
+CollectionKind = Literal["collection", "timeseries", "system", "absent"]
 
 
 @pytest.fixture
@@ -50,8 +50,8 @@ async def collection(
     request: pytest.FixtureRequest,
 ) -> AsyncIterator[CachedCollection[BsonDict]]:
     database = cache_manager[cached_database_name]
-    name = faker.pystr()
     kind: CollectionKind = request.param if hasattr(request, "param") else "timeseries"
+    name = "system.js" if kind == "system" else faker.pystr()
     if kind != "absent":
         await create_collection(database[name], kind)
     yield database[name]
@@ -107,12 +107,16 @@ async def read(
 
 
 @pytest.mark.parametrize("method", READ_METHODS, ids=READ_METHODS)
+@pytest.mark.parametrize(
+    "collection", ["timeseries", "system"], indirect=True, ids=["timeseries", "system"]
+)
 @pytest.mark.parametrize("cache_manager", [True], indirect=True, ids=["telemetry"])
-async def test_timeseries_reads_bypass_with_healthy_stream(
+async def test_unwatched_collection_reads_bypass_with_healthy_stream(
     collection: CachedCollection[BsonDict],
     measurement: BsonDict,
     method: ReadMethod,
     independent_writer: AsyncMongoClient[BsonDict],
+    request: pytest.FixtureRequest,
 ) -> None:
     cache = collection.database.manager._cache
     before = cache.snapshot()
@@ -129,11 +133,15 @@ async def test_timeseries_reads_bypass_with_healthy_stream(
     assert after.hits == before.hits
     assert after.entry_count == before.entry_count
     assert after.bypasses - before.bypasses == 4
+    expected_reason = {
+        "timeseries": BypassReason.TIME_SERIES_COLLECTION,
+        "system": BypassReason.SYSTEM_COLLECTION,
+    }[request.node.callspec.params["collection"]]
     assert (
         next(
             record.count
             for record in after.bypass_reasons
-            if record.reason is BypassReason.TIME_SERIES_COLLECTION
+            if record.reason is expected_reason
         )
         == 4
     )
@@ -191,9 +199,9 @@ async def test_timeseries_delegation_preserves_options_and_errors(
 
 @pytest.mark.parametrize(
     "collection",
-    ["collection", "timeseries", "absent"],
+    ["collection", "timeseries", "system", "absent"],
     indirect=True,
-    ids=["ordinary", "timeseries", "absent"],
+    ids=["ordinary", "timeseries", "system", "absent"],
 )
 @pytest.mark.parametrize("cache_manager", [True], indirect=True, ids=["telemetry"])
 async def test_collection_metadata_probe_counts(
@@ -211,12 +219,16 @@ async def test_collection_metadata_probe_counts(
         for _ in range(3):
             await collection.find_one({"_id": measurement["_id"]})
     kind = request.node.callspec.params["collection"]
-    assert probe.call_count == (3 if kind == "absent" else 1)
+    assert (
+        probe.call_count
+        == {"collection": 1, "timeseries": 1, "system": 0, "absent": 3}[kind]
+    )
     snapshot = collection.database.manager.snapshot()
     assert snapshot.hits == (2 if kind == "collection" else 0)
     expected_reason = {
         "collection": None,
         "timeseries": BypassReason.TIME_SERIES_COLLECTION,
+        "system": BypassReason.SYSTEM_COLLECTION,
         "absent": BypassReason.MISSING_COLLECTION,
     }[kind]
     assert snapshot.bypasses == (0 if kind == "collection" else 3)

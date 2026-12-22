@@ -489,6 +489,31 @@ async def test_replacing_cached_collection_with_timeseries_bypasses(
     assert reason_totals(after)[SharedBypassReason.TIME_SERIES_COLLECTION] > 0
 
 
+async def test_system_collection_reads_bypass_without_owner_requests(
+    manager: SharedCacheManager[BsonDict] | AsyncSharedCacheManager[BsonDict],
+    seeded_database: DatabaseName,
+    client: MongoClient[BsonDict],
+    faker: Faker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _warm(manager, manager[seeded_database]["catalogue"])
+    collection = client[seeded_database]["system.js"]
+    view = manager[seeded_database][collection.name]
+    request = Mock()
+    monkeypatch.setattr(type(manager._endpoint), "request", request)
+    query: BsonDict = {"_id": faker.pystr()}
+    before = manager.snapshot()
+    assert await _read(view, query) is None
+    stored = {**query, "value": faker.pyint()}
+    collection.insert_one(stored)
+    assert await _read(view, query) == stored
+    after = manager.snapshot()
+    request.assert_not_called()
+    assert after.hits == before.hits
+    assert after.bypasses == before.bypasses + 2
+    assert reason_totals(after)[SharedBypassReason.SYSTEM_COLLECTION] == 2
+
+
 @pytest.mark.parametrize(
     "collation", [{"locale": "en", "strength": 2}, Collation("en", strength=2)]
 )
