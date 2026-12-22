@@ -68,8 +68,7 @@ Python consumers retain a narrowly scoped, explained unused-code exception.
 Dead-code analysis does not prove that every runtime path is used; DRY and unsafe
 code safety still require review.
 
-The yanked-release warning from installing the pinned `cargo-shear` tool is tracked in
-[#345](https://github.com/alessio-locatelli/client-query-cache/issues/345).
+`just setup-rust` warns that some crates locked by the pinned Cargo quality tool releases are yanked; [issue #646](https://github.com/alessio-locatelli/client-query-cache/issues/646) tracks updating each tool once a release locks only non-yanked crates.
 
 CI runs **Rust static checks** once, followed by **Rust tests and concurrency models**;
 both are [required checks](../../CONTRIBUTING.md#required-checks). Python compatibility jobs retain their interpreter
