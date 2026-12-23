@@ -91,8 +91,8 @@ with other workers. Full-suite timings are not isolated evidence of the library'
 
 ## CI host compatibility
 
-MongoDB 9.0.4 includes the Ubuntu kernel startup fix tracked in
+MongoDB 8.0.37 and 9.0.4 include the Ubuntu kernel startup fix tracked in
 [SERVER-131779](https://jira.mongodb.org/browse/SERVER-131779). The minimum-server
-job uses Ubuntu 22.04 because its pinned MongoDB release lacks that fix and can
-refuse startup on newer Ubuntu kernels. See the upstream
+job runs on Ubuntu 24.04 with the digest-pinned MongoDB 8.0 image in
+`tests/mongodb-minimum/docker-compose.yaml`. See the upstream
 [kernel compatibility matrix](https://jira.mongodb.org/browse/SERVER-125742).
