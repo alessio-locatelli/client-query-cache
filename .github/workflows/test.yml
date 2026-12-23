@@ -479,8 +479,7 @@ jobs:
     name: Minimum MongoDB server compatibility
     needs: [scope, prek, prettier, rust-static]
     if: needs.scope.outputs.python == 'true'
-    # MongoDB kernel compatibility: docs/development/parallel-test-execution.md#ci-host-compatibility
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       UV_NO_SYNC: "true"
