@@ -38,7 +38,7 @@ dev = [
   { include-group = "lint" },
   { include-group = "ruff-extra-rules-ty" },
 ]
-build = ["maturin[zig]>=1.16.0,<2.0"]
+build = ["maturin[zig]>=1.17.0,<2.0"]
 benchmark = [
   "faker>=40.44.0",
   "pyyaml>=6.0.3",
