@@ -1,4 +1,6 @@
 # Defaults of the options below: https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/config/mod.rs
+# The default is 20. We override it because flaky websites can exceed it while their links remain valid. If "request timed out" errors persist or the timeout slows down a CI job, consider setting `accept_timeouts = true` instead.
+timeout = 45
 # The default is warn (https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-bin/src/verbosity.rs). We override it because link checks need per-link diagnostics in CI logs.
 verbose = "info"
 # The default is color. We override it because hook output must remain readable in plain logs.
