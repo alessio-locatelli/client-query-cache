@@ -1,14 +1,13 @@
-# Quantitative worker-recovery study constraint
+# Worker fault recovery study
 
-The active [worker-fault change](../../../../openspec/changes/benchmark-worker-fault-recovery/proposal.md)
-keeps quantitative work pending. Its V8 study stopped at the observer-overhead
-gate; no complete fault matrix or recovery-time claim was established. Earlier
-trial implementations and registrations are removed.
+The timing study ended inconclusively at the observer-overhead check. The
+[V8 registration](https://github.com/alessio-locatelli/client-query-cache/blob/26716105f2429d9d95841b1e2a3c7516ac228215/reports/worker-fault-recovery/v8/registration.md)
+preserves the protocol and reproduction commands at the measured revision.
+The full fault matrix never ran.
 
-At 250 ms observer cadence, four of six comparisons exceeded the 10% worker-CPU
-limit. The registered one-second retry still failed direct-read request P99 and
-independent-worker CPU. The P99 allowance was the larger of 10% or 0.2 ms over
-the uninstrumented control. Thus a slower observer cadence alone did not qualify
-the method. Resuming needs a small pilot demonstrating acceptable observer cost
-before registering or running another full matrix. Historical raw outputs are
-untracked; these results establish no operational recovery bound.
+At 250 ms sampling intervals, four of six comparisons exceeded the 10% limit
+on worker CPU per request. At one-second intervals, one independent-worker
+comparison still exceeded that limit. One direct-read comparison exceeded the
+allowance for 99th-percentile request latency, the larger of 10% or 0.2 ms
+above the uninstrumented control. The preregistered stop rule required ending
+the study after that retry. These results establish no operational recovery bound.

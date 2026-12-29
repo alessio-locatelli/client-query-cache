@@ -45,8 +45,9 @@ benchmark performance effects or operational recovery guidance. A quantitative
 study requires a separate frozen registration, a validated observer method and
 completed fault-matrix evidence.
 
-#### Scenario: The V8 observer gate is inconclusive
+#### Scenario: The observer changes the workload beyond the registered limits
 
-- **WHEN** the observer-overhead retry fails its preregistered acceptance gate
-- **THEN** the study remains inconclusive, the full matrix does not run, and V8's
-  outcome and stop rule remain recorded in the research outcome note
+- **WHEN** the observer fails its preregistered overhead check after all
+  permitted retries
+- **THEN** the study ends as inconclusive before the full matrix runs
+- **AND** the research record preserves the result and the stop rule
