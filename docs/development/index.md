@@ -15,7 +15,7 @@ Start with [CONTRIBUTING](../../CONTRIBUTING.md) for the development environment
 - [Shared selective invalidation](./reports/shared-worker-cache/selective-invalidation/results.md): the registered ceiling, production acceptance and the policies that shipped for shared caches.
 - [Read-through collection adapter evaluation](./research/read-through-collection-adapter-evaluation.md): why cached reads stay on explicit views instead of a transparent collection wrapper.
 - [Hyperopt integration feasibility](./research/hyperopt-integration-feasibility.md): why the MongoTrials backend cannot serve as an example with supported PyMongo releases.
-- [Worker fault recovery constraint](./reports/worker-fault-recovery/research-outcome.md): why quantitative recovery-time measurements remain pending.
+- [Worker fault recovery study](./reports/worker-fault-recovery/research-outcome.md): why the timing study ended inconclusively.
 - [Process memory measurements](./reports/process-memory/summary.md): cached versus direct process memory by entry shape, retention after release, and reproduction guidance.
 - [Parallel test execution](parallel-test-execution.md): worker defaults, coverage, diagnostics, and serial troubleshooting.
 - [Concurrency stress tests](concurrency-stress-tests.md): mixed CRUD, admission and recovery races, and longer local runs.
