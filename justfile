@@ -33,7 +33,7 @@ shear_version := "1.14.1"
 # renovate: datasource=crate depName=cargo-deny
 deny_version := "0.22.3"
 # renovate: datasource=crate depName=cargo-llvm-cov
-llvm_cov_version := "0.9.2"
+llvm_cov_version := "0.9.4"
 
 setup:
     just setup-rust
