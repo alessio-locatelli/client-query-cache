@@ -157,10 +157,9 @@ jobs:
 
       - if: github.event_name == 'pull_request'
         name: Check generated Vulture whitelist when changed
-        env:
-          BASE_REVISION: ${{ github.event.pull_request.base.sha }}
         run: |
-          changed=$(git diff --name-only "${BASE_REVISION}" HEAD -- development/.vulture_whitelist)
+          # The merge commit's first parent can be newer than the event's base SHA.
+          changed=$(git diff --name-only HEAD^1 HEAD -- development/.vulture_whitelist)
           if [[ -n "${changed}" ]]; then
             uvx "prek@${PREK_VERSION}" run check-vulture-whitelist --stage manual --all-files
           fi
