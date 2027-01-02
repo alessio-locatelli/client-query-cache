@@ -64,7 +64,9 @@ tar -cf - development/Containerfile .python-version .node-version rust-toolchain
         uv python install "${EXPECTED_PYTHON}"
         python_executable="$(uv python find "${EXPECTED_PYTHON}")"
         test "$("${python_executable}" --version)" = "Python ${EXPECTED_PYTHON}"
-        test "$(prek --version)" = "prek ${EXPECTED_PREK}"
+        prek_version="$(prek --version)"
+        echo "${prek_version}"
+        test "${prek_version%% (*}" = "prek ${EXPECTED_PREK}"
         test "$(taplo --version)" = "taplo ${EXPECTED_TAPLO}"
         test "$(zizmor --version)" = "zizmor ${EXPECTED_ZIZMOR}"
     ' < rust-toolchain.toml
